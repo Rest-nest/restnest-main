@@ -1,0 +1,290 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+
+  color-scheme: light;
+  color: #1f2937;
+  background-color: #f9fafb;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  /* Custom properties */
+  --sidebar-width: 16rem;
+  --header-height: 4rem;
+  --primary-color: #ac9576;
+  --primary-hover: #8f7a5f;
+  --border-color: #e5e7eb;
+  --text-primary: #222933;
+  --text-secondary: #6b7280;
+  --bg-primary: #ffffff;
+  --bg-secondary: #f9fafb;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  font-feature-settings: 'rlig' 1, 'calt' 1;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Custom light scrollbar */
+.light-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #e2e8f0 transparent;
+}
+.light-scrollbar::-webkit-scrollbar {
+  height: 4px;
+}
+.light-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.light-scrollbar::-webkit-scrollbar-thumb {
+  background: #e2e8f0;
+  border-radius: 4px;
+}
+.light-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #cbd5e1;
+}
+
+/* Custom components */
+.admin-card {
+  @apply bg-white rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition-all duration-200;
+}
+
+.admin-card-header {
+  @apply p-6 border-b border-gray-100;
+}
+
+.admin-card-content {
+  @apply p-6;
+}
+
+.admin-button-primary {
+  @apply bg-gold hover:bg-gold/90 text-white font-medium px-4 py-2 rounded-lg transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-gold focus:ring-offset-2;
+}
+
+.admin-button-secondary {
+  @apply bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 font-medium px-4 py-2 rounded-lg transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2;
+}
+
+.admin-input {
+  @apply border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold focus:border-gold transition-colors duration-200;
+}
+
+.stat-card {
+  @apply bg-white rounded-xl p-6 border border-gray-200 hover:shadow-lg transition-all duration-200;
+}
+
+.sidebar-item {
+  @apply flex items-center px-4 py-3 text-sm font-medium text-gray-600 rounded-lg hover:bg-gray-100 hover:text-gray-900 transition-colors duration-200;
+}
+
+.sidebar-item.active {
+  @apply bg-gold/10 text-dark border-r-2 border-gold;
+}
+
+/* Layout utilities */
+.dashboard-container {
+  @apply min-h-screen bg-gray-50;
+}
+
+.dashboard-sidebar {
+  @apply fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-gray-200 shadow-sm;
+}
+
+.dashboard-main {
+  @apply lg:ml-64 flex flex-col min-h-screen;
+}
+
+.dashboard-header {
+  @apply sticky top-0 z-40 bg-white border-b border-gray-200 shadow-sm;
+}
+
+.dashboard-content {
+  @apply flex-1 w-full px-4 py-6 sm:px-6 lg:px-8;
+}
+
+.dashboard-shell {
+  @apply mx-auto w-full max-w-[1600px];
+}
+
+/* Responsive design improvements */
+@media (max-width: 1024px) {
+  .dashboard-main {
+    @apply ml-0;
+  }
+  
+  .dashboard-sidebar {
+    @apply transform -translate-x-full;
+  }
+  
+  .dashboard-sidebar.open {
+    @apply translate-x-0;
+  }
+}
+
+/* Animation utilities */
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% center;
+  }
+  100% {
+    background-position: 200% center;
+  }
+}
+
+.animate-slide-in {
+  animation: slideIn 0.3s ease-out;
+}
+
+.animate-shimmer {
+  animation: shimmer 3s ease-in-out infinite;
+}
+
+/* Status badges */
+.status-published {
+  @apply bg-green-100 text-green-800 border-green-200;
+}
+
+.status-draft {
+  @apply bg-yellow-100 text-yellow-800 border-yellow-200;
+}
+
+.status-archived {
+  @apply bg-gray-100 text-gray-800 border-gray-200;
+}
+
+.badge-closed {
+  @apply bg-gray-100 text-gray-700 border-gray-300;
+}
+
+.badge-new {
+  @apply bg-blue-100 text-blue-800 border-blue-200;
+}
+
+.badge-responded {
+  @apply bg-yellow-100 text-yellow-800 border-yellow-200;
+}
+
+.badge-confirmed {
+  @apply bg-green-100 text-green-800 border-green-200;
+}
+
+/* Notification styles */
+.notification-dot {
+  @apply absolute -top-1 -right-1 h-3 w-3 bg-red-500 rounded-full border-2 border-white;
+}
+
+/* Loading states */
+.loading-skeleton {
+  @apply animate-pulse bg-gray-200 rounded;
+}
+
+/* Success states */
+.success-message {
+  @apply bg-green-50 text-green-800 border-green-200 px-4 py-2 rounded-lg border;
+}
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 215 25% 16%;
+    --card: 0 0% 100%;
+    --card-foreground: 215 25% 16%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 215 25% 16%;
+    --primary: 35 25% 57%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 40% 98%;
+    --secondary-foreground: 215 25% 16%;
+    --muted: 210 40% 98%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+    --accent: 35 25% 95%;
+    --accent-foreground: 215 25% 16%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 214.3 31.8% 91.4%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: 35 25% 57%;
+    --radius: 0.75rem;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+/* ============================================================
+   ACCOUNTING SYSTEM — custom styles
+   ============================================================ */
+
+/* Tab strip */
+.acct-tabs-list {
+  @apply bg-gray-100/80 p-1.5 rounded-xl;
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.acct-tab-trigger {
+  @apply rounded-lg px-4 py-2 text-[13px] font-medium text-gray-500 transition-all duration-200;
+}
+
+.acct-tab-trigger[data-state="active"] {
+  @apply bg-white text-gray-900 shadow-[0_1px_3px_rgba(0,0,0,0.05),0_1px_2px_rgba(0,0,0,0.1)];
+}
+
+.acct-tab-trigger:hover:not([data-state="active"]) {
+  @apply bg-gray-200/50 text-gray-900;
+}

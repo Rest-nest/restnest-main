@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(find C:UsersQusaiDesktopmahmouddrestnest -name .htaccess -o -name *.conf -o -name apache.conf)",
+      "Bash(cd restnest-nextjs:*)",
+      "Bash(cd:*)",
+      "Bash(mv page.tsx faq-page.tsx)",
+      "Bash(mv page-wrapper.tsx page.tsx)",
+      "Bash(npm run:*)",
+      "Bash(curl -s http://localhost:3000)",
+      "Bash(cp:*)",
+      "Bash(curl:*)",
+      "WebSearch",
+      "Bash(taskkill /F /IM node.exe)",
+      "Bash(exit 0)",
+      "Bash(grep:*)",
+      "Bash(find C:UsersQusaiDesktopmahmouddrestnestrestnest-react -name *ropertyMap* -type f)"
+    ]
+  }
+}
