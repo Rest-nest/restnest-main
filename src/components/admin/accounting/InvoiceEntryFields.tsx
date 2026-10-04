@@ -169,6 +169,20 @@ export function InvoiceEntryFields({ value, onChange, owners, houses, ownerExtra
       </div>
 
       {/* Bookkeeper note */}
+      {import.meta.env.VITE_ENABLE_INVOICE_PAYMENT_METHOD === 'true' && (
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-2">How was it paid?</label>
+          <Input
+            value={value.paymentMethod}
+            onChange={(e) => onChange({ paymentMethod: e.target.value })}
+            placeholder="e.g. bank transfer, credit card, cash"
+            maxLength={250}
+            className="rounded-xl border-gray-200"
+          />
+        </div>
+      )}
+
+      {/* Bookkeeper note */}
       <div>
         <label className="block text-sm font-medium text-gray-700 mb-2">
           Note for bookkeeper{' '}

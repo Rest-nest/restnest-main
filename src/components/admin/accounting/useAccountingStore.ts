@@ -106,6 +106,7 @@ export function useAccountingStore() {
         houseName: i.house_name,
         houseNote: i.house_note,
         note: i.note,
+        paymentMethod: i.payment_method ?? undefined,
         status: i.status,
         createdBy: i.created_by,
         fileUrl: i.file_url,
@@ -162,6 +163,7 @@ export function useAccountingStore() {
       house_name: item.houseName,
       house_note: item.houseNote,
       note: item.note,
+      ...(import.meta.env.VITE_ENABLE_INVOICE_PAYMENT_METHOD === 'true' ? { payment_method: item.paymentMethod || null } : {}),
       status: item.status,
       created_by: item.createdBy,
       file_url: item.fileUrl,
@@ -198,6 +200,7 @@ export function useAccountingStore() {
     if ('houseId' in patch) dbPatch.house_id = patch.houseId ?? null;
     if ('houseName' in patch) dbPatch.house_name = patch.houseName ?? null;
     if ('note' in patch) dbPatch.note = patch.note;
+    if (import.meta.env.VITE_ENABLE_INVOICE_PAYMENT_METHOD === 'true' && 'paymentMethod' in patch) dbPatch.payment_method = patch.paymentMethod || null;
     if ('status' in patch) dbPatch.status = patch.status;
     if ('createdBy' in patch) dbPatch.created_by = patch.createdBy;
     if ('fileUrl' in patch) dbPatch.file_url = patch.fileUrl;

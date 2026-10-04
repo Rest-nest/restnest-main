@@ -1,0 +1,120 @@
+.page {
+  --ink: var(--dark);
+  --accent: var(--gold);
+  --muted: #676560;
+  --line: #e9e5df;
+  min-height: 76vh;
+  padding: clamp(2.5rem, 5vw, 5rem) 1.5rem clamp(4rem, 7vw, 7rem);
+  background: #fff;
+  color: var(--ink);
+}
+
+.shell { max-width: 1120px; margin: 0 auto; }
+.eyebrow { margin: 0; color: #806a4d; font-size: .69rem; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; }
+.eyebrowLight { color: #806a4d; }
+.rule { height: 1px; margin: 1.5rem 0 2rem; background: var(--line); }
+.rule::before { display: block; width: 52px; height: 2px; background: var(--accent); content: ''; }
+
+.accessLayout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 620px; background: #faf9f7; }
+.visual { position: relative; min-height: 620px; overflow: hidden; background: #d8c7ad url('/guest-access-lakeside.webp') center / cover no-repeat; }
+.visual::after { position: absolute; inset: 45% 0 0; background: linear-gradient(transparent, rgba(18, 22, 26, .62)); content: ''; }
+.visualCaption { position: absolute; z-index: 1; right: 3rem; bottom: 2.75rem; left: 3rem; max-width: 350px; color: #fff; font-family: 'Cormorant Garamond', serif; font-size: clamp(2rem, 3vw, 3rem); font-weight: 400; line-height: 1.05; }
+.visualCaption::before { display: block; width: 48px; height: 2px; margin-bottom: 1.2rem; background: var(--accent); content: ''; }
+.formPanel { display: flex; flex-direction: column; justify-content: center; padding: clamp(2.5rem, 5.5vw, 5.5rem); }
+.formPanel h1 { max-width: 450px; margin: 1.3rem 0 .8rem; font-family: 'Cormorant Garamond', serif; font-size: clamp(3.25rem, 5vw, 4.5rem); font-weight: 400; line-height: .97; letter-spacing: -.025em; }
+.description { max-width: 390px; margin: 0; color: var(--muted); font-size: .84rem; line-height: 1.8; }
+.form { display: grid; gap: 1.25rem; max-width: 430px; margin-top: 2.4rem; }
+.field { display: grid; gap: .52rem; }
+.field label { color: var(--ink); font-size: .74rem; font-weight: 600; }
+.field input { width: 100%; height: 3.25rem; border: 1px solid #cec9c2; border-radius: 0; background: #fff; color: var(--ink); padding: 0 .95rem; font: inherit; font-size: .83rem; transition: border-color .18s, box-shadow .18s; }
+.field input::placeholder { color: #85827d; }
+.field input:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(172,149,118,.18); }
+.codeInput { font-size: 1.2rem !important; letter-spacing: .4em; text-align: center; }
+.submit { display: flex; min-height: 3.35rem; align-items: center; justify-content: space-between; gap: 1rem; border: 1px solid #806a4d; border-radius: 0; background: #806a4d; color: #fff; padding: 0 1.2rem; font: inherit; font-size: .78rem; font-weight: 700; cursor: pointer; transition: background .18s, transform .18s; }
+.submit span { font-size: 1.25rem; font-weight: 400; line-height: 1; }
+.submit:hover:not(:disabled) { background: #6f5a3f; transform: translateY(-1px); }
+.submit:focus-visible, .textButton:focus-visible, .signOut:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.demoOption button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.submit:disabled, .signOut:disabled { opacity: .55; cursor: wait; }
+.demoOption { display: flex; align-items: center; justify-content: space-between; gap: 1rem; max-width: 430px; margin-top: 1.4rem; padding-top: 1.35rem; border-top: 1px solid var(--line); font-size: .73rem; }
+.demoOption > span { color: var(--muted); }
+.demoOption button { display: inline-flex; align-items: center; gap: .6rem; border: 0; background: transparent; color: #806a4d; padding: .35rem 0; font: inherit; font-weight: 700; cursor: pointer; }
+.demoOption button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.demoOption button span { font-size: 1rem; line-height: 1; }
+.assurance { display: flex; align-items: center; gap: .55rem; max-width: 430px; margin-top: 2.25rem; padding-top: 1.2rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .7rem; }
+.assurance span { color: #806a4d; font-size: 1rem; }
+.notice { max-width: 430px; margin: 1.5rem 0 0; padding: .85rem 1rem; border-left: 2px solid var(--accent); background: #f1ece4; color: var(--ink); font-size: .76rem; line-height: 1.6; }
+.error { margin: 1rem 0 0; color: #a3332a; font-size: .8rem; line-height: 1.6; }
+.textButton { align-self: flex-start; margin-top: 1.35rem; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: .75rem; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.loading { padding: 8rem 0; text-align: center; color: var(--muted); font-size: .85rem; }
+
+.stayHeader { display: flex; align-items: end; justify-content: space-between; gap: 1rem; }
+.stayHeader h1 { margin: .6rem 0 0; font-family: 'Cormorant Garamond', serif; font-size: clamp(3.2rem, 6vw, 5rem); font-weight: 400; line-height: 1; }
+.stayNav { display: flex; gap: 1.8rem; margin: 0 0 2rem; border-bottom: 1px solid var(--line); }
+.stayNav button { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); padding: .75rem 0; font: inherit; font-size: .78rem; font-weight: 600; cursor: pointer; }
+.stayNav button:hover, .stayNav .activeNav { color: var(--ink); border-bottom-color: var(--accent); }
+.stayNav button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.signOut { border: 1px solid var(--accent); border-radius: 0; padding: .75rem 1.3rem; background: transparent; color: var(--ink); font: inherit; font-size: .73rem; font-weight: 600; cursor: pointer; }
+.signOut:hover:not(:disabled) { background: var(--accent); }
+.stayCard { overflow: hidden; border: 1px solid var(--line); background: #fff; }
+.stayTop { position: relative; min-height: 220px; padding: clamp(2rem, 4vw, 3rem); background: #f2eee7; color: var(--ink); }
+.stayTop::before { position: absolute; top: 0; left: clamp(2rem, 4vw, 3rem); width: 55px; height: 2px; background: var(--accent); content: ''; }
+.stayTop h2 { margin: 1.7rem 0 .6rem; font-family: 'Cormorant Garamond', serif; font-size: clamp(2.8rem, 5vw, 4.4rem); font-weight: 400; line-height: 1; }
+.stayTop p:last-child { color: var(--muted); font-size: .82rem; }
+.stayDates { display: grid; grid-template-columns: repeat(2, 1fr); }
+.stayDates > div { padding: 2.3rem clamp(2rem, 4vw, 3rem); }
+.stayDates > div + div { border-left: 1px solid var(--line); }
+.stayDates p:last-child { margin: .75rem 0 0; font-family: 'Cormorant Garamond', serif; font-size: 1.9rem; line-height: 1.1; }
+.stayNote { margin: 1.4rem 0 0; color: var(--muted); font-size: .76rem; line-height: 1.7; }
+.guide { background: #fff; }
+.demoBadge { display: inline-block; margin: 0 0 1.5rem; padding: .55rem .75rem; background: #f1ece4; color: #705b40; font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.guideIntro { padding: 2.5rem clamp(1.5rem, 4vw, 3rem); background: #f6f3ee; }
+.guideIntro h2 { margin: .55rem 0 .6rem; font-family: 'Cormorant Garamond', serif; font-size: clamp(2.7rem, 4vw, 4rem); font-weight: 400; line-height: 1; }
+.guideIntro > p:last-child { margin: 0; color: var(--muted); font-size: .82rem; }
+.guideGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--line); border-top: 0; }
+.guideGrid > div { min-height: 150px; padding: 2rem clamp(1.5rem, 4vw, 3rem); border-bottom: 1px solid var(--line); }
+.guideGrid > div:nth-child(odd) { border-right: 1px solid var(--line); }
+.guideGrid h3, .guideContact h3 { margin: 0 0 .65rem; font-family: 'Cormorant Garamond', serif; font-size: 1.8rem; font-weight: 400; }
+.guideGrid p, .guideContact p { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.75; white-space: pre-line; }
+.guideContact { padding: 2rem clamp(1.5rem, 4vw, 3rem); border: 1px solid var(--line); border-top: 0; }
+.arrivalAccess { padding: 2rem clamp(1.5rem, 4vw, 3rem); border: 1px solid var(--line); border-top: 0; background: #fbfaf8; }
+.arrivalAccess h3 { margin: 0 0 .6rem; font-family: 'Cormorant Garamond', serif; font-size: 1.8rem; font-weight: 400; }
+.arrivalAccess p { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.75; }
+.arrivalAccess strong { display: block; margin: .5rem 0; color: var(--ink); font-size: 1.7rem; letter-spacing: .15em; }
+.recommendations { padding: 3.5rem 0; }
+.recommendations > h3 { margin: .5rem 0 1.5rem; font-family: 'Cormorant Garamond', serif; font-size: 2.7rem; font-weight: 400; }
+.recommendationGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.recommendationGrid article { padding: 1.5rem; border: 1px solid var(--line); }
+.recommendationGrid span { color: #806a4d; font-size: .64rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.recommendationGrid h4 { margin: .7rem 0 .4rem; font-family: 'Cormorant Garamond', serif; font-size: 1.55rem; font-weight: 400; }
+.recommendationGrid p { margin: 0; color: var(--muted); font-size: .78rem; line-height: 1.7; }
+.recommendationGrid a { display: inline-block; margin-top: 1rem; color: #806a4d; font-size: .74rem; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 820px) {
+  .accessLayout { grid-template-columns: 1fr; }
+  .visual { min-height: 260px; background-position: center 48%; }
+  .visualCaption { right: 2rem; bottom: 1.5rem; left: 2rem; font-size: 2rem; }
+  .formPanel { padding: 3rem clamp(1.5rem, 7vw, 4rem); }
+  .recommendationGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 480px) {
+  .page { padding: 1rem 0 4rem; }
+  .visual { min-height: 190px; }
+  .visualCaption { font-size: 1.7rem; }
+  .visualCaption::before { margin-bottom: .7rem; }
+  .formPanel { padding: 2.5rem 1.5rem 3rem; }
+  .formPanel h1 { font-size: 3.25rem; }
+  .stayHeader { align-items: start; padding: 1rem 1.5rem 0; }
+  .stayCard, .stayNote { margin-right: 1.5rem; margin-left: 1.5rem; }
+  .stayDates { grid-template-columns: 1fr; }
+  .stayDates > div + div { border-top: 1px solid var(--line); border-left: 0; }
+  .guideGrid, .recommendationGrid { grid-template-columns: 1fr; }
+  .guideGrid > div:nth-child(odd) { border-right: 0; }
+  .guideIntro, .guideGrid, .guideContact, .arrivalAccess, .recommendations, .demoBadge { margin-right: 1.5rem; margin-left: 1.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .submit, .field input { transition: none; }
+  .submit:hover:not(:disabled) { transform: none; }
+}

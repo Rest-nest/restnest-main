@@ -13,6 +13,7 @@ export interface InvoiceFormState {
   ownerId: string;
   houseId: string;
   note: string;
+  paymentMethod: string;
   status: InvoiceStatus;
 }
 
@@ -26,6 +27,7 @@ export function emptyInvoiceForm(): InvoiceFormState {
     ownerId: '',
     houseId: '',
     note: '',
+    paymentMethod: '',
     status: 'todo',
   };
 }

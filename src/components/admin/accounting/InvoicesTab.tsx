@@ -161,6 +161,7 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
       // Old invoices have no house; treat them as "general" so editing doesn't force a choice.
       houseId: inv.houseId || (inv.type === 'owner' ? GENERAL_HOUSE : ''),
       note: inv.note || '',
+      paymentMethod: inv.paymentMethod || '',
       status: inv.status,
     });
     setModalOpen(true);
@@ -259,6 +260,7 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
         houseId: house?.id,
         houseName: house?.name,
         note: entry.note.trim(),
+        ...(import.meta.env.VITE_ENABLE_INVOICE_PAYMENT_METHOD === 'true' ? { paymentMethod: entry.paymentMethod.trim() } : {}),
         status: entry.status,
         createdBy: 'Aseel',
         ...fileFields,
@@ -334,6 +336,7 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
       'Owner Name': inv.ownerName || '',
       House: inv.houseName || '',
       Note: inv.note || '',
+      'How was it paid': inv.paymentMethod || '',
       Status: inv.status === 'done' ? 'Done' : 'To do',
       'Created By': inv.createdBy,
       'File Name': inv.fileName || '',
@@ -779,6 +782,12 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
                   <span className="text-gray-400 font-medium">Date</span>
                   <span className="text-gray-900 font-medium">{fmtDate(viewingInvoice.date)}</span>
                 </div>
+                {viewingInvoice.paymentMethod && (
+                  <div className="grid grid-cols-[110px_1fr] gap-3">
+                    <span className="text-gray-400 font-medium">Paid via</span>
+                    <span className="text-gray-900 font-medium">{viewingInvoice.paymentMethod}</span>
+                  </div>
+                )}
                 <div className="grid grid-cols-[110px_1fr] gap-3">
                   <span className="text-gray-400 font-medium">Uploaded by</span>
                   <span className="text-gray-900 font-medium">{viewingInvoice.createdBy}</span>

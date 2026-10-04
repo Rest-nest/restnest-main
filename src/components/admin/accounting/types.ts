@@ -61,6 +61,7 @@ export interface InvoiceItem {
   houseName?: string;
   houseNote?: string;
   note?: string;
+  paymentMethod?: string;
   status: InvoiceStatus;
   createdBy: string;
   fileUrl?: string;

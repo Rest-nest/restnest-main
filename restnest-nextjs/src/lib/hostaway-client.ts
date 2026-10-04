@@ -37,11 +37,6 @@ export interface HostawayBookingResponse {
   checkoutUrl: string
 }
 
-interface TokenResponse {
-  access_token: string
-  expires_in: number
-}
-
 interface HostawayApiResponse<T> {
   status: string
   result: T
@@ -68,37 +63,11 @@ interface ReservationResult {
   guestAccessToken?: string
 }
 
-let cachedToken: string | null = null
-let tokenExpiry = 0
-
 export const formatDateLocal = (date: Date): string => {
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
-}
-
-const getAccessToken = async (): Promise<string> => {
-  if (cachedToken && Date.now() < tokenExpiry - 300000) {
-    return cachedToken
-  }
-
-  const response = await fetch('/api/hostaway/auth', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-cache',
-    },
-  })
-
-  if (!response.ok) {
-    throw new Error('Failed to get Hostaway access token')
-  }
-
-  const data: TokenResponse = await response.json()
-  cachedToken = data.access_token
-  tokenExpiry = Date.now() + data.expires_in * 1000
-  return cachedToken
 }
 
 export const getPriceCalculation = async (
@@ -136,13 +105,10 @@ export const getCalendar = async (
   endDate: string,
   defaultPrice = 0
 ): Promise<CalendarDay[]> => {
-  const token = await getAccessToken()
-
   const response = await fetch(
     `/api/hostaway/v1/listings/${listingId}/calendar?startDate=${startDate}&endDate=${endDate}`,
     {
       headers: {
-        Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
         'Cache-Control': 'no-cache',
       },
@@ -167,12 +133,9 @@ export const getCalendar = async (
 export const createHostawayBooking = async (
   booking: HostawayBookingRequest
 ): Promise<HostawayBookingResponse> => {
-  const token = await getAccessToken()
-
   const response = await fetch('/api/hostaway/v1/reservations', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
