@@ -44,7 +44,7 @@ function Chip({ label, active, onClick }: { label: string; active: boolean; onCl
   );
 }
 
-export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, addOwner, addHouse }: StoreProps) {
+export function InvoicesTab({ store, addInvoice, addInvoiceGroup, updateInvoice, deleteInvoice, addOwner, addHouse }: StoreProps) {
   const { invoices, owners, houses } = store;
 
   const [filter, setFilter] = useState<'all' | 'todo' | 'done' | 'business' | 'owner'>('all');
@@ -56,6 +56,7 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
   // without one it uses the first invoice's file (one receipt covering several invoices).
   const [extraForms, setExtraForms] = useState<InvoiceFormState[]>([]);
   const [extraFiles, setExtraFiles] = useState<(File | null)[]>([]);
+  const [sharedPaymentTotal, setSharedPaymentTotal] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [syncToDrive, setSyncToDrive] = useState(true);
@@ -104,6 +105,7 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
     setForm(emptyInvoiceForm());
     setExtraForms([]);
     setExtraFiles([]);
+    setSharedPaymentTotal('');
     setAddingOwner(false);
     setNewOwnerName('');
     setAddingHouse(false);
@@ -150,6 +152,7 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
     setSelectedFile(null);
     setExtraForms([]);
     setExtraFiles([]);
+    setSharedPaymentTotal('');
     setSyncToDrive(inv.googleDriveSync ?? true);
     setForm({
       vendor: inv.vendor,
@@ -231,8 +234,8 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
         }
       }
     } catch (err) {
-      console.error('Storage upload failed, falling back to mock URL:', err);
-      fileUrl = 'https://supabase.restnest.ca/storage/v1/object/public/stoarge/branding/logo.svg';
+      console.error('Storage upload failed:', err);
+      throw new Error('The invoice file could not be uploaded. Please try again.');
     }
     return {
       fileUrl,
@@ -243,6 +246,7 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
   }
 
   async function handleSave() {
+    if (uploading || !isFormValid) return;
     setUploading(true);
 
     const buildPayload = (entry: InvoiceFormState, fileFields: FileFields, groupId?: string): Partial<InvoiceItem> => {
@@ -253,7 +257,7 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
         vendor: entry.vendor.trim(),
         description: entry.description.trim(),
         date: entry.date,
-        amount: parseFloat(entry.amount) || 0,
+        amount: Number(entry.amount),
         type: entry.type,
         ownerId: entry.type === 'owner' ? entry.ownerId : undefined,
         ownerName: entry.type === 'owner' ? owner?.name : undefined,
@@ -274,7 +278,8 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
         const fileFields: FileFields = selectedFile
           ? await uploadInvoiceFile(selectedFile)
           : { fileUrl: current?.fileUrl, fileName: current?.fileName, googleDriveSync: syncToDrive };
-        updateInvoice(editingId, buildPayload(form, fileFields));
+        const saved = await updateInvoice(editingId, buildPayload(form, fileFields));
+        if (!saved) throw new Error('The invoice could not be saved. Your changes are still in this form.');
       } else {
         const firstFile: FileFields = selectedFile
           ? await uploadInvoiceFile(selectedFile)
@@ -282,13 +287,18 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
         // Invoices saved together are paid together: one group, shown as one entry
         const groupId = extraForms.length > 0 ? crypto.randomUUID() : undefined;
 
-        await addInvoice(buildPayload(form, firstFile, groupId) as Omit<InvoiceItem, 'id'>);
+        const entries: Omit<InvoiceItem, 'id'>[] = [buildPayload(form, firstFile, groupId) as Omit<InvoiceItem, 'id'>];
         for (let i = 0; i < extraForms.length; i++) {
           const ownFile = extraFiles[i];
           const fileFields = ownFile ? await uploadInvoiceFile(ownFile) : firstFile;
-          await addInvoice(buildPayload(extraForms[i], fileFields, groupId) as Omit<InvoiceItem, 'id'>);
+          entries.push(buildPayload(extraForms[i], fileFields, groupId) as Omit<InvoiceItem, 'id'>);
         }
+        if (entries.length > 1) await addInvoiceGroup(entries);
+        else await addInvoice(entries[0]);
       }
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Could not save invoices. Please try again.');
+      return;
     } finally {
       setUploading(false);
     }
@@ -347,15 +357,18 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
   };
 
   const entryCount = 1 + extraForms.length;
+  const allocatedCents = [form, ...extraForms].reduce((sum, entry) => sum + Math.round((Number(entry.amount) || 0) * 100), 0);
+  const expectedCents = sharedPaymentTotal.trim() ? Math.round(Number(sharedPaymentTotal) * 100) : null;
+  const paymentSplitMatches = extraForms.length === 0 || expectedCents === null || (Number.isFinite(expectedCents) && expectedCents > 0 && allocatedCents === expectedCents);
 
   const isFormValid =
-    isInvoiceEntryValid(form, houses) && extraForms.every((entry) => isInvoiceEntryValid(entry, houses));
+    isInvoiceEntryValid(form, houses) && extraForms.every((entry) => isInvoiceEntryValid(entry, houses)) && paymentSplitMatches;
 
   function addExtraInvoice() {
     // Same vendor and date by default — the usual case is several invoices paid to one vendor
     setExtraForms((list) => [
       ...list,
-      { ...emptyInvoiceForm(), vendor: form.vendor, date: form.date },
+      { ...emptyInvoiceForm(), vendor: form.vendor, date: form.date, paymentMethod: form.paymentMethod },
     ]);
     setExtraFiles((list) => [...list, null]);
   }
@@ -504,7 +517,7 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
       </div>
 
       {/* ── Modal ── */}
-      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+      <Dialog open={modalOpen} onOpenChange={(open) => { if (!uploading) setModalOpen(open); }}>
         <DialogContent className="w-[95vw] sm:max-w-[480px] rounded-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="font-sans text-xl font-semibold text-gray-900">
@@ -512,7 +525,7 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
             </DialogTitle>
           </DialogHeader>
 
-          <div className="space-y-5 py-2">
+          <fieldset disabled={uploading} className="space-y-5 py-2">
             {/* File upload */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -724,18 +737,23 @@ export function InvoicesTab({ store, addInvoice, updateInvoice, deleteInvoice, a
                   Add another invoice paid together
                 </button>
                 <p className="text-[11px] text-gray-400 -mt-2">
-                  For invoices paid in one payment. Each is saved with its own amount and file, and they show as one grouped entry in the list.
+                  Use separate entries to split one vendor payment across owners. For example, enter $120 for owner X and $80 for owner Y; both can share the same receipt.
                 </p>
+                {extraForms.length > 0 && <div className="rounded-xl border border-gray-200 p-4 space-y-2">
+                  <label htmlFor="shared-payment-total" className="block text-sm font-medium text-gray-700">Total payment (optional check)</label>
+                  <Input id="shared-payment-total" type="number" min="0.01" step="0.01" value={sharedPaymentTotal} onChange={(event) => setSharedPaymentTotal(event.target.value)} placeholder="e.g. 200.00" className="rounded-xl border-gray-200" />
+                  <p className={`text-xs ${paymentSplitMatches ? 'text-gray-500' : 'text-red-600'}`}>Allocated across entries: {fmtMoney(allocatedCents / 100)}{!paymentSplitMatches ? ' — amounts must equal the total payment' : ''}</p>
+                </div>}
               </>
             )}
-          </div>
+          </fieldset>
 
           <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setModalOpen(false)} className="rounded-xl">
+            <Button variant="outline" disabled={uploading} onClick={() => setModalOpen(false)} className="rounded-xl">
               Cancel
             </Button>
             <Button
-              disabled={!isFormValid}
+              disabled={uploading || !isFormValid}
               onClick={handleSave}
               className="bg-gray-900 hover:bg-gray-800 text-white shadow-[0_1px_2px_rgba(0,0,0,0.05)] rounded-xl transition-colors"
             >

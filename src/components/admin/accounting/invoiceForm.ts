@@ -38,7 +38,9 @@ export function housesOfOwner(houses: AccountingHouse[], ownerId: string): Accou
 
 /** True when this entry has everything needed to be saved as an invoice. */
 export function isInvoiceEntryValid(form: InvoiceFormState, houses: AccountingHouse[]): boolean {
-  if (!form.vendor.trim() || !form.date || !(parseFloat(form.amount) > 0)) return false;
+  const amount = Number(form.amount);
+  if (!form.vendor.trim() || !form.date || !Number.isFinite(amount) || amount <= 0 || amount > 99999999.99
+    || !/^\d+(\.\d{1,2})?$/.test(form.amount)) return false;
   if (form.type === 'business') return true;
   const ownerHouses = housesOfOwner(houses, form.ownerId);
   return Boolean(form.ownerId && (ownerHouses.length === 0 || form.houseId));

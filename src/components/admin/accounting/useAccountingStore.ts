@@ -182,9 +182,36 @@ export function useAccountingStore() {
       ({ data, error } = await insert(dbItem));
       saved = { ...item, groupId: undefined };
     }
-    if (error) { toast.error('Failed to add invoice'); return; }
+    if (error) { toast.error('Failed to add invoice'); throw error; }
     setStore(s => ({ ...s, invoices: [{ ...saved, id: data.id }, ...s.invoices] }));
     if (item.type === 'owner') void refreshExpenses();
+  }, [refreshExpenses]);
+
+  const addInvoiceGroup = useCallback(async (items: Omit<InvoiceItem, 'id'>[]) => {
+    if (items.length < 2 || !items.every((item) => item.groupId && item.groupId === items[0].groupId)) {
+      throw new Error('Invoice group is invalid');
+    }
+    const rows = items.map((item) => ({
+      id: crypto.randomUUID(),
+      vendor: item.vendor, description: item.description, date: item.date,
+      amount: item.amount, type: item.type, owner_id: item.ownerId,
+      owner_name: item.ownerName, house_id: item.houseId, house_name: item.houseName,
+      house_note: item.houseNote, note: item.note, status: item.status,
+      created_by: item.createdBy, file_url: item.fileUrl, file_name: item.fileName,
+      google_drive_sync: item.googleDriveSync, google_drive_file_id: item.googleDriveFileId,
+      google_drive_link: item.googleDriveLink, group_id: item.groupId,
+      ...(import.meta.env.VITE_ENABLE_INVOICE_PAYMENT_METHOD === 'true' ? { payment_method: item.paymentMethod || null } : {}),
+    }));
+    const { error } = await supabase.from('accounting_invoices').insert(rows);
+    if (error) {
+      toast.error('Failed to save the invoice group');
+      throw error;
+    }
+    setStore((state) => ({ ...state, invoices: [
+      ...items.map((item, index) => ({ ...item, id: rows[index].id })),
+      ...state.invoices,
+    ] }));
+    if (items.some((item) => item.type === 'owner')) void refreshExpenses();
   }, [refreshExpenses]);
 
   const updateInvoice = useCallback(async (id: string, patch: Partial<InvoiceItem>) => {
@@ -211,9 +238,10 @@ export function useAccountingStore() {
     if (patch.lastSyncedToDrive !== undefined) dbPatch.last_synced_to_drive = patch.lastSyncedToDrive;
 
     const { error } = await supabase.from('accounting_invoices').update(dbPatch).eq('id', id);
-    if (error) { toast.error('Failed to update invoice'); return; }
+    if (error) { toast.error('Failed to update invoice'); return false; }
     setStore(s => ({ ...s, invoices: s.invoices.map(inv => inv.id === id ? { ...inv, ...patch } : inv) }));
     if (LEDGER_INVOICE_FIELDS.some(field => field in patch)) void refreshExpenses();
+    return true;
   }, [refreshExpenses]);
 
   const deleteInvoice = useCallback(async (id: string) => {
@@ -344,6 +372,7 @@ export function useAccountingStore() {
     isLoading,
     fetchStoreData,
     addInvoice,
+    addInvoiceGroup,
     updateInvoice,
     deleteInvoice,
     addBooking,

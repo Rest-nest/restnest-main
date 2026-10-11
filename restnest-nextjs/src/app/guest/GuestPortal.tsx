@@ -1,18 +1,33 @@
 'use client'
 
-import { FormEvent, useEffect, useState } from 'react'
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import styles from './guest.module.css'
+import { PortalExtras } from './PortalExtras'
+import { demoBookings } from '@/lib/guest-portal/catalog'
+import GuestAccountMenu from './GuestAccountMenu'
+import GuestGuideExperience from './GuestGuideExperience'
+import type { GuestGuideData } from './GuestGuideExperience'
 
 interface Stay {
   number: string
   guestName: string
   listingName: string
+  listingImageUrl?: string | null
   checkIn: string | null
   checkOut: string | null
   status: string | null
+  accessExpiresAt?: string
 }
 
 interface Guide {
+  heroImageUrl?: string | null
+  city?: string | null
+  area?: string | null
+  sleeps?: number | null
+  checkInTime?: string | null
+  checkOutTime?: string | null
+  parking?: string
+  sections?: Array<{ id: string; title: string; instructions: string }>
   propertyName: string
   guestName: string
   checkIn: string | null
@@ -25,7 +40,7 @@ interface Guide {
   wifiName: string
   wifiPassword: string
   emergencyContact: string
-  recommendations: Array<{ category: string; title: string; description: string; url: string | null }>
+  recommendations: GuestGuideData['recommendations']
 }
 
 type ArrivalAccess =
@@ -33,26 +48,32 @@ type ArrivalAccess =
   | { status: 'available'; code: string; instruction: string | null }
   | { status: 'unavailable' }
 
+interface PaymentSummary { currency: string; total: number | null; balance: number | null }
+interface BookingSummary { number: string; listingName: string; checkIn: string | null; checkOut: string | null; current: boolean; status?: string | null; canAccess?: boolean }
+
 const DEMO_STAY: Stay = {
   number: 'DEMO-2604',
   guestName: 'Alexandra Chen',
-  listingName: 'Lakeside Residence (demo)',
+  listingImageUrl: '/guest-access-lakeside.webp',
+  listingName: 'Château Okanagan',
   checkIn: '2026-11-12',
   checkOut: '2026-11-17',
   status: 'demo',
 }
 
 const DEMO_GUIDE: Guide = {
-  propertyName: 'Lakeside Residence (demo)', guestName: 'Alexandra Chen',
+  heroImageUrl: '/assets/Kelowna-1280.avif',
+  propertyName: 'Château Okanagan', guestName: 'Alexandra Chen',
   checkIn: '2026-11-12', checkOut: '2026-11-17', areaName: 'Kelowna',
-  address: 'Sample location · Kelowna, British Columbia',
+  address: 'Kelowna, British Columbia',
   checkInInstructions: 'Your host will send arrival details before check-in. Door codes are never shown in this demo.',
   checkOutInstructions: 'Please leave the home as you found it and close all doors and windows before departure.',
   houseRules: 'Please respect quiet hours, keep the home smoke-free, and contact your host before inviting additional visitors.',
   wifiName: 'RestNest-Demo', wifiPassword: 'sample-only', emergencyContact: 'For a real stay, use the contact details provided with your booking.',
   recommendations: [
-    { category: 'restaurants', title: 'Lakeside dining (sample)', description: 'A preview of the local dining recommendations your host can curate.', url: null },
-    { category: 'activities', title: 'Explore the waterfront (sample)', description: 'Shared area activities appear here for every property assigned to Kelowna.', url: null },
+    { category: 'Dining', title: 'Lakeside Dining at Hotel Eldorado', description: 'A relaxed waterfront setting for a long dinner. Ask our concierge for a current restaurant recommendation and reservation help.', url: 'https://www.hoteleldoradokelowna.com/', imageUrl: 'https://image-tc.galaxy.tf/wijpeg-62wknaut17qe5va3ztj5b8mg2/breakfast-at-eldorado-jan-2021-2_standard.jpg?crop=108%2C0%2C1785%2C1339', imageAlt: 'Dining at Hotel Eldorado', travelTime: 'Approx. 12 min drive', mapQuery: 'Hotel Eldorado Kelowna', photoCaption: 'Photo: Hotel Eldorado' },
+    { category: 'Wine & outdoors', title: 'Mission Hill Family Estate', description: 'A wine-country afternoon with estate tastings and views over the Okanagan.', url: 'https://www.missionhillwinery.com/', imageUrl: '/assets/Kelowna-1280.avif', imageAlt: 'Kelowna region — destination image, not a venue photo', travelTime: 'Approx. 30 min drive', mapQuery: 'Mission Hill Family Estate West Kelowna', photoCaption: 'Regional photo: RestNest · venue photo to be supplied' },
+    { category: 'Family', title: 'Waterfront Park', description: 'An easy outing along Kelowna’s waterfront, with room for a relaxed lakeside walk.', url: 'https://www.tourismkelowna.com/', imageUrl: '/assets/waterfront-park-generated.png', imageAlt: 'Generated scene of an Okanagan lakeside park with a waterfront walking path', travelTime: 'Approx. 18 min drive', mapQuery: 'Waterfront Park Kelowna' },
   ],
 }
 
@@ -64,13 +85,20 @@ function formatDate(value: string | null): string {
 }
 
 export default function GuestPortal() {
-  const [step, setStep] = useState<'loading' | 'identify' | 'verify' | 'stay' | 'demo'>('loading')
+  const sessionVersion = useRef(0)
+  const pageStart = useRef<HTMLElement>(null)
+  const [step, setStep] = useState<'loading' | 'identify' | 'verify' | 'stay' | 'account' | 'demo'>('loading')
   const [email, setEmail] = useState('')
-  const [reservationNumber, setReservationNumber] = useState('')
   const [code, setCode] = useState('')
   const [challengeId, setChallengeId] = useState('')
   const [stay, setStay] = useState<Stay | null>(null)
-  const [activeView, setActiveView] = useState<'stay' | 'guide'>('stay')
+  const [accountName, setAccountName] = useState('Guest')
+  const [activeView, setActiveView] = useState<'stay' | 'guide' | 'payments' | 'history' | 'rewards' | 'invoices' | 'experiences' | 'help'>('stay')
+  const [payment, setPayment] = useState<PaymentSummary | null>(null)
+  const [bookings, setBookings] = useState<BookingSummary[] | null>(null)
+  const [historyCursor, setHistoryCursor] = useState<string | null>(null)
+  const [sectionError, setSectionError] = useState('')
+  const [sectionLoading, setSectionLoading] = useState(false)
   const [guide, setGuide] = useState<Guide | null>(null)
   const [guideLoading, setGuideLoading] = useState(false)
   const [guideError, setGuideError] = useState('')
@@ -81,21 +109,105 @@ export default function GuestPortal() {
   const [error, setError] = useState('')
 
   useEffect(() => {
+    if (step === 'loading') return
+    const frame = requestAnimationFrame(() => {
+      pageStart.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [activeView, step, stay?.number])
+
+  const loadAccountHistory = useCallback(async (entryStay?: Stay) => {
+    const version = sessionVersion.current
+    if (entryStay) setStep('loading')
+    setSectionLoading(true); setSectionError('')
+    try {
+      const response = await fetch('/api/guest/history', { cache: 'no-store' })
+      const result = await response.json() as { bookings?: BookingSummary[]; nextCursor?: string | null; error?: string }
+      if (version !== sessionVersion.current) return
+      if (!response.ok || !result.bookings) throw new Error(result.error || 'Booking history is unavailable.')
+      setBookings(result.bookings)
+      setHistoryCursor(result.nextCursor ?? null)
+      if (entryStay) {
+        const available = new Set(result.bookings.filter(booking => booking.canAccess).map(booking => booking.number))
+        available.add(entryStay.number)
+        let cursor = result.nextCursor
+        const seen = new Set<string>()
+        while (available.size < 2 && cursor && !seen.has(cursor)) {
+          seen.add(cursor)
+          const pageResponse = await fetch(`/api/guest/history?afterId=${encodeURIComponent(cursor)}`, { cache: 'no-store' })
+          const page = await pageResponse.json() as { bookings?: BookingSummary[]; nextCursor?: string | null }
+          if (version !== sessionVersion.current) return
+          if (!pageResponse.ok || !page.bookings) throw new Error('Booking history is unavailable.')
+          for (const booking of page.bookings) if (booking.canAccess) available.add(booking.number)
+          cursor = page.nextCursor
+        }
+        setActiveView(available.size === 1 ? 'stay' : 'history')
+      }
+    } catch (cause) {
+      if (version === sessionVersion.current) {
+        setSectionError(cause instanceof Error ? cause.message : 'Booking history is unavailable.')
+        if (entryStay) setActiveView('history')
+      }
+    } finally {
+      if (version === sessionVersion.current) {
+        setSectionLoading(false)
+        if (entryStay) setStep('stay')
+      }
+    }
+  }, [])
+
+  useEffect(() => {
     let cancelled = false
     fetch('/api/guest/stay', { cache: 'no-store' })
       .then(async (response) => {
-        if (!response.ok) return null
-        const result = await response.json() as { reservation: Stay }
-        return result.reservation
+        if (response.ok) {
+          const result = await response.json() as { reservation: Stay }
+          return { stay: result.reservation, account: null }
+        }
+        if (response.status !== 403) return null
+        const accountResponse = await fetch('/api/guest/account', { cache: 'no-store' })
+        if (!accountResponse.ok) return null
+        const result = await accountResponse.json() as { account: { guestName: string } }
+        return { stay: null, account: result.account }
       })
-      .then((reservation) => {
+      .then((result) => {
         if (cancelled) return
-        if (reservation) { setStay(reservation); setStep('stay') }
+        if (result?.stay) { setStay(result.stay); setAccountName(result.stay.guestName); setActiveView('stay'); setStep('stay'); void loadAccountHistory(result.stay) }
+        else if (result?.account) { setAccountName(result.account.guestName); setActiveView('history'); setStep('account'); void loadAccountHistory() }
         else setStep('identify')
       })
       .catch(() => { if (!cancelled) setStep('identify') })
     return () => { cancelled = true }
-  }, [])
+  }, [loadAccountHistory])
+
+  useEffect(() => {
+    if (step !== 'stay' || !stay?.accessExpiresAt) return
+    const expiresAt = new Date(stay.accessExpiresAt).getTime()
+    if (!Number.isFinite(expiresAt)) return
+    let started = false
+    const expire = async () => {
+      if (started || Date.now() < expiresAt) return
+      started = true
+      sessionVersion.current += 1
+      const version = sessionVersion.current
+      setGuide(null); setArrivalAccess(null); setPayment(null); setStay(null); setBookings(null); setHistoryCursor(null)
+      setStep('loading')
+      try {
+        const response = await fetch('/api/guest/account', { cache: 'no-store' })
+        if (version !== sessionVersion.current) return
+        if (!response.ok) { setStep('identify'); return }
+        const result = await response.json() as { account: { guestName: string } }
+        if (version !== sessionVersion.current) return
+        setAccountName(result.account.guestName)
+        setStep('account')
+        void loadAccountHistory()
+      } catch { if (version === sessionVersion.current) setStep('identify') }
+    }
+    const timer = window.setTimeout(() => { void expire() }, Math.max(0, Math.min(expiresAt - Date.now(), 2147483647)))
+    const onVisible = () => { if (document.visibilityState === 'visible') void expire() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible) }
+  }, [step, stay?.accessExpiresAt, loadAccountHistory])
 
   async function requestCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -104,7 +216,7 @@ export default function GuestPortal() {
       const response = await fetch('/api/guest/request-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, reservationNumber }),
+        body: JSON.stringify({ email }),
       })
       const result = await response.json() as { error?: string; message?: string; challengeId?: string }
       if (!response.ok || !result.challengeId) throw new Error(result.error || 'Could not request a code.')
@@ -127,12 +239,26 @@ export default function GuestPortal() {
       })
       const result = await response.json() as { error?: string }
       if (!response.ok) throw new Error(result.error || 'Verification failed.')
+      sessionVersion.current += 1
+      setGuide(null); setPayment(null); setBookings(null); setHistoryCursor(null); setArrivalAccess(null)
       const stayResponse = await fetch('/api/guest/stay', { cache: 'no-store' })
-      if (!stayResponse.ok) throw new Error('Your stay is temporarily unavailable.')
-      const data = await stayResponse.json() as { reservation: Stay }
-      setStay(data.reservation)
+      if (stayResponse.ok) {
+        const data = await stayResponse.json() as { reservation: Stay }
+        setStay(data.reservation)
+        setAccountName(data.reservation.guestName)
+        setStep('stay')
+        setActiveView('stay')
+        void loadAccountHistory(data.reservation)
+      } else if (stayResponse.status === 403) {
+        const accountResponse = await fetch('/api/guest/account', { cache: 'no-store' })
+        if (!accountResponse.ok) throw new Error('Your account is temporarily unavailable.')
+        const data = await accountResponse.json() as { account: { guestName: string } }
+        setAccountName(data.account.guestName)
+        setActiveView('history')
+        setStep('account')
+        void loadAccountHistory()
+      } else throw new Error('Your stay is temporarily unavailable.')
       setCode('')
-      setStep('stay')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Verification failed.')
     } finally { setBusy(false) }
@@ -140,6 +266,8 @@ export default function GuestPortal() {
 
   async function signOut() {
     if (step === 'demo') {
+      sessionVersion.current += 1
+      setPayment(null); setBookings(null); setHistoryCursor(null); setSectionError(''); setSectionLoading(false)
       setStay(null); setGuide(null); setArrivalAccess(null); setActiveView('stay'); setError(''); setStep('identify')
       return
     }
@@ -147,7 +275,8 @@ export default function GuestPortal() {
     try {
       const response = await fetch('/api/guest/logout', { method: 'POST' })
       if (!response.ok) throw new Error('Could not sign out. Please try again.')
-      setStay(null); setGuide(null); setArrivalAccess(null); setActiveView('stay'); setChallengeId(''); setEmail(''); setReservationNumber(''); setCode(''); setMessage('')
+      sessionVersion.current += 1
+      setStay(null); setGuide(null); setArrivalAccess(null); setBookings(null); setHistoryCursor(null); setPayment(null); setActiveView('stay'); setChallengeId(''); setEmail(''); setCode(''); setMessage('')
       setStep('identify')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not sign out.')
@@ -155,20 +284,24 @@ export default function GuestPortal() {
   }
 
   async function openGuide() {
+    const version = sessionVersion.current
     setActiveView('guide')
-    if (step === 'demo') { setGuide(DEMO_GUIDE); setArrivalAccess({ status: 'locked', availableAt: '2026-11-11T23:00:00.000Z' }); return }
+    if (!canOpenGuide) return
+    if (step === 'demo') { setGuide({ ...DEMO_GUIDE, propertyName: stay?.listingName ?? DEMO_GUIDE.propertyName, checkIn: stay?.checkIn ?? null, checkOut: stay?.checkOut ?? null }); setArrivalAccess({ status: 'locked', availableAt: '2026-11-11T23:00:00.000Z' }); return }
     if (guide && process.env.NEXT_PUBLIC_GUEST_DOOR_CODES_ENABLED !== 'true') return
     setGuideLoading(true); setGuideError('')
     try {
       if (!guide) {
         const response = await fetch('/api/guest/guide', { cache: 'no-store' })
         const result = await response.json() as { guide?: Guide; error?: string }
+        if (version !== sessionVersion.current) return
         if (!response.ok || !result.guide) throw new Error(result.error || 'Guide unavailable.')
         setGuide(result.guide)
       }
       if (process.env.NEXT_PUBLIC_GUEST_DOOR_CODES_ENABLED === 'true') {
         const response = await fetch('/api/guest/access', { cache: 'no-store' })
         const result = await response.json() as ArrivalAccess & { error?: string }
+        if (version !== sessionVersion.current) return
         if (response.ok) setArrivalAccess(result)
         else setAccessError(result.error || 'Arrival access is unavailable.')
       }
@@ -177,55 +310,178 @@ export default function GuestPortal() {
     } finally { setGuideLoading(false) }
   }
 
+  async function openSection(view: 'payments' | 'history', cursor?: string, force = false) {
+    const version = sessionVersion.current
+    setActiveView(view)
+    setSectionError('')
+    if (view === 'payments' && !paymentsAvailable) return
+    if (step === 'demo') {
+      if (view === 'payments') { const booking = demoBookings.find(item => item.number === stay?.number) ?? demoBookings[0]; setPayment({ currency: 'CAD', total: booking.total, balance: booking.balance }) }
+      else setBookings([
+        { number: 'DEMO-2604', listingName: 'Ch?teau Okanagan', checkIn: '2026-11-12', checkOut: '2026-11-17', current: true },
+        { number: 'DEMO-2508', listingName: 'Whistler Retreat', checkIn: '2025-08-02', checkOut: '2025-08-09', current: false },
+      ])
+      return
+    }
+    if (!force && ((view === 'payments' && payment) || (view === 'history' && bookings && !cursor))) return
+    setSectionLoading(true)
+    try {
+      const response = await fetch(`/api/guest/${view}${cursor ? `?afterId=${encodeURIComponent(cursor)}` : ''}`, { cache: 'no-store' })
+      const result = await response.json()
+      if (version !== sessionVersion.current) return
+      if (!response.ok) throw new Error(result.error || 'Details are temporarily unavailable.')
+      if (view === 'payments') setPayment(result.payment as PaymentSummary)
+      else {
+        setBookings((previous) => {
+          const merged = cursor ? [...(previous ?? []), ...result.bookings as BookingSummary[]] : result.bookings as BookingSummary[]
+          return [...new Map(merged.map((booking) => [booking.number, booking])).values()]
+        })
+        setHistoryCursor(result.nextCursor ?? null)
+      }
+    } catch (cause) {
+      setSectionError(cause instanceof Error ? cause.message : 'Details are temporarily unavailable.')
+    } finally { setSectionLoading(false) }
+  }
+
+  function formatMoney(amount: number | null, currency: string): string {
+    if (amount == null) return 'Unavailable'
+    return new Intl.NumberFormat('en-CA', { style: 'currency', currency }).format(amount)
+  }
+
+  async function selectBooking(number: string) {
+    if (busy) return
+    setBusy(true)
+    setSectionError('')
+    try {
+      const response = await fetch('/api/guest/select-booking', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reservationId: number }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || 'Could not open this booking.')
+      sessionVersion.current += 1
+      setGuide(null); setArrivalAccess(null); setPayment(null)
+      const stayResponse = await fetch('/api/guest/stay', { cache: 'no-store' })
+      if (!stayResponse.ok) throw new Error('Stay details are temporarily unavailable.')
+      const data = await stayResponse.json() as { reservation: Stay }
+      setStay(data.reservation)
+      setActiveView('stay')
+      setStep('stay')
+    } catch (cause) {
+      setSectionError(cause instanceof Error ? cause.message : 'Could not open this booking.')
+    } finally { setBusy(false) }
+  }
+
+  const canOpenGuide = step === 'demo' || (process.env.NEXT_PUBLIC_GUEST_GUIDES_ENABLED === 'true' && stay?.status !== 'inquiry' && stay?.status !== 'cancelled')
+  const servicesAvailable = step === 'demo' || process.env.NEXT_PUBLIC_GUEST_SERVICES_ENABLED === 'true'
+  const paymentsAvailable = step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true'
+  const guideUnavailableReason = stay?.status === 'inquiry'
+    ? 'Your property guide will be available once your booking is confirmed.'
+    : stay?.status === 'cancelled'
+      ? 'The property guide is unavailable for a cancelled booking.'
+      : 'Your property guide is not available yet. Contact RestNest for help planning your arrival.'
+
   return (
-    <main className={styles.page}>
+    <main ref={pageStart} className={`${styles.page} ${step === 'stay' || step === 'demo' || step === 'account' ? styles.dashboard : ''}`}>
+      {step === 'stay' || step === 'demo' || step === 'account' ? <GuestAccountMenu name={stay?.guestName ?? accountName} busy={busy} onSignOut={signOut} onInvoices={step === 'stay' || step === 'demo' ? () => setActiveView('invoices') : undefined} onHistory={() => { void openSection('history') }} /> : null}
       <div className={styles.shell}>
-        {(step === 'stay' || step === 'demo') && stay ? (
+        {step === 'account' ? <>
+          <div className={styles.stayHeader}>
+            <div><p className={styles.eyebrow}>Your RestNest account</p><h1>Welcome back, {accountName.split(' ')[0]}.</h1></div>
+          </div>
+          <div className={styles.rule} />
+          <p className={styles.stayNote}>Select a booking to view your stay. Past bookings remain available in your history.</p>
+          <section className={styles.detailSection} aria-label="Booking history">
+            <p className={styles.eyebrow}>Your RestNest stays</p><h2>My bookings</h2>
+            {sectionLoading ? <p role="status">Loading booking history…</p> : null}
+            {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
+            {bookings?.length === 0 ? <p>No bookings found for this email.</p> : null}
+            {bookings?.map((booking) => <article key={booking.number} className={styles.historyItem}>
+              <div><p className={styles.eyebrow}>{booking.current ? 'Verified booking' : 'RestNest stay'}</p><h3>{booking.listingName}</h3><p>{formatDate(booking.checkIn)} – {formatDate(booking.checkOut)}</p></div>
+              <span>#{booking.number}{booking.status === 'cancelled' ? ' · Cancelled' : ''}</span>{booking.status !== 'cancelled' ? <button type="button" className={styles.signOut} disabled={busy} onClick={() => { void selectBooking(booking.number) }}>Open stay</button> : null}
+            </article>)}
+            {historyCursor ? <button type="button" className={styles.signOut} disabled={sectionLoading} onClick={() => openSection('history', historyCursor)}>Load more stays</button> : null}
+          </section>
+          <div className={styles.journeyCard}><p className={styles.eyebrow}>RestNest rewards</p><h2>Continue your Journey.</h2><p>Journey manages your points balance, rewards and redemptions. Claim eligible points through your Journey account.</p><a href="https://www.journey.com/traveler/invite/restnest" target="_blank" rel="noopener noreferrer">Open Journey rewards ↗</a></div>
+        </> : (step === 'stay' || step === 'demo') && stay ? (
           <>
-            <div className={styles.stayHeader}>
-              <div><p className={styles.eyebrow}>{step === 'demo' ? 'RestNest demo guest' : 'Your RestNest stay'}</p><h1>Welcome, {stay.guestName.split(' ')[0]}.</h1></div>
-              <button type="button" disabled={busy} onClick={signOut} className={styles.signOut}>{step === 'demo' ? 'Exit demo' : 'Sign out'}</button>
+            <div className={styles.portalContext}>
+              <div><span className={styles.eyebrow}>RestNest / guest space</span><strong>{stay.listingName}</strong></div>
+              <span className={styles.contextReference}>Reservation #{stay.number}</span>
             </div>
-            <div className={styles.rule} />
-            {(step === 'demo' || process.env.NEXT_PUBLIC_GUEST_GUIDES_ENABLED === 'true') ? <nav className={styles.stayNav} aria-label="Guest portal sections">
+            <div className={styles.portalWorkspace}>
+            <nav className={styles.stayNav} aria-label="Guest portal sections">
               <button type="button" className={activeView === 'stay' ? styles.activeNav : ''} onClick={() => setActiveView('stay')} aria-current={activeView === 'stay' ? 'page' : undefined}>My stay</button>
-              <button type="button" className={activeView === 'guide' ? styles.activeNav : ''} onClick={openGuide} aria-current={activeView === 'guide' ? 'page' : undefined}>Property guide</button>
-            </nav> : null}
+              <button type="button" className={activeView === 'guide' ? styles.activeNav : ''} onClick={() => { void openGuide() }} aria-current={activeView === 'guide' ? 'page' : undefined}>Stay guide</button>
+              <button type="button" className={activeView === 'experiences' ? styles.activeNav : ''} onClick={() => setActiveView('experiences')} aria-current={activeView === 'experiences' ? 'page' : undefined}>Concierge</button>
+              <button type="button" className={activeView === 'payments' ? styles.activeNav : ''} onClick={() => openSection('payments')} aria-current={activeView === 'payments' ? 'page' : undefined}>Payments</button>
+              <button type="button" className={activeView === 'rewards' ? styles.activeNav : ''} onClick={() => setActiveView('rewards')} aria-current={activeView === 'rewards' ? 'page' : undefined}>Rewards</button>
+              <button type="button" className={activeView === 'help' ? styles.activeNav : ''} onClick={() => setActiveView('help')} aria-current={activeView === 'help' ? 'page' : undefined}>Help</button>
+            </nav>
+            <div className={styles.workspaceContent}>
+            {activeView === 'invoices' || (activeView === 'experiences' && servicesAvailable) || activeView === 'help' ? <PortalExtras key={`${stay.number}-${step}`} view={activeView} demo={step === 'demo'} supportEnabled={process.env.NEXT_PUBLIC_GUEST_SUPPORT_ENABLED === 'true'} paymentsEnabled={step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true'} onPayments={() => { void openSection('payments') }} /> : null}
             {activeView === 'stay' ? <section className={styles.stayCard} aria-label="Your reservation">
               <div className={styles.stayTop}>
-                <p className={`${styles.eyebrow} ${styles.eyebrowLight}`}>{step === 'demo' ? 'Sample reservation · No real booking' : 'Confirmed reservation'}</p>
-                <h2>{stay.listingName}</h2><p>Reservation #{stay.number}</p>
+                {stay.listingImageUrl ? <img src={stay.listingImageUrl} alt="" aria-hidden="true" className={styles.stayImage} /> : null}
+                <div className={styles.stayTopCopy}>
+                  <p className={`${styles.eyebrow} ${styles.eyebrowLight}`}>Welcome, {stay.guestName.split(' ')[0]}</p>
+                  <h1>{stay.listingName}</h1><p>Reservation #{stay.number}</p>
+                </div>
+                {step !== 'demo' ? <span className={styles.reservationStatus}>{stay.status === 'inquiry' ? 'Inquiry / Awaiting confirmation' : stay.status === 'cancelled' ? 'Cancelled' : ['new', 'modified'].includes(stay.status ?? '') ? 'Confirmed reservation' : 'Status to be confirmed'}</span> : null}
               </div>
               <div className={styles.stayDates}>
                 <div><p className={styles.eyebrow}>Check-in</p><p>{formatDate(stay.checkIn)}</p></div>
                 <div><p className={styles.eyebrow}>Check-out</p><p>{formatDate(stay.checkOut)}</p></div>
               </div>
+              <div className={styles.stayActions}>
+                {canOpenGuide ? <button type="button" className={styles.signOut} onClick={() => { void openGuide() }}>Open stay guide</button> : null}
+                {(step === 'demo' || process.env.NEXT_PUBLIC_GUEST_SERVICES_ENABLED === 'true') ? <button type="button" className={styles.signOut} onClick={() => setActiveView('experiences')}>Add to your stay</button> : null}
+                {(step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true') ? <button type="button" className={styles.signOut} onClick={() => openSection('payments')}>View payment details</button> : null}
+                <button type="button" className={styles.signOut} onClick={() => setActiveView('help')}>Contact RestNest</button>
+              </div>
             </section> : null}
-            {activeView === 'guide' ? <section className={styles.guide} aria-label="Property guide">
-              {step === 'demo' ? <p className={styles.demoBadge}>Demo content · No real property details</p> : null}
+            {activeView === 'stay' ? <div className={styles.homeRewards}><div><p className={styles.eyebrow}>Your rewards</p><h2>Every stay has a next chapter.</h2><p>Claim your points and explore your rewards with Journey.</p></div><button type="button" className={styles.signOut} onClick={() => setActiveView('rewards')}>View rewards ↗</button></div> : null}
+            {activeView === 'stay' && step === 'demo' ? <div className={styles.demoStayGroups}>{['upcoming', 'past'].map(group => <details key={group} className={styles.accordion}><summary>{group === 'upcoming' ? 'More upcoming stays' : 'Past stays'}</summary>{demoBookings.filter(item => item.status === group && item.number !== stay.number).map(item => <article key={item.number} className={styles.invoiceRow}><div><p className={styles.eyebrow}>{item.area}</p><h3>{item.listingName}</h3><p>{formatDate(item.checkIn)} — {formatDate(item.checkOut)}</p></div><button type="button" className={styles.signOut} onClick={() => { if (item.status === 'past') { setActiveView('invoices'); return } setStay({ ...item, status: 'demo' }); setGuide(null); setPayment(null) }}>{item.status === 'past' ? 'View invoice' : 'View stay'}</button></article>)}</details>)}</div> : null}
+            {activeView === 'experiences' && !servicesAvailable ? <section className={styles.detailSection} aria-label="Concierge"><p className={styles.eyebrow}>Make yourself at home</p><h2>Concierge</h2><p>Online service requests are not available yet. Contact RestNest to discuss services for your stay.</p><button type="button" className={styles.primaryAction} onClick={() => setActiveView('help')}>Contact RestNest</button></section> : null}
+            {activeView === 'guide' && !canOpenGuide ? <section className={styles.detailSection} aria-label="Property guide"><p className={styles.eyebrow}>Your home, thoughtfully prepared</p><h2>Stay guide</h2><p>{guideUnavailableReason}</p><button type="button" className={styles.primaryAction} onClick={() => setActiveView('help')}>Contact RestNest</button></section> : null}
+            {activeView === 'guide' && canOpenGuide ? <section aria-label="Property guide">
               {guideLoading ? <p role="status">Loading your property guide…</p> : null}
               {guideError ? <p role="alert" className={styles.error}>{guideError}</p> : null}
-              {guide ? <>
-                <div className={styles.guideIntro}><p className={styles.eyebrow}>Your place</p><h2>{guide.propertyName}</h2><p>{guide.address || 'Address details will be shared by your host.'}</p></div>
-                <div className={styles.guideGrid}>
-                  <div><h3>Arrival</h3><p>{guide.checkInInstructions || 'Arrival details will be shared by your host.'}</p></div>
-                  <div><h3>Departure</h3><p>{guide.checkOutInstructions || 'Checkout details will be shared by your host.'}</p></div>
-                  <div><h3>Wi-Fi</h3><p>{guide.wifiName || 'Ask your host for network details.'}{guide.wifiPassword ? <><br />Password: {guide.wifiPassword}</> : null}</p></div>
-                  <div><h3>House rules</h3><p>{guide.houseRules || 'Please follow the house rules shared with your reservation.'}</p></div>
-                </div>
-                {(step === 'demo' || process.env.NEXT_PUBLIC_GUEST_DOOR_CODES_ENABLED === 'true') ? <div className={styles.arrivalAccess}>
-                  <h3>Door access</h3>
-                  {arrivalAccess?.status === 'locked' ? <p>Your door code appears here 24 hours before check-in.</p> : null}
-                  {arrivalAccess?.status === 'available' ? <><p>Your door code</p><strong>{arrivalAccess.code}</strong>{arrivalAccess.instruction ? <p>{arrivalAccess.instruction}</p> : null}</> : null}
-                  {arrivalAccess?.status === 'unavailable' ? <p>Your host has not provided a door code for this reservation yet.</p> : null}
-                  {accessError ? <p role="alert">{accessError}</p> : null}
-                </div> : null}
-                {guide.emergencyContact ? <div className={styles.guideContact}><h3>Need help?</h3><p>{guide.emergencyContact}</p></div> : null}
-                {guide.recommendations.length > 0 ? <div className={styles.recommendations}><p className={styles.eyebrow}>Explore {guide.areaName || 'the area'}</p><h3>Local recommendations</h3><div className={styles.recommendationGrid}>{guide.recommendations.map((item, index) => <article key={`${item.category}-${item.title}-${index}`}><span>{item.category}</span><h4>{item.title}</h4><p>{item.description}</p>{item.url ? <a href={item.url} target="_blank" rel="noopener noreferrer">Visit website ↗</a> : null}</article>)}</div></div> : null}
-              </> : null}
+              {guide ? <GuestGuideExperience key={guide.propertyName} guide={guide} access={step === 'demo' || process.env.NEXT_PUBLIC_GUEST_DOOR_CODES_ENABLED === 'true' ? arrivalAccess : null} demo={step === 'demo'} servicesEnabled={step === 'demo' || process.env.NEXT_PUBLIC_GUEST_SERVICES_ENABLED === 'true'} onExperiences={() => setActiveView('experiences')} onHelp={() => setActiveView('help')} /> : null}
+              {accessError ? <p role="alert" className={styles.error}>{accessError}</p> : null}
+            </section> : null}
+            {activeView === 'payments' && !paymentsAvailable ? <section className={styles.detailSection} aria-label="Payments"><p className={styles.eyebrow}>Your reservation</p><h2>Payments</h2><p>Online payment details are not available yet. Contact RestNest to confirm your balance and payment options.</p><button type="button" className={styles.primaryAction} onClick={() => setActiveView('help')}>Contact RestNest</button></section> : null}
+            {activeView === 'payments' && paymentsAvailable ? <section className={styles.detailSection} aria-label="Payments">
+              <p className={styles.eyebrow}>Your reservation</p><h2>Payments</h2>
+              {sectionLoading ? <p role="status">Loading payment details…</p> : null}
+              {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
+              {payment ? <div className={styles.moneyGrid}>
+                <div><span>Total stay</span><strong>{formatMoney(payment.total, payment.currency)}</strong></div>
+                <div><span>Remaining balance</span><strong>{formatMoney(payment.balance, payment.currency)}</strong></div>
+              </div> : null}
+              <p className={styles.stayNote}>For payment assistance, contact your host.</p>
+            </section> : null}
+            {activeView === 'history' ? <section className={styles.detailSection} aria-label="Booking history">
+              <p className={styles.eyebrow}>Your RestNest stays</p><h2>My bookings</h2>
+              {sectionLoading ? <p role="status">Loading booking history…</p> : null}
+              {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
+              {bookings?.length === 0 ? <p>No bookings found for this email.</p> : null}
+              {bookings?.map((booking) => <article key={booking.number} className={styles.historyItem}>
+                <div><p className={styles.eyebrow}>{booking.current ? 'Verified booking' : 'Previous or upcoming stay'}</p><h3>{booking.listingName}</h3><p>{formatDate(booking.checkIn)} – {formatDate(booking.checkOut)}</p></div>
+                <span>#{booking.number}{booking.status === 'cancelled' ? ' · Cancelled' : ''}</span>{booking.status !== 'cancelled' ? <button type="button" className={styles.signOut} disabled={busy} onClick={() => { void selectBooking(booking.number) }}>Open stay</button> : null}
+              </article>)}
+              {historyCursor ? <button type="button" className={styles.signOut} disabled={sectionLoading} onClick={() => openSection('history', historyCursor)}>Load more stays</button> : null}
+            </section> : null}
+            {activeView === 'rewards' ? <section className={styles.journeyCard} aria-label="Journey rewards">
+              <p className={styles.eyebrow}>RestNest rewards</p><h2>Continue your Journey.</h2>
+              <p>Earn and use points through RestNest’s Journey partnership. Your current balance and redemption options are managed in your Journey account.</p>
+              <a href="https://www.journey.com/traveler/invite/restnest" target="_blank" rel="noopener noreferrer">Claim or view Journey points ↗</a>
+              <a className={styles.journeySecondary} href="/journey">How Journey works</a>
             </section> : null}
             {error ? <p role="alert" className={styles.error}>{error}</p> : null}
-            {activeView === 'stay' ? <p className={styles.stayNote}>{step === 'demo' ? 'This preview uses fictional details. No email, reservation lookup or payment is connected to this demo.' : 'Your rewards and payment details will appear here as each feature is released.'}</p> : null}
+            {activeView === 'stay' && step !== 'demo' ? <p className={styles.stayNote}>{stay.status === 'inquiry' ? 'Your booking inquiry is awaiting confirmation. The dates shown are requested dates; please check your booking confirmation before making travel plans.' : 'Your rewards and payment details will appear here as each feature is released.'}</p> : null}
+            </div>
+            </div>
           </>
         ) : (
           <>
@@ -240,27 +496,25 @@ export default function GuestPortal() {
                   {step === 'identify' ? (
                     <>
                       <h1>Welcome to your stay.</h1>
-                      <p className={styles.description}>Enter your booking email and reservation number. We’ll send a secure sign-in code to your email.</p>
+                      <p className={styles.description}>Enter the email used for your booking. We’ll send a secure sign-in code to access your stay.</p>
                       <form onSubmit={requestCode} className={styles.form} aria-busy={busy}>
                         <div className={styles.field}><label htmlFor="guest-email">Email address</label><input id="guest-email" type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></div>
-                        <div className={styles.field}><label htmlFor="reservation-number">Reservation number</label><input id="reservation-number" autoComplete="off" required maxLength={80} value={reservationNumber} onChange={(event) => setReservationNumber(event.target.value)} placeholder="Your booking number" /></div>
                         <button type="submit" disabled={busy} className={styles.submit}>{busy ? 'Checking…' : 'Continue with email'}<span aria-hidden="true">→</span></button>
                       </form>
-                      <div className={styles.demoOption}>
-                        <span>Just exploring?</span>
-                        <button type="button" onClick={() => { setStay(DEMO_STAY); setError(''); setStep('demo') }}>Try a demo guest <span aria-hidden="true">→</span></button>
-                      </div>
                     </>
                   ) : (
                     <>
                       <h1>Check your email.</h1>
-                      <p className={styles.description}>Enter the six-digit code sent to {email}. The code expires in ten minutes.</p>
-                      {message ? <p role="status" className={styles.notice}>{message}</p> : null}
+                      <p className={styles.description}>If {email} is linked to an eligible booking, you’ll receive a sign-in code. Enter it below within ten minutes.</p>
+                      <p className={styles.codeHint}>Check your inbox and spam folder for an email from RestNest.</p>
                       <form onSubmit={verify} className={styles.form} aria-busy={busy}>
-                        <div className={styles.field}><label htmlFor="verification-code">Verification code</label><input id="verification-code" className={styles.codeInput} type="text" inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" required maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" /></div>
+                        <div className={styles.field}><label htmlFor="verification-code">Verification code</label><div className={`${styles.codeEntry} ${busy ? styles.codeVerifying : ''}`}>
+                          <input id="verification-code" className={styles.codeCapture} type="text" inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" required maxLength={6} value={code} readOnly={busy} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} aria-describedby="verification-code-hint" />
+                          <div className={styles.codeBoxes} aria-hidden="true">{Array.from({ length: 6 }, (_, index) => <span key={index} className={`${styles.codeBox} ${index === Math.min(code.length, 5) ? styles.codeBoxCurrent : ''}`}>{code[index] || ''}</span>)}</div>
+                        </div><small id="verification-code-hint" className={styles.codeHint}>Enter the 6-digit code. You can also paste it.</small></div>
                         <button type="submit" disabled={busy} className={styles.submit}>{busy ? 'Verifying…' : 'Open my stay'}<span aria-hidden="true">→</span></button>
                       </form>
-                      <button type="button" onClick={() => { setStep('identify'); setCode(''); setError(''); setMessage('') }} className={styles.textButton}>Use different booking details</button>
+                      <button type="button" onClick={() => { setStep('identify'); setCode(''); setError(''); setMessage('') }} className={styles.textButton}>Use a different email</button>
                     </>
                   )}
                   {error ? <p role="alert" className={styles.error}>{error}</p> : null}

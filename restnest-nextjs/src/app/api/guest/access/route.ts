@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { doorCodeAvailableAt } from '@/lib/guest-portal/access-window'
+import { doorCodeAvailableAt, reservationUtcHourToLocal } from '@/lib/guest-portal/access-window'
 import { getAuthorizedReservation, getListingArrivalHour } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
+import { guestAccessPolicy } from '@/lib/guest-portal/policy'
 
 export const runtime = 'nodejs'
 
@@ -15,13 +16,20 @@ export async function GET(request: NextRequest) {
     if (!session) return NextResponse.json({ error: 'Sign in to view arrival access.' }, { status: 401, headers: noStoreHeaders() })
     const reservation = await getAuthorizedReservation(session.reservationId, session.email)
     if (!reservation) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
+    if (reservation.status === 'inquiry' || reservation.status === 'cancelled') {
+      return NextResponse.json({ error: 'Entry details are available after your booking is confirmed.' }, { status: 403, headers: noStoreHeaders() })
+    }
     if (!reservation.doorCode) return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
 
-    let checkInHour = reservation.checkInTime
+    let checkInHour = reservationUtcHourToLocal(reservation.arrivalDate, reservation.checkInTime)
+    if (reservation.checkInTime != null && checkInHour == null) {
+      return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
+    }
     if (!Number.isInteger(checkInHour) && reservation.listingMapId) {
       checkInHour = await getListingArrivalHour(reservation.listingMapId)
     }
-    const availableAt = doorCodeAvailableAt(reservation.arrivalDate, checkInHour)
+    const policy = await guestAccessPolicy()
+    const availableAt = doorCodeAvailableAt(reservation.arrivalDate, checkInHour, undefined, policy.door_hours)
     if (!availableAt) return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
     if (Date.now() < availableAt.getTime()) {
       return NextResponse.json({ status: 'locked', availableAt: availableAt.toISOString() }, { headers: noStoreHeaders() })

@@ -13,6 +13,8 @@ import { toast } from 'sonner';
 import { GuestForm } from './GuestForm';
 import { GuestDetails } from './GuestDetails';
 import { GuestGuidesManager } from './GuestGuidesManager';
+import { GuestPortalOperations, type GuestOperationsSection } from './GuestPortalOperations';
+import { GuestWorkspaceNavigation, type GuestWorkspaceSection } from './GuestWorkspaceNavigation';
 import { GuestInterestForm } from './GuestInterestForm';
 import type { Guest } from '../../lib/supabase';
 import { convertToCSV, downloadCSV, parseCSV, generateTimestamp } from '../../lib/csvUtils';
@@ -27,7 +29,7 @@ export function GuestsManager() {
   const [showInterestForm, setShowInterestForm] = useState(false);
   const [selectedGuest, setSelectedGuest] = useState<Guest | null>(null);
   const [viewingGuest, setViewingGuest] = useState<Guest | null>(null);
-  const [section, setSection] = useState<'profiles' | 'guides'>('profiles');
+  const [section, setSection] = useState<GuestWorkspaceSection>('Directory');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { guests, loading, error, refetch, createGuest, updateGuest, deleteGuest } = useGuests();
@@ -183,12 +185,14 @@ export function GuestsManager() {
     fileInputRef.current?.click();
   };
 
-  if (import.meta.env.VITE_ENABLE_GUEST_GUIDES === 'true' && section === 'guides') {
-    return <div className="space-y-6">
-      <Button variant="outline" onClick={() => setSection('profiles')}>Back to guest profiles</Button>
-      <GuestGuidesManager />
-    </div>;
-  }
+  const guidesEnabled = import.meta.env.VITE_ENABLE_GUEST_GUIDES === 'true';
+  const navigation = <GuestWorkspaceNavigation active={section} onChange={setSection} guidesEnabled={guidesEnabled} />;
+
+  if (section === 'Guides' && guidesEnabled) return <div className="space-y-6">{navigation}<GuestGuidesManager /></div>;
+  if (section !== 'Directory' && section !== 'Guides') return <div className="space-y-6">
+    {navigation}
+    <GuestPortalOperations section={section as GuestOperationsSection} onSectionChange={setSection} onGuides={() => setSection('Guides')} />
+  </div>;
 
   // Show interest form if active
   if (showInterestForm) {
@@ -260,6 +264,7 @@ export function GuestsManager() {
 
   return (
     <div className="space-y-6">
+      {navigation}
       {/* Header */}
       <Card className="restnest-card">
         <div className="p-8">
@@ -271,7 +276,6 @@ export function GuestsManager() {
               </p>
             </div>
             <div className="flex gap-3">
-              {import.meta.env.VITE_ENABLE_GUEST_GUIDES === 'true' ? <Button variant="outline" onClick={() => setSection('guides')}>Property guides</Button> : null}
               <Button
                 onClick={() => { setSelectedGuest(null); setShowForm(true); }}
                 className="restnest-button"

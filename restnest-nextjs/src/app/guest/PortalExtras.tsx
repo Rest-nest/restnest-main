@@ -1,0 +1,144 @@
+'use client'
+
+import { FormEvent, useEffect, useRef, useState } from 'react'
+import { demoBookings, demoOffers, PortalOffer, PortalRequest, supportTopics } from '@/lib/guest-portal/catalog'
+import styles from './guest.module.css'
+
+export type ExtraView = 'experiences' | 'help' | 'invoices'
+const money = (value: number, currency = 'CAD') => new Intl.NumberFormat('en-CA', { style: 'currency', currency }).format(value)
+
+export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPayments }: { view: ExtraView; demo: boolean; supportEnabled: boolean; paymentsEnabled: boolean; onPayments: () => void }) {
+  const [offers, setOffers] = useState<PortalOffer[]>(demo ? demoOffers : [])
+  const [requests, setRequests] = useState<PortalRequest[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [topic, setTopic] = useState<string>(supportTopics[0])
+  const [message, setMessage] = useState('')
+  const [selectedOffer, setSelectedOffer] = useState<PortalOffer | null>(null)
+  const [requestOpen, setRequestOpen] = useState(false)
+  const [invoice, setInvoice] = useState<(typeof demoBookings)[number] | null>(null)
+  const requestDialog = useRef<HTMLDialogElement>(null)
+  const invoiceDialog = useRef<HTMLDialogElement>(null)
+  const requestId = useRef<string | null>(null)
+  const mounted = useRef(true)
+
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => {
+    if (demo || view === 'invoices' || (view === 'help' && !supportEnabled)) return
+    const controller = new AbortController()
+    setLoading(true); setError('')
+    fetch(`/api/guest/${view === 'experiences' ? 'services' : 'support'}`, { cache: 'no-store', signal: controller.signal })
+      .then(async response => {
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || 'Details unavailable.')
+        if (!controller.signal.aborted) {
+          if (view === 'experiences') setOffers(data.offers)
+          else setRequests(data.requests)
+        }
+      }).catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Details unavailable.') })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [demo, view, supportEnabled])
+
+  useEffect(() => { if (requestOpen) requestDialog.current?.showModal(); else requestDialog.current?.close() }, [requestOpen])
+  useEffect(() => { if (invoice) invoiceDialog.current?.showModal(); else invoiceDialog.current?.close() }, [invoice])
+
+  function openRequest(offer: PortalOffer | null = null) {
+    setSelectedOffer(offer); setTopic(offer ? 'Concierge request' : supportTopics[0])
+    setMessage(''); setError(''); requestId.current = null; setRequestOpen(true)
+  }
+
+  async function submitRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const text = message.trim()
+    if (text.length < 10 || text.length > 2000) { setError('Please enter 10–2,000 characters.'); return }
+    requestId.current ??= crypto.randomUUID()
+    const id = requestId.current
+    setLoading(true); setError('')
+    try {
+      const requestMessage = selectedOffer ? `${selectedOffer.title}: ${text}` : text
+      if (requestMessage.length > 2000) throw new Error('Please shorten your message.')
+      if (!demo) {
+        const response = await fetch('/api/guest/support', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, topic, message: requestMessage, offerId: selectedOffer?.id ?? null }) })
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || 'Your request could not be saved.')
+      }
+      if (!mounted.current) return
+      setRequests(previous => [{ id, topic, message: requestMessage, status: 'open', reply: null, created_at: new Date().toISOString() }, ...previous.filter(item => item.id !== id)])
+      setNotice(demo ? 'Request saved for this session.' : 'Your request has been saved. Check Help for updates from your host.')
+      setRequestOpen(false)
+    } catch (cause) { if (mounted.current) setError(cause instanceof Error ? cause.message : 'Request unavailable.') }
+    finally { if (mounted.current) setLoading(false) }
+  }
+
+  return <section className={styles.portalSection}>
+    <p className={styles.eyebrow}>{view === 'experiences' ? 'Make more of your stay' : view === 'invoices' ? 'Your RestNest stays' : 'Your RestNest host'}</p>
+    <h2>{view === 'experiences' ? 'A stay, made yours.' : view === 'invoices' ? 'Your invoices.' : 'We’re here for you.'}</h2>
+    <p className={styles.sectionLead}>{view === 'experiences' ? 'A private chef, a quiet moment, a day out. Make the stay your own.' : view === 'invoices' ? 'Your booking documents, together in one place.' : 'A comfortable stay starts with a little support.'}</p>
+    {loading && !requestOpen ? <p role="status">Loading…</p> : null}
+    {error && !requestOpen ? <p role="alert" className={styles.error}>{error}</p> : null}
+    {notice ? <p role="status" className={styles.notice}>{notice}</p> : null}
+
+    {view === 'experiences' ? <>
+      <p className={styles.information}>Your host confirms availability, timing and the final price before a service is booked. Journey reward eligibility is managed through your Journey account.</p>
+      <div className={styles.offerGrid}>{offers.map(offer => <article key={offer.id} className={styles.offerCard}>
+        <p className={styles.eyebrow}>{offer.category}</p><h3>{offer.title}</h3><p>{offer.description}</p>
+        <strong>{offer.priceCents == null ? 'On request' : `From ${money(offer.priceCents / 100, offer.currency)}`}</strong>
+        <small>Final pricing, taxes and fees confirmed by your host.</small>
+        {demo || supportEnabled ? <button type="button" className={styles.primaryAction} onClick={() => openRequest(offer)}>Request this service <span aria-hidden="true">↗</span></button> : <p>Contact your host to arrange this service.</p>}
+      </article>)}</div>
+      {!loading && !error && offers.length === 0 ? <p className={styles.information}>Your host has not published services for this property yet.</p> : null}
+      <details className={styles.accordion}><summary>Explore your next RestNest stay</summary><p>Find your next home and check reward options through Journey.</p><a href="/properties" className={styles.inlineLink}>Explore the collection ↗</a></details>
+    </> : null}
+
+    {view === 'help' ? <>
+      <div className={styles.helpGrid}>
+        <article className={styles.offerCard}><p className={styles.eyebrow}>Let’s take care of it</p><h3>What can we help with?</h3><p>Arrival questions, something in the home, or a special request for your stay.</p>
+          {demo || supportEnabled ? <button type="button" className={styles.primaryAction} onClick={() => openRequest()}>Write a request</button> : <p>Use the host contact details provided with your booking.</p>}
+        </article>
+        <article className={styles.offerCard}><h3>A few quick answers</h3>
+          <details className={styles.accordion}><summary>When will I receive my door code?</summary><p>Your door code becomes available 24 hours before check-in when your booking and entry details are confirmed. Open the Stay guide for access details.</p></details>
+          <details className={styles.accordion}><summary>Can I arrive early or leave later?</summary><p>Ask your host before changing your arrival or departure time. Availability depends on the home’s preparation schedule.</p></details>
+          <details className={styles.accordion}><summary>Where can I find my invoice?</summary><p>Use Invoices for booking documents. Your host can help when a document has not been published.</p></details>
+        </article>
+      </div>
+      <p className={styles.information}>For an immediate emergency in Canada, call 911. Requests here are not an emergency service.</p>
+      <h3 className={styles.sectionSubheading}>Your requests</h3>
+      {requests.length === 0 ? <p className={styles.sectionLead}>No requests yet.</p> : requests.map(item => <article className={styles.requestCard} key={item.id}><div><strong>{item.topic}</strong><span className={styles.statusTag}>{item.status.replace('_', ' ')}</span></div><p>{item.message}</p>{item.reply ? <p className={styles.information}><strong>Your host:</strong> {item.reply}</p> : <small>Awaiting your host’s response.</small>}</article>)}
+    </> : null}
+
+    {view === 'invoices' ? demo ? <div className={styles.invoiceList}>{demoBookings.map(booking => <article className={styles.invoiceRow} key={booking.number}>
+      <div><p className={styles.eyebrow}>{booking.number}</p><h3>{booking.listingName}</h3><p>{booking.checkIn} — {booking.checkOut}</p></div>
+      <div><strong>{money(booking.total)}</strong><p>{booking.balance ? `${money(booking.balance)} remaining` : 'Paid in full'}</p></div>
+      <button type="button" className={styles.signOut} onClick={() => setInvoice(booking)}>View booking summary</button>
+    </article>)}</div> : <div className={styles.information}><p>Invoice documents have not been connected yet. Contact your host for your official invoice.</p>{paymentsEnabled ? <button type="button" className={styles.signOut} onClick={onPayments}>View payment summary</button> : null}</div> : null}
+
+    <dialog ref={requestDialog} className={styles.portalDialog} onCancel={() => setRequestOpen(false)} onClose={() => setRequestOpen(false)} aria-labelledby="request-title">
+      <div className={styles.dialogHeader}><h3 id="request-title">{selectedOffer ? selectedOffer.title : 'A little help from your host'}</h3><button type="button" className={styles.signOut} disabled={loading} onClick={() => setRequestOpen(false)} aria-label="Close request">×</button></div>
+      <form onSubmit={submitRequest} className={styles.requestForm}>
+        <label htmlFor="support-topic">What can we help with?</label><select id="support-topic" disabled={!!selectedOffer} value={topic} onChange={event => setTopic(event.target.value)}>{supportTopics.map(value => <option key={value}>{value}</option>)}</select>
+        <label htmlFor="support-message">Your message</label><textarea id="support-message" autoFocus rows={5} minLength={10} maxLength={selectedOffer ? 1800 : 2000} required value={message} onChange={event => setMessage(event.target.value)} placeholder="Tell us a little more, including any preferred date or time…" />
+        {!demo ? <p className={styles.sectionLead}>Your host will review your request. Services are confirmed separately.</p> : null}
+        {error ? <p role="alert" className={styles.error}>{error}</p> : null}
+        <button type="submit" className={styles.primaryAction} disabled={loading}>{loading ? 'Saving…' : demo ? 'Save request' : 'Send request'}</button>
+      </form>
+    </dialog>
+    <dialog ref={invoiceDialog} className={`${styles.portalDialog} ${styles.printInvoice}`} onCancel={() => setInvoice(null)} onClose={() => setInvoice(null)} aria-labelledby="invoice-title">
+      {invoice ? <><div className={styles.dialogHeader}><h3 id="invoice-title">Booking summary</h3><button type="button" className={styles.signOut} onClick={() => setInvoice(null)} aria-label="Close invoice">×</button></div>
+        <p className={styles.eyebrow}>RestNest Hospitality</p><h3>{invoice.listingName}</h3><p>{invoice.guestName} · {invoice.number}</p><p>{invoice.checkIn} — {invoice.checkOut}</p>
+        <div className={styles.invoiceRow}><span>Total stay</span><strong>{money(invoice.total)}</strong></div><div className={styles.invoiceRow}><span>Paid</span><strong>{money(invoice.total - invoice.balance)}</strong></div><div className={styles.invoiceRow}><span>Remaining</span><strong>{money(invoice.balance)}</strong></div>
+        <button type="button" className={styles.primaryAction} onClick={() => window.print()}>Print / Save as PDF</button></> : null}
+    </dialog>
+  </section>
+}
+
+export function LocalRecommendations({ areaName, items }: { areaName: string | null; items: Array<{ category: string; title: string; description: string; url: string | null }> }) {
+  const [category, setCategory] = useState('all')
+  const categories = [...new Set(items.map(item => item.category))]
+  const visible = category === 'all' ? items : items.filter(item => item.category === category)
+  return <section className={styles.recommendations}><p className={styles.eyebrow}>The local edit</p><h3>A little more {areaName || 'local'}.</h3>
+    <div className={styles.filterBar} aria-label="Recommendation categories">{['all', ...categories].map(value => <button type="button" key={value} aria-pressed={category === value} className={category === value ? styles.selectedFilter : ''} onClick={() => setCategory(value)}>{value}</button>)}</div>
+    {visible.length ? <div className={styles.recommendationGrid}>{visible.map((item, index) => <article key={`${item.category}-${item.title}-${index}`}><span>{item.category}</span><h4>{item.title}</h4><p>{item.description}</p>{item.url && /^https?:\/\//i.test(item.url) ? <a href={item.url} target="_blank" rel="noopener noreferrer">Visit website ↗</a> : null}</article>)}</div> : <p className={styles.information}>Your host has not added recommendations in this category yet.</p>}
+  </section>
+}

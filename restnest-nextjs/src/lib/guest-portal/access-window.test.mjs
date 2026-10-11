@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { doorCodeAvailableAt, stayIsAccessible } from './access-window.ts'
+import { doorCodeAvailableAt, reservationUtcHourToLocal, stayIsAccessible } from './access-window.ts'
+
+test('reservation UTC hours map to the stay calendar day, including next UTC day', () => {
+  assert.equal(reservationUtcHourToLocal('2026-11-12', 23), 16)
+  assert.equal(reservationUtcHourToLocal('2026-11-12', 1), 18)
+  assert.equal(reservationUtcHourToLocal('2026-11-12', 18), 11)
+  assert.equal(reservationUtcHourToLocal('2026-11-12', 25), null)
+  assert.equal(reservationUtcHourToLocal('invalid', 18), null)
+  assert.equal(reservationUtcHourToLocal('2026-11-12', null), null)
+  assert.equal(doorCodeAvailableAt('2026-11-12', reservationUtcHourToLocal('2026-11-12', 1))?.toISOString(), '2026-11-12T01:00:00.000Z')
+})
 
 test('access is available before check-in and until the local checkout hour', () => {
   assert.equal(stayIsAccessible('2026-11-17', 11, 0, new Date('2026-11-16T20:00:00Z')), true)

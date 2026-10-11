@@ -12,6 +12,7 @@ dist
 dist-ssr
 *.local
 .env
+.local/
 *.zip
 tsconfig.app.tsbuildinfo
 .vercel

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getAuthorizedReservation } from '@/lib/guest-portal/hostaway'
+import { getVerifiedReservation } from '@/lib/guest-portal/hostaway'
 import { allowAttempt, clientIp, codeHash, GUEST_COOKIE, newToken, noStoreHeaders, sameOrigin, SESSION_LIFETIME_SECONDS, hashValue } from '@/lib/guest-portal/security'
 import { guestPortalStore } from '@/lib/guest-portal/store'
 
@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
     if (!verified) return NextResponse.json({ error: 'Invalid or expired code.' }, { status: 400, headers: noStoreHeaders() })
 
     // A booking may have been cancelled or reassigned after the code was sent.
-    const reservation = await getAuthorizedReservation(verified.verified_reservation_id, verified.verified_email)
+    const reservation = await getVerifiedReservation(verified.verified_reservation_id, verified.verified_email)
     if (!reservation) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
 
     const token = newToken()

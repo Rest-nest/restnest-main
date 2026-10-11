@@ -47,7 +47,7 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
   const linkClasses = (path: string) => {
     const isActive = pathname === path
     const baseClasses = 'hover:text-gold transition-all duration-300 relative after:absolute after:bottom-0 after:left-0 after:w-full after:h-0.5 after:bg-gold after:scale-x-0 hover:after:scale-x-100 after:transition-transform after:duration-300'
-    const colorClasses = shouldBeTransparent && !isScrolled ? 'text-white' : 'text-dark'
+    const colorClasses = shouldBeTransparent && !isScrolled ? 'text-white' : pathname === '/guest' ? 'text-[#302a25]' : 'text-dark'
     const activeClasses = isActive ? 'text-gold after:scale-x-100' : ''
     return `${baseClasses} ${colorClasses} ${activeClasses}`
   }
@@ -114,19 +114,20 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
         </nav>
 
         {/* CTA Button */}
-        <div className="hidden lg:flex items-center gap-4">
+        <div className="flex items-center gap-4 ml-auto lg:ml-0">
           <Link
             href="/properties"
-            className="bg-gold hover:bg-gold/90 text-white px-6 py-3 text-sm font-bold tracking-wider transition-all duration-300 shadow-md hover:shadow-lg uppercase border-2 border-gold hover:border-gold/90"
+            className="hidden lg:block bg-gold hover:bg-gold/90 text-white px-6 py-3 text-sm font-bold tracking-wider transition-all duration-300 shadow-md hover:shadow-lg uppercase border-2 border-gold hover:border-gold/90"
           >
             Book Your Stay
           </Link>
+          <div id="guest-account-slot" />
         </div>
 
         {/* Mobile Menu Button */}
         <button
           onClick={toggleMobileMenu}
-          className={`lg:hidden p-2 ${shouldBeTransparent && !isScrolled ? 'text-white' : 'text-dark'}`}
+          className={`lg:hidden p-2 ${shouldBeTransparent && !isScrolled ? 'text-white' : pathname === '/guest' ? 'text-[#302a25]' : 'text-dark'}`}
           aria-label="Open navigation menu"
         >
           <svg

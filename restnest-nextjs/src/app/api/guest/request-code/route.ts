@@ -13,20 +13,21 @@ export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return NextResponse.json({ error: 'Invalid request origin' }, { status: 403, headers: noStoreHeaders() })
 
   let email: string
-  let reservationNumber: string
   try {
     const body = await request.json()
     email = String(body.email ?? '').trim().toLowerCase()
-    reservationNumber = String(body.reservationNumber ?? '').trim().toLowerCase()
   } catch {
     return NextResponse.json({ error: 'Invalid request' }, { status: 400, headers: noStoreHeaders() })
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254
-    || !/^[a-z0-9][a-z0-9_-]{0,79}$/.test(reservationNumber)) {
-    return NextResponse.json({ error: 'Enter a valid email and reservation number.' }, { status: 400, headers: noStoreHeaders() })
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return NextResponse.json({ error: 'Enter a valid email address.' }, { status: 400, headers: noStoreHeaders() })
   }
 
-  if (!process.env.MAILGUN_API_KEY || !process.env.MAILGUN_DOMAIN || !process.env.GUEST_PORTAL_FROM_EMAIL
+  const emailProvider = process.env.GUEST_PORTAL_EMAIL_PROVIDER ?? 'mailgun'
+  const emailConfigured = emailProvider === 'resend'
+    ? Boolean(process.env.RESEND_API_KEY)
+    : emailProvider === 'mailgun' && Boolean(process.env.MAILGUN_API_KEY && process.env.MAILGUN_DOMAIN)
+  if (!emailConfigured || !process.env.GUEST_PORTAL_FROM_EMAIL
     || !process.env.GUEST_PORTAL_OTP_SECRET || !process.env.SUPABASE_SERVICE_ROLE_KEY
     || !process.env.HOSTAWAY_CLIENT_ID || !process.env.HOSTAWAY_CLIENT_SECRET) {
     return NextResponse.json({ error: 'Verification is temporarily unavailable.' }, { status: 503, headers: noStoreHeaders() })
@@ -35,14 +36,14 @@ export async function POST(request: NextRequest) {
   try {
     const [ipAllowed, pairAllowed] = await Promise.all([
       allowAttempt(`request-ip:${clientIp(request)}`, 30, '1 hour'),
-      allowAttempt(`request-pair:${email}:${reservationNumber}`, 5, '15 minutes'),
+      allowAttempt(`request-email:${email}`, 5, '15 minutes'),
     ])
     if (!ipAllowed || !pairAllowed) {
       return NextResponse.json({ error: 'Too many attempts. Please try again later.' }, { status: 429, headers: noStoreHeaders() })
     }
 
     const challengeId = randomUUID()
-    const reservation = await findGuestReservation(email, reservationNumber)
+    const reservation = await findGuestReservation(email)
     if (reservation) {
       const code = newCode()
       const { error } = await guestPortalStore().from('guest_login_challenges').insert({

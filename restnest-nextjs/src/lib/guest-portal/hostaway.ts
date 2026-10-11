@@ -1,5 +1,7 @@
 import 'server-only'
-import { stayIsAccessible } from './access-window'
+import { reservationUtcHourToLocal, stayAccessExpiresAt } from './access-window'
+import { bookingMatchesIdentity, bookingMatchesLocalTestInquiry } from './booking-identity'
+import { guestAccessPolicy } from './policy'
 
 export interface GuestReservation {
   id: number
@@ -19,9 +21,10 @@ export interface GuestReservation {
   currency?: string | null
   totalPrice?: number | null
   remainingBalance?: number | null
+  accessExpiresAt?: string
 }
 
-const ACTIVE_STATUSES = new Set(['new', 'modified'])
+const HISTORY_STATUSES = new Set(['new', 'modified', 'cancelled'])
 let tokenCache: { value: string; expiresAt: number } | null = null
 
 export async function hostawayAccessToken(): Promise<string> {
@@ -55,32 +58,62 @@ async function hostawayGet<T>(path: string): Promise<T> {
   return data.result
 }
 
-function matches(reservation: GuestReservation, email: string, number: string): boolean {
-  const identifiers = [reservation.id, reservation.reservationId, reservation.confirmationCode]
-  return ACTIVE_STATUSES.has(reservation.status ?? '')
-    && reservation.guestEmail?.trim().toLowerCase() === email
-    && identifiers.some((value) => value != null && String(value).trim().toLowerCase() === number)
+const matches = (booking: GuestReservation, email: string, number: string) =>
+  bookingMatchesIdentity(booking, email, number)
+  || bookingMatchesLocalTestInquiry(booking, email, number, {
+    nodeEnv: process.env.NODE_ENV,
+    origin: process.env.GUEST_PORTAL_ORIGIN,
+    databaseUrl: process.env.GUEST_SUPABASE_URL,
+    inquiryId: process.env.GUEST_PORTAL_LOCAL_TEST_INQUIRY_ID,
+  })
+
+async function reservationCheckout(reservation: GuestReservation): Promise<Date | null> {
+  if (reservation.isDatesUnspecified === 1 || !reservation.departureDate) return null
+  let checkOutHour = reservationUtcHourToLocal(reservation.departureDate, reservation.checkOutTime)
+  if (reservation.checkOutTime != null && checkOutHour == null) return null
+  if (!Number.isInteger(checkOutHour)) {
+    if (!reservation.listingMapId) return null
+    const listing = await hostawayGet<{ checkOutTime?: number | null }>(`listings/${reservation.listingMapId}`)
+    checkOutHour = listing.checkOutTime ?? null
+  }
+  const expiry = stayAccessExpiresAt(reservation.departureDate, checkOutHour, reservation.isDatesUnspecified)
+  if (!expiry) return null
+  const policy = await guestAccessPolicy()
+  return new Date(expiry.getTime() + policy.checkout_hours * 60 * 60 * 1000)
 }
 
-async function stayIsCurrent(reservation: GuestReservation): Promise<boolean> {
-  if (reservation.isDatesUnspecified === 1 || !reservation.departureDate) return false
-  let checkOutHour = reservation.checkOutTime
-  if (!Number.isInteger(checkOutHour)) {
-    if (!reservation.listingMapId) return false
-    const listing = await hostawayGet<{ checkOutTime?: number | null }>(`listings/${reservation.listingMapId}`)
-    checkOutHour = listing.checkOutTime
-  }
-  return stayIsAccessible(reservation.departureDate, checkOutHour, reservation.isDatesUnspecified)
+export async function stayIsCurrent(reservation: GuestReservation): Promise<boolean> {
+  const expiry = await reservationCheckout(reservation)
+  return expiry != null && Date.now() < expiry.getTime()
 }
 
 /** Only the email address on an active Hostaway booking can receive a code. */
-export async function findGuestReservation(email: string, number: string): Promise<GuestReservation | null> {
+export async function findGuestReservation(email: string, number?: string): Promise<GuestReservation | null> {
+  if (!number) {
+    let emailCursor: number | null = null
+    let historicalBooking: GuestReservation | null = null
+    for (let page = 0; page < 5; page++) {
+      const params = new URLSearchParams({ guestEmail: email, limit: '100' })
+      if (emailCursor) params.set('afterId', String(emailCursor))
+      const reservations = await hostawayGet<GuestReservation[]>(`reservations?${params}`)
+      for (const reservation of reservations) {
+        const owned = reservation.guestEmail?.trim().toLowerCase() === email.trim().toLowerCase()
+        if (!owned || (!HISTORY_STATUSES.has(reservation.status ?? '') && !matches(reservation, email, String(reservation.id)))) continue
+        if (reservation.status !== 'cancelled' && await stayIsCurrent(reservation)) return reservation
+        if (!historicalBooking) historicalBooking = reservation
+      }
+      if (reservations.length < 100) break
+      emailCursor = reservations[reservations.length - 1]?.id ?? null
+      if (!emailCursor) break
+    }
+    return historicalBooking
+  }
   if (/^\d{1,12}$/.test(number)) {
     try {
       const reservation = await hostawayGet<GuestReservation>(`reservations/${number}`)
-      if (matches(reservation, email, number) && await stayIsCurrent(reservation)) return reservation
+      if (matches(reservation, email, number) && (process.env.GUEST_PORTAL_HISTORY_ENABLED === 'true' || await stayIsCurrent(reservation))) return reservation
     } catch (error) {
-      if (!(error instanceof Error) || !error.message.includes('(404)')) throw error
+      if (!(error instanceof Error) || !/\((403|404)\)/.test(error.message)) throw error
     }
   }
 
@@ -92,7 +125,7 @@ export async function findGuestReservation(email: string, number: string): Promi
     if (afterId) params.set('afterId', String(afterId))
     const reservations = await hostawayGet<GuestReservation[]>(`reservations?${params}`)
     const found = reservations.find((reservation) => matches(reservation, email, number))
-    if (found && await stayIsCurrent(found)) return found
+    if (found && (process.env.GUEST_PORTAL_HISTORY_ENABLED === 'true' || await stayIsCurrent(found))) return found
     if (reservations.length < 100) break
     afterId = reservations[reservations.length - 1]?.id ?? null
     if (!afterId) break
@@ -100,9 +133,30 @@ export async function findGuestReservation(email: string, number: string): Promi
   return null
 }
 
-export async function getAuthorizedReservation(id: string, email: string): Promise<GuestReservation | null> {
-  const reservation = await hostawayGet<GuestReservation>(`reservations/${encodeURIComponent(id)}`)
-  return matches(reservation, email, id) && await stayIsCurrent(reservation) ? reservation : null
+export async function getVerifiedReservation(id: string, email: string, includePayments = false): Promise<GuestReservation | null> {
+  const reservation = await hostawayGet<GuestReservation>(`reservations/${encodeURIComponent(id)}${includePayments ? '?includePayments=1' : ''}`)
+  const owned = reservation.guestEmail?.trim().toLowerCase() === email.trim().toLowerCase()
+  return owned && (HISTORY_STATUSES.has(reservation.status ?? '') || matches(reservation, email, id)) ? reservation : null
+}
+
+export async function getAuthorizedReservation(id: string, email: string, includePayments = false): Promise<GuestReservation | null> {
+  const reservation = await getVerifiedReservation(id, email, includePayments)
+  if (!reservation || reservation.status === 'cancelled') return null
+  const expiry = await reservationCheckout(reservation)
+  return expiry && Date.now() < expiry.getTime() ? { ...reservation, accessExpiresAt: expiry.toISOString() } : null
+}
+
+/** Only non-sensitive booking summaries for the already verified email. */
+export async function getGuestBookingHistory(email: string, afterId?: string): Promise<{ bookings: GuestReservation[]; nextCursor: string | null }> {
+  const params = new URLSearchParams({ guestEmail: email, limit: '50' })
+  if (afterId) params.set('afterId', afterId)
+  const reservations = await hostawayGet<GuestReservation[]>(`reservations?${params}`)
+  return {
+    bookings: reservations.filter((reservation) =>
+      (HISTORY_STATUSES.has(reservation.status ?? '') || matches(reservation, email, String(reservation.id))) && reservation.guestEmail?.trim().toLowerCase() === email,
+    ),
+    nextCursor: reservations.length === 50 ? String(reservations[reservations.length - 1].id) : null,
+  }
 }
 
 export async function getListingArrivalHour(listingId: number): Promise<number | null> {

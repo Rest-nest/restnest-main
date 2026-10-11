@@ -32,6 +32,7 @@ export const INVOICE_SHEET_HEADERS = [
   'Drive link',
   'Added by',
   'Invoice ID',
+  'How was it paid',
 ] as const;
 
 type Cell = string | number;
@@ -67,6 +68,7 @@ export function buildInvoiceRows(invoices: InvoiceItem[]): Cell[][] {
       hyperlink(inv.googleDriveLink, 'View on Drive'),
       text(inv.createdBy),
       inv.id,
+      text(inv.paymentMethod),
     ]);
 }
 

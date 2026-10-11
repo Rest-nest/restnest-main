@@ -51,7 +51,7 @@ export async function allowAttempt(value: string, max: number, window: string): 
   return data === true
 }
 
-export async function guestSession(request: NextRequest): Promise<{ email: string; reservationId: string } | null> {
+export async function guestSession(request: NextRequest): Promise<{ email: string; reservationId: string; expiresAt: string } | null> {
   const raw = request.cookies.get(GUEST_COOKIE)?.value
   if (!raw || !/^[A-Za-z0-9_-]{43}$/.test(raw)) return null
   const { data, error } = await guestPortalStore()
@@ -61,7 +61,7 @@ export async function guestSession(request: NextRequest): Promise<{ email: strin
     .maybeSingle()
   if (error) throw error
   if (!data || data.revoked_at || new Date(data.expires_at).getTime() <= Date.now()) return null
-  return { email: data.email, reservationId: data.reservation_id }
+  return { email: data.email, reservationId: data.reservation_id, expiresAt: data.expires_at }
 }
 
 export function clientIp(request: NextRequest): string {
