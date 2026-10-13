@@ -156,9 +156,11 @@ export function InvoiceRow({
         <div className="flex items-center gap-2 sm:gap-4">
           <StatusBadge status={inv.status} onClick={onToggleStatus} />
 
-          <div className="shrink-0 flex items-center gap-1 opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="shrink-0 flex items-center gap-1">
             <button
               onClick={onEdit}
+              aria-label={`Edit invoice from ${inv.vendor}`}
+              title="Edit invoice / replace file"
               className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-700"
             >
               <Pencil className="h-4 w-4" />

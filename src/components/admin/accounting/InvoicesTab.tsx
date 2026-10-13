@@ -148,6 +148,7 @@ export function InvoicesTab({ store, addInvoice, addInvoiceGroup, updateInvoice,
   }
 
   function openEdit(inv: InvoiceItem) {
+    setViewingInvoice(null);
     setEditingId(inv.id);
     setSelectedFile(null);
     setExtraForms([]);
@@ -174,16 +175,17 @@ export function InvoicesTab({ store, addInvoice, addInvoiceGroup, updateInvoice,
     if (!inv.fileUrl) return false;
     try {
       const response = await fetch(inv.fileUrl);
+      if (!response.ok) throw new Error('The invoice file could not be downloaded.');
       const blob = await response.blob();
       const file = new File([blob], inv.fileName || `invoice-${inv.id}.pdf`, { type: blob.type });
       const driveFile = await uploadFile(file);
-      updateInvoice(inv.id, {
+      const saved = await updateInvoice(inv.id, {
         googleDriveFileId: driveFile.id,
         googleDriveLink: driveFile.webViewLink,
         googleDriveSync: true,
         lastSyncedToDrive: new Date().toISOString(),
       });
-      return true;
+      return saved;
     } catch {
       return false;
     }
@@ -209,7 +211,7 @@ export function InvoicesTab({ store, addInvoice, addInvoiceGroup, updateInvoice,
     let googleDriveLink: string | undefined;
     try {
       const fileExt = file.name.split('.').pop();
-      const safeName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
+      const safeName = `${crypto.randomUUID()}.${fileExt}`;
       const filePath = `accounting-invoices/${safeName}`;
 
       const { error: uploadError } = await supabase.storage
@@ -241,7 +243,9 @@ export function InvoicesTab({ store, addInvoice, addInvoiceGroup, updateInvoice,
       fileUrl,
       fileName: file.name,
       googleDriveSync: syncToDrive && !!googleDriveFileId,
-      ...(googleDriveFileId ? { googleDriveFileId, googleDriveLink, lastSyncedToDrive: new Date().toISOString() } : {}),
+      googleDriveFileId,
+      googleDriveLink,
+      lastSyncedToDrive: googleDriveFileId ? new Date().toISOString() : undefined,
     };
   }
 
@@ -275,11 +279,17 @@ export function InvoicesTab({ store, addInvoice, addInvoiceGroup, updateInvoice,
     try {
       if (editingId) {
         const current = invoices.find((i) => i.id === editingId);
+        if (!current) throw new Error('This invoice is no longer available.');
         const fileFields: FileFields = selectedFile
           ? await uploadInvoiceFile(selectedFile)
           : { fileUrl: current?.fileUrl, fileName: current?.fileName, googleDriveSync: syncToDrive };
-        const saved = await updateInvoice(editingId, buildPayload(form, fileFields));
+        const patch = buildPayload(form, fileFields);
+        delete patch.createdBy;
+        const saved = await updateInvoice(editingId, patch);
         if (!saved) throw new Error('The invoice could not be saved. Your changes are still in this form.');
+        if (selectedFile && syncToDrive && !fileFields.googleDriveFileId) {
+          alert('Invoice saved with the new file. Google Drive was not synced; connect Drive and use Sync to Drive to upload the replacement.');
+        }
       } else {
         const firstFile: FileFields = selectedFile
           ? await uploadInvoiceFile(selectedFile)
@@ -551,7 +561,7 @@ export function InvoicesTab({ store, addInvoice, addInvoiceGroup, updateInvoice,
                   <>
                     <Upload className="h-5 w-5 text-gray-400" />
                     <span className="text-sm text-gray-700 font-medium truncate max-w-[320px]">
-                      {selectedFile ? selectedFile.name : 'Tap to select invoice or receipt'}
+                      {selectedFile ? selectedFile.name : editingId ? 'Choose replacement file' : 'Tap to select invoice or receipt'}
                     </span>
                     {selectedFile && (
                       <span className="text-xs text-gray-400">
@@ -561,6 +571,13 @@ export function InvoicesTab({ store, addInvoice, addInvoiceGroup, updateInvoice,
                   </>
                 )}
               </label>
+              {editingId && (
+                <div className="mt-3 space-y-2 text-sm text-gray-500">
+                  <p>Current file: <span className="break-all font-medium text-gray-700">{invoices.find(inv => inv.id === editingId)?.fileName || 'No file attached'}</span></p>
+                  <p>{selectedFile ? 'The selected file will replace this invoice’s attachment when you save.' : 'Keep the current file or choose a replacement. Other invoices in this payment group keep their files.'}</p>
+                  {selectedFile && <button type="button" className="text-gray-700 underline underline-offset-4" onClick={() => { setSelectedFile(null); const input = document.getElementById('invoice-file-upload') as HTMLInputElement | null; if (input) input.value = ''; }}>Keep current file</button>}
+                </div>
+              )}
             </div>
 
             {/* Google Drive sync */}
@@ -780,6 +797,7 @@ export function InvoicesTab({ store, addInvoice, addInvoiceGroup, updateInvoice,
             
             <div className="p-6 space-y-6 bg-white">
               <InvoiceFilePreview inv={viewingInvoice} />
+              <Button variant="outline" className="w-full" onClick={() => openEdit(viewingInvoice)}>Edit invoice / replace file</Button>
 
               <div className="space-y-4 text-[13px]">
                 <div className="grid grid-cols-[110px_1fr] gap-3">

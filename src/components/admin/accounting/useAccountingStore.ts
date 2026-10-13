@@ -233,9 +233,9 @@ export function useAccountingStore() {
     if ('fileUrl' in patch) dbPatch.file_url = patch.fileUrl;
     if ('fileName' in patch) dbPatch.file_name = patch.fileName;
     if (patch.googleDriveSync !== undefined) dbPatch.google_drive_sync = patch.googleDriveSync;
-    if (patch.googleDriveFileId !== undefined) dbPatch.google_drive_file_id = patch.googleDriveFileId;
-    if (patch.googleDriveLink !== undefined) dbPatch.google_drive_link = patch.googleDriveLink;
-    if (patch.lastSyncedToDrive !== undefined) dbPatch.last_synced_to_drive = patch.lastSyncedToDrive;
+    if ('googleDriveFileId' in patch) dbPatch.google_drive_file_id = patch.googleDriveFileId ?? null;
+    if ('googleDriveLink' in patch) dbPatch.google_drive_link = patch.googleDriveLink ?? null;
+    if ('lastSyncedToDrive' in patch) dbPatch.last_synced_to_drive = patch.lastSyncedToDrive ?? null;
 
     const { error } = await supabase.from('accounting_invoices').update(dbPatch).eq('id', id);
     if (error) { toast.error('Failed to update invoice'); return false; }
