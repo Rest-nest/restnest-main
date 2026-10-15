@@ -78,7 +78,7 @@ export function PortalHomes({ preview }: { preview: boolean }) {
       if ([propertyResult, guideResult, areaResult, selectionResult].some(result => result.error)) throw new Error('Load failed');
       setHomes(propertyResult.data ?? []); setAreas(areaResult.data ?? []); setSelections(selectionResult.data as Selection[] ?? []);
       setGuides((guideResult.data ?? []).map(item => ({ ...item, sections: parseGuideSections(item.sections) ?? [] })) as Guide[]);
-    }).catch(() => { if (!cancelled) setError('Homes could not be loaded. Check the guide migration and staff access in staging.'); })
+    }).catch(() => { if (!cancelled) setError('Homes could not be loaded. Please refresh and try again.'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [preview, enabled]);
@@ -127,7 +127,7 @@ export function PortalHomes({ preview }: { preview: boolean }) {
   return <section ref={collectionTop} className="scroll-mt-6 space-y-6">
     {loading ? <p role="status">Loading homes…</p> : null}
     {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
-    {!preview && !enabled ? <p className="restnest-card p-6 text-sm text-gray-500">Home editing becomes available after the guide details migration is enabled in staging.</p> : null}
+    {!preview && !enabled ? <p className="restnest-card p-6 text-sm text-gray-500">Home editing is currently unavailable.</p> : null}
     <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">{visibleHomes.map(home => {
       const guide = guides.find(item => item.property_id === home.id) ?? emptyGuide(home);
       return <article key={home.id} className="restnest-card p-6"><House size={22} className="mb-5 text-[#667085]" aria-hidden="true" /><p className="text-xs uppercase tracking-widest text-[#344054]">{guide.city || home.city || 'Location pending'} · Sleeps {guide.sleeps ?? home.max_guests}</p><h3 className="mt-3 font-serif text-2xl">{guide.home_name || home.title}</h3><dl className="my-5 space-y-3 text-sm"><div className="flex justify-between border-b border-gray-200 pb-3"><dt className="text-gray-500">Check-in</dt><dd>{guide.check_in_time?.slice(0, 5) || 'Not set'}</dd></div><div className="flex justify-between"><dt className="text-gray-500">Checkout</dt><dd>{guide.check_out_time?.slice(0, 5) || 'Not set'}</dd></div></dl><p className="mb-5 text-xs text-gray-500">{guide.sections.length} guide sections · {selections.filter(item => item.area_id === guide.area_id).length} local selections</p><button type="button" className={secondary} aria-label={`Edit home & guide: ${home.title}`} onClick={() => setSelected(home)}>Edit home & guide</button></article>;

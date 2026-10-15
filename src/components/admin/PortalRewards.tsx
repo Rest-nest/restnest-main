@@ -248,7 +248,7 @@ export function PortalRewards({ preview, guests, supportRequests, onOpenSupport 
     <p className="text-sm text-gray-600">RestNest rewards: earn 2 points per CAD $1 of eligible accommodation cost after a completed stay. Redeem 100 points for CAD $1 toward eligible accommodation purchases. Taxes and fees are excluded.</p>
     <div><p className="text-xs uppercase tracking-widest text-[#344054]">RestNest rewards</p><h2 className="mt-2 font-serif text-4xl">Reward the return.</h2><p className="mt-2 text-sm text-gray-500">Review guests, programme rules and every points movement.</p></div>
     <nav className="flex flex-wrap gap-2" aria-label="Rewards admin sections">{(['Overview', 'Rules', 'Transactions', 'Refunds', 'Offers', 'Support', 'Integration'] as Tab[]).map(value => <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => { setTab(value); setNotice(''); setError(''); }} className={tab === value ? primary : secondary}>{value}</button>)}</nav>
-    <p className="rounded-lg border-l-2 border-[#667085] bg-[#f3f4f6] p-4 text-sm leading-6 text-gray-700">{preview ? 'Browser preview with fictional rewards records. Point changes stay on this device.' : 'Live RestNest rewards wallets and transaction ledger. Awards reconcile against completed, fully paid Hostaway stays.'}</p>
+    {!preview ? <p className="rounded-lg border-l-2 border-[#667085] bg-[#f3f4f6] p-4 text-sm leading-6 text-gray-700">Rewards balances and transaction history.</p> : null}
     {notice ? <p role="status" className="rounded-lg bg-[#f3f4f6] p-3 text-sm">{notice}</p> : null}
     {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
 

@@ -53,7 +53,7 @@ export function PortalBookingDialog({ booking, preview, onClose, onSave }: {
         <label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={draft.depositPaid} onChange={event => setDraft({ ...draft, depositPaid: event.target.checked })} />Deposit received</label>
         <label className="text-sm sm:col-span-2">Booking notes<textarea maxLength={2000} rows={3} className={field} value={draft.notes} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label>
       </div>
-      <p className="flex gap-2 rounded-lg bg-[#f3f4f6] p-3 text-xs leading-6 text-gray-600"><CalendarDays size={18} className="shrink-0 mt-1" />{preview ? 'Changes affect this local preview only.' : 'Updates save to RestNest booking records. Hostaway guest access still uses the verified Hostaway reservation.'} Guest identity is managed in the guest directory.</p>
+      <p className="flex gap-2 rounded-lg bg-[#f3f4f6] p-3 text-xs leading-6 text-gray-600"><CalendarDays size={18} className="shrink-0 mt-1" />{preview ? 'Changes affect this preview only.' : 'Updates are saved to the booking record.'} Guest identity is managed in the guest directory.</p>
       {error ? <p role="alert" className="mt-4 text-sm text-red-700">{error}</p> : null}
       <footer className="mt-6 flex justify-end gap-3"><button type="button" disabled={busy} onClick={onClose} className="rounded-lg border border-gray-300 px-4 py-3 text-sm">Cancel</button><button disabled={busy} className="rounded-lg bg-[#344054] px-5 py-3 text-sm font-semibold text-white">{busy ? 'Saving…' : 'Save booking'}</button></footer>
     </form>

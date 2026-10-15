@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { ShieldCheck, Plug } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { parseGuestPolicy, type GuestAccessPolicy } from '../../../restnest-nextjs/src/lib/guest-portal/policy-values';
 
@@ -22,7 +22,7 @@ export function GuestPortalSettings({ preview }: { preview: boolean }) {
       .then(({ data, error: failure }) => {
         if (cancelled) return;
         const parsed = parseGuestPolicy(data);
-        if (failure || !parsed) { setError('Settings could not be loaded. Check the staging setup and staff access.'); return; }
+        if (failure || !parsed) { setError('Settings could not be loaded. Please refresh and try again.'); return; }
         setPolicy({ ...parsed, address_hours: parsed.address_hours ?? 24, guide_hours: null }); setVersion(data.updated_at); setLoaded(true);
       }).catch(() => { if (!cancelled) setError('Settings could not be loaded.'); })
       .finally(() => { if (!cancelled) setBusy(false); });
@@ -33,7 +33,7 @@ export function GuestPortalSettings({ preview }: { preview: boolean }) {
     event.preventDefault(); setError(''); setNotice('');
     const parsed = parseGuestPolicy({ ...policy, guide_hours: null });
     if (!parsed) { setError('Use whole hours within the displayed limits.'); return; }
-    if (preview) { setNotice('Saved for this preview only. Guest server rules have not changed.'); return; }
+    if (preview) { setNotice('Settings saved for this preview.'); return; }
     if (!loaded || !enabled) return;
     setBusy(true);
     try {
@@ -41,7 +41,7 @@ export function GuestPortalSettings({ preview }: { preview: boolean }) {
         .eq('id', 1).eq('updated_at', version).select('updated_at').maybeSingle();
       if (failure) throw failure;
       if (!data) { setLoaded(false); throw new Error('Settings changed in another session. Reopen Settings before saving.'); }
-      setVersion(data.updated_at); setNotice('Saved. The guest server applies these rules when its settings integration is enabled.');
+      setVersion(data.updated_at); setNotice('Settings saved successfully.');
     } catch (cause) { setError(cause instanceof Error && cause.message.startsWith('Settings changed') ? cause.message : 'Settings could not be saved.'); }
     finally { setBusy(false); }
   }
@@ -58,9 +58,8 @@ export function GuestPortalSettings({ preview }: { preview: boolean }) {
         <button type="submit" disabled={busy || !loaded} className="bg-[#344054] px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Save settings'}</button>
         {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
         {notice ? <p role="status" className="text-sm text-gray-600">{notice}</p> : null}
-        {!preview && !enabled ? <p className="text-sm text-gray-500">Settings are unavailable until the staging setup is enabled.</p> : null}
+        {!preview && !enabled ? <p className="text-sm text-gray-500">Settings are currently unavailable.</p> : null}
       </form>
     </section>
-    <section className="restnest-card p-6 md:p-8"><div className="flex gap-3 items-center"><Plug size={22} className="text-[#344054]" aria-hidden="true" /><h2>Connections</h2></div><div className="mt-4 divide-y divide-gray-200">{[['Reservation system', 'Hostaway booking, guest and payment data'], ['Door access', 'Booking-specific codes supplied by Hostaway'], ['Email sign-in', 'Verification codes sent through the configured email provider'], ['Rewards', 'RestNest custom rewards']].map(([title, description]) => <div key={title} className="flex flex-wrap justify-between gap-3 py-4"><div><h3 className="text-sm font-medium">{title}</h3><p className="mt-1 text-sm text-gray-500">{description}</p></div><span className="text-xs text-gray-500">Not checked</span></div>)}</div><p className="mt-3 text-xs leading-6 text-gray-500">Connection health has not been checked from this screen. No credentials are displayed or stored here.</p></section>
   </div>;
 }

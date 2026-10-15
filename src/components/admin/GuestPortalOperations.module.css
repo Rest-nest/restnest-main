@@ -8,7 +8,6 @@
 .sectionHeader { display: flex; align-items: center; min-height: 106px; padding: 1.5rem 2rem; background: #fff; border: 1px solid var(--portal-line); border-radius: 12px; box-shadow: 0 1px 2px #1018280d; }
 .sectionHeader h1 { font-size: 1.875rem; line-height: 1.2; font-weight: 300; color: #111827; }
 .sectionHeader p { margin-top: .4rem; color: #667085; font-size: .925rem; }
-.previewNotice { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; padding: .85rem 1.15rem; background: #f8fafc; border: 1px solid var(--portal-line); border-left: 3px solid #667085; border-radius: 8px; color: #475467; }
 .workspace h2 { font-family: inherit; font-size: 1.5rem; font-weight: 400; color: #111827; }
 .workspace :global(.restnest-card) { background: #fff; border: 1px solid var(--portal-line); border-radius: 12px; box-shadow: 0 1px 2px #1018280d; }
 .workspace article { border-color: var(--portal-line); }
