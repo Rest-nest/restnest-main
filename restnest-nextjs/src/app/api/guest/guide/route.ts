@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getAuthorizedReservation } from '@/lib/guest-portal/hostaway'
+import { getVerifiedReservation } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { guestGuideStore } from '@/lib/guest-portal/store'
 import { guestAccessPolicy } from '@/lib/guest-portal/policy'
-import { bookingContentAvailableAt } from '@/lib/guest-portal/content-window'
+import { bookingContentAvailableAt, bookingSensitiveContentIsAvailable } from '@/lib/guest-portal/content-window'
 import { parseGuideSections } from '@/lib/guest-portal/guide-sections'
 
 export const runtime = 'nodejs'
@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
     const session = await guestSession(request)
     if (!session) return NextResponse.json({ error: 'Sign in to view your guide.' }, { status: 401, headers: noStoreHeaders() })
 
-    const reservation = await getAuthorizedReservation(session.reservationId, session.email)
+    const reservation = await getVerifiedReservation(session.reservationId, session.email)
     if (!reservation?.listingMapId) return NextResponse.json({ error: 'Guide unavailable for this booking.' }, { status: 404, headers: noStoreHeaders() })
     if (reservation.status === 'inquiry' || reservation.status === 'cancelled') {
       return NextResponse.json({ error: 'The guide is available after your booking is confirmed.' }, { status: 403, headers: noStoreHeaders() })
@@ -39,8 +39,10 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Your property guide will be available closer to arrival.', availableAt: availableAt?.toISOString() ?? null }, { status: 403, headers: noStoreHeaders() })
       }
     }
-    const addressOpensAt = await bookingContentAvailableAt(reservation, policy.address_hours ?? 48)
-    const addressVisible = addressOpensAt != null && Date.now() >= addressOpensAt.getTime()
+    const sensitiveContentVisible = await bookingSensitiveContentIsAvailable(
+      reservation,
+      policy.address_hours ?? 24,
+    )
 
     const db = guestGuideStore()
     const { data: property, error: propertyError } = await db.from('properties')
@@ -83,22 +85,22 @@ export async function GET(request: NextRequest) {
         propertyName: extended && guide.home_name ? guide.home_name : property.title,
         heroImageUrl: property.featured_image_url && /^https:\/\//i.test(property.featured_image_url) ? property.featured_image_url : null,
         city: extended ? guide.city : null,
-        area: extended && addressVisible ? guide.area_label : null,
+        area: extended ? guide.area_label : null,
         sleeps: extended ? guide.sleeps : null,
         checkInTime: extended ? guide.check_in_time : null,
         checkOutTime: extended ? guide.check_out_time : null,
-        parking: extended && addressVisible ? guide.parking : '',
+        parking: extended && sensitiveContentVisible ? guide.parking : '',
         sections,
         guestName: reservation.guestName ?? 'Guest',
         checkIn: reservation.arrivalDate ?? null,
         checkOut: reservation.departureDate ?? null,
         areaName,
-        address: addressVisible ? guide.address : '',
-        checkInInstructions: addressVisible ? guide.check_in_instructions : '',
+        address: sensitiveContentVisible ? guide.address : '',
+        checkInInstructions: sensitiveContentVisible ? guide.check_in_instructions : '',
         checkOutInstructions: guide.check_out_instructions,
         houseRules: guide.house_rules,
-        wifiName: guide.wifi_name,
-        wifiPassword: guide.wifi_password,
+        wifiName: sensitiveContentVisible ? guide.wifi_name : '',
+        wifiPassword: sensitiveContentVisible ? guide.wifi_password : '',
         emergencyContact: guide.emergency_contact,
         recommendations,
       },

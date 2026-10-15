@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useBookings } from '../../hooks/useBookings';
 import { demoBookings, demoOffers, type PortalRequest } from '../../../restnest-nextjs/src/lib/guest-portal/catalog';
@@ -18,7 +18,7 @@ const secondary = 'rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm 
 const sectionDescriptions: Record<GuestOperationsSection, string> = {
   Today: 'An overview of stays and guest requests.',
   Bookings: 'Review reservations, dates, and payment status.',
-  Homes: 'Manage the details guests see for each home.',
+  Homes: 'Manage property details, house guides, and shared local knowledge.',
   Guests: 'View guests and their linked stays.',
   Rewards: 'Manage the guest rewards workspace.',
   Services: 'Manage experiences and stay extras.',
@@ -32,12 +32,15 @@ const additionalPreviewBookings: PortalBookingRow[] = [
   { id: 'DEMO-2633', guestId: 'demo-sofia', number: 'DEMO-2633', guest: 'Sofia Marchetti', email: 'sofia@example.com', home: 'Caban Penthouse', start: '2026-11-10', end: '2026-11-14', adults: 2, children: 0, total: 6400, currency: 'CAD', payment: 'partial', status: 'confirmed', platform: 'direct', notes: '', deposit: 3200, depositPaid: true },
 ];
 export function GuestPortalOperations({ section, onSectionChange, onGuides }: { section: GuestOperationsSection; onSectionChange: (section: GuestOperationsSection) => void; onGuides: () => void }) {
+  const bookingTableTop = useRef<HTMLElement>(null);
   const [selectedBooking, setSelectedBooking] = useState<PortalBookingRow | null>(null);
   const [selectedGuestId, setSelectedGuestId] = useState<string | null>(null);
   const [previewEdits, setPreviewEdits] = useState<Record<string, Partial<PortalBookingRow>>>({});
-  const [demo, setDemo] = useState(true);
+  const [demo, setDemo] = useState(import.meta.env.VITE_ENABLE_GUEST_PORTAL_OPERATIONS !== 'true');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
+  const [bookingPage, setBookingPage] = useState(1);
+  const [bookingPageSize, setBookingPageSize] = useState(10);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [requests, setRequests] = useState<StaffRequest[]>([]);
   const [areas, setAreas] = useState<{ id: string; name: string }[]>([]);
@@ -94,6 +97,35 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const statusOf = (row: typeof rows[number]) => row.status === 'cancelled' || row.status === 'lost' ? 'cancelled' : row.status === 'tentative' ? 'tentative' : row.end <= today ? 'past' : row.start > today ? 'upcoming' : 'in-house';
   const visible = rows.filter(row => (filter === 'all' || statusOf(row) === filter) && `${row.guest} ${row.home} ${row.number}`.toLowerCase().includes(search.toLowerCase()));
+  const bookingPageCount = Math.max(1, Math.ceil(visible.length / bookingPageSize));
+  const currentBookingPage = Math.min(bookingPage, bookingPageCount);
+  const bookingStart = (currentBookingPage - 1) * bookingPageSize;
+  const paginatedBookings = visible.slice(bookingStart, bookingStart + bookingPageSize);
+  const bookingPages = Array.from({ length: bookingPageCount }, (_, index) => index + 1).filter(page =>
+    page === 1 || page === bookingPageCount || Math.abs(page - currentBookingPage) <= 1,
+  );
+  const radarBookings = rows
+    .filter(row => row.end >= today && ['in-house', 'upcoming', 'tentative'].includes(statusOf(row)))
+    .sort((first, second) => {
+      const firstInHouse = statusOf(first) === 'in-house';
+      const secondInHouse = statusOf(second) === 'in-house';
+      if (firstInHouse !== secondInHouse) return firstInHouse ? -1 : 1;
+      return first.start.localeCompare(second.start);
+    })
+    .slice(0, 5);
+  const displayedBookings = section === 'Today' ? radarBookings : paginatedBookings;
+
+  useEffect(() => {
+    setBookingPage(1);
+  }, [search, filter, demo, bookingPageSize]);
+
+  function goToBookingPage(nextPage: number) {
+    setBookingPage(nextPage);
+    requestAnimationFrame(() => bookingTableTop.current?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      block: 'start',
+    }));
+  }
 
   async function saveOffer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(''); setNotice('');
@@ -129,13 +161,13 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   }
 
   return <div className={`${styles.workspace} space-y-6`}>
-    <header className={styles.sectionHeader}><div><h1>{section === 'Guests' ? 'Stay guests' : section}</h1><p>{sectionDescriptions[section]}</p></div></header>
+    <header className={styles.sectionHeader}><div><h1>{section === 'Guests' ? 'Stay guests' : section === 'Homes' ? 'Homes & house guides' : section}</h1><p>{sectionDescriptions[section]}</p></div></header>
     <div className={styles.previewNotice}><p className="text-sm">{demo ? 'Local preview · Fictional records · Changes last for this preview session' : 'Database workspace · Uses existing admin booking records'}</p><button disabled={!enabled || busy} className={secondary} onClick={() => { setDemo(!demo); setError(''); setNotice(''); }}>{demo ? 'Use database records' : 'Use local preview'}</button></div>
     {error || (!demo && bookingsError) ? <p role="alert" className="text-sm text-red-700">{error || bookingsError}</p> : null}
     {notice ? <p role="status" className="border-l-2 border-[#667085] bg-gray-50 p-3 text-sm">{notice}</p> : null}
     {busy || (!demo && loading) ? <p role="status" className="text-sm">Loading…</p> : null}
-    {section === 'Today' ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[['Guests in house', rows.filter(row => statusOf(row) === 'in-house').length], ['Upcoming stays', rows.filter(row => statusOf(row) === 'upcoming').length], ['Homes', new Set(rows.map(row => row.home)).size], ['Open requests', requests.filter(item => item.status !== 'resolved').length]].map(([label, value]) => <article className="restnest-card p-6" key={label}><p className="text-sm text-gray-500">{label}</p><p className="mt-3 text-3xl font-light">{value}</p></article>)}</div> : null}
-    {section === 'Today' || section === 'Bookings' ? <section className="restnest-card p-6"><div className="mb-5 flex flex-wrap justify-between gap-4"><h2 className="text-2xl font-light">{section === 'Today' ? 'On your radar' : 'Bookings'}</h2><label className="text-sm">Search bookings<input className={field} placeholder="Guest, home or reservation" value={search} onChange={event => setSearch(event.target.value)} /></label></div><div className="mb-4 flex flex-wrap gap-2">{['all', 'upcoming', 'in-house', 'past', 'cancelled', 'tentative'].map(value => <button key={value} className={filter === value ? styles.filterActive : styles.filterButton} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</button>)}</div><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b text-gray-500"><th className="p-3">Booking / guest</th><th>Home</th><th>Dates</th><th>Payment</th><th>Status</th></tr></thead><tbody>{visible.map(row => <tr className="border-b" key={row.id}><td className="p-3"><button type="button" className="text-left font-semibold hover:text-[#344054]" onClick={() => setSelectedBooking(row)} aria-label={`Open booking ${row.number} for ${row.guest}`}>{row.guest}</button><p className="text-xs text-gray-500">{row.number} | {row.platform || 'Unknown channel'}</p></td><td className="p-3">{row.home}<p className="mt-1 text-xs text-gray-500">{row.adults + row.children} guests</p></td><td className="p-3 whitespace-nowrap">{row.start} — {row.end}</td><td className="p-3"><span className="rounded-full border border-gray-200 bg-gray-50 px-2 py-1 text-xs">{row.payment === 'paid' ? 'Paid in full' : row.payment}</span><p className="text-xs text-gray-500">{money(row.total, row.currency)}</p></td><td className="p-3">{statusOf(row)}</td></tr>)}</tbody></table></div>{visible.length === 0 ? <p className="py-5 text-sm text-gray-500">No bookings match these filters.</p> : null}<p className="mt-4 text-xs text-gray-500">Door release times are enforced by the guest server and require verified Hostaway arrival hours. They are not inferred from calendar dates here.</p></section> : null}
+    {section === 'Today' ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[['Guests in house', rows.filter(row => statusOf(row) === 'in-house').length], ['Arrivals today', rows.filter(row => row.start === today && !['cancelled', 'lost'].includes(row.status)).length], ['Departures today', rows.filter(row => row.end === today && !['cancelled', 'lost'].includes(row.status)).length], ['Open requests', requests.filter(item => item.status !== 'resolved').length]].map(([label, value]) => <article className="restnest-card p-6" key={label}><p className="text-sm text-gray-500">{label}</p><p className="mt-3 text-3xl font-light">{value}</p></article>)}</div> : null}
+    {section === 'Today' || section === 'Bookings' ? <section ref={bookingTableTop} className="restnest-card scroll-mt-6 p-6"><div className="mb-5 flex flex-wrap justify-between gap-4"><h2 className="text-2xl font-light">{section === 'Today' ? 'On your radar' : 'Bookings'}</h2>{section === 'Bookings' ? <label className="text-sm">Search bookings<input type="search" className={field} placeholder="Guest, home or reservation" value={search} onChange={event => setSearch(event.target.value)} /></label> : <p className="self-end text-sm text-gray-500">Next 5 active reservations</p>}</div>{section === 'Bookings' ? <div className="mb-4 flex flex-wrap gap-2">{['all', 'upcoming', 'in-house', 'past', 'cancelled', 'tentative'].map(value => <button key={value} className={filter === value ? styles.filterActive : styles.filterButton} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</button>)}</div> : null}<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b text-gray-500"><th className="p-3">Booking / guest</th><th>Home</th><th>Dates</th><th>Payment</th><th>Status</th></tr></thead><tbody>{displayedBookings.map(row => <tr className="border-b" key={row.id}><td className="p-3"><button type="button" className="text-left font-semibold hover:text-[#344054]" onClick={() => setSelectedBooking(row)} aria-label={`Open booking ${row.number} for ${row.guest}`}>{row.guest}</button><p className="text-xs text-gray-500">{row.number} | {row.platform || 'Unknown channel'}</p></td><td className="p-3">{row.home}<p className="mt-1 text-xs text-gray-500">{row.adults + row.children} guests</p></td><td className="p-3 whitespace-nowrap">{row.start} — {row.end}</td><td className="p-3"><span className="rounded-full border border-gray-200 bg-gray-50 px-2 py-1 text-xs">{row.payment === 'paid' ? 'Paid in full' : row.payment}</span><p className="text-xs text-gray-500">{money(row.total, row.currency)}</p></td><td className="p-3">{statusOf(row)}</td></tr>)}</tbody></table></div>{displayedBookings.length === 0 ? <p className="py-5 text-sm text-gray-500">{section === 'Today' ? 'No active reservations need attention.' : 'No bookings match these filters.'}</p> : null}{section === 'Bookings' && visible.length > 0 ? <div className={styles.pagination}><p className={styles.paginationSummary}>Showing <strong>{bookingStart + 1}–{Math.min(bookingStart + bookingPageSize, visible.length)}</strong> of <strong>{visible.length}</strong> bookings</p><label className={styles.pageSize}>Rows per page<select value={bookingPageSize} onChange={event => setBookingPageSize(Number(event.target.value))}>{[10, 25, 50].map(size => <option key={size} value={size}>{size}</option>)}</select></label><nav className={styles.pageControls} aria-label="Booking pages"><button type="button" disabled={currentBookingPage === 1} onClick={() => goToBookingPage(currentBookingPage - 1)}>Previous</button>{bookingPages.map((page, index) => <span key={page} className={styles.pageItem}>{index > 0 && page - bookingPages[index - 1] > 1 ? <span className={styles.ellipsis} aria-hidden="true">…</span> : null}<button type="button" aria-label={`Page ${page}`} aria-current={page === currentBookingPage ? 'page' : undefined} onClick={() => goToBookingPage(page)}>{page}</button></span>)}<button type="button" disabled={currentBookingPage === bookingPageCount} onClick={() => goToBookingPage(currentBookingPage + 1)}>Next</button></nav></div> : null}<p className="mt-4 text-xs text-gray-500">Door release times are enforced by the guest server and require verified Hostaway arrival hours. They are not inferred from calendar dates here.</p></section> : null}
     {section === 'Homes' ? <><PortalHomes preview={demo} /><button type="button" className={secondary} disabled={import.meta.env.VITE_ENABLE_GUEST_GUIDES !== 'true'} onClick={onGuides}>Open shared content manager</button></> : null}
     {section === 'Guests' ? <section className="restnest-card p-6"><div className="mb-6 flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs uppercase tracking-widest text-[#344054]">Guest directory</p><h2 className="mt-2">Your guests</h2></div><label className="text-sm">Search guests<input type="search" className={field} placeholder="Name or email" value={search} onChange={event => setSearch(event.target.value)} /></label></div><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th scope="col">Guest</th><th scope="col">Stays</th><th scope="col">Booking value</th><th scope="col">Profile</th></tr></thead><tbody>{visibleGuests.map(guest => { const currencies = new Set(guest.bookings.map(booking => booking.currency)); const bookingValue = guest.bookings.filter(booking => !['cancelled', 'lost'].includes(booking.status)).reduce((total, booking) => total + booking.total, 0); return <tr key={guest.id} className="border-b"><td><strong>{guest.name}</strong><p className="mt-1 text-xs text-gray-500">{guest.email || 'Email not available'}</p></td><td>{guest.bookings.length}</td><td>{currencies.size === 1 ? money(bookingValue, guest.bookings[0].currency) : 'Multiple currencies'}</td><td><button type="button" className={secondary} onClick={() => setSelectedGuestId(guest.id)} aria-label={`View guest ${guest.name}`}>View guest</button></td></tr>; })}</tbody></table></div>{visibleGuests.length === 0 ? <p className="py-5 text-sm text-gray-500">No guests match this search.</p> : null}</section> : null}
     {section === 'Rewards' ? <PortalRewards preview={demo} guests={guests} supportRequests={requests.filter(request => request.topic === 'Missing points')} onOpenSupport={() => onSectionChange('Support')} /> : null}

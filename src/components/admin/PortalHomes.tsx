@@ -38,16 +38,18 @@ const field = 'mt-2 w-full rounded-lg border border-gray-300 bg-white p-3 text-s
 const secondary = 'rounded-lg border border-[#d0d5dd] px-4 py-2 text-sm hover:bg-[#f3f4f6] disabled:opacity-50';
 
 export function PortalHomes({ preview }: { preview: boolean }) {
+  const collectionTop = useRef<HTMLDivElement>(null);
   const [homes, setHomes] = useState<Home[]>([]);
   const [guides, setGuides] = useState<Guide[]>([]);
   const [areas, setAreas] = useState<Area[]>([]);
   const [selections, setSelections] = useState<Selection[]>([]);
   const [selected, setSelected] = useState<Home | null>(null);
+  const [page, setPage] = useState(1);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const enabled = import.meta.env.VITE_ENABLE_GUEST_HOME_DETAILS === 'true';
   useEffect(() => {
-    setError(''); setSelected(null);
+    setError(''); setSelected(null); setPage(1);
     if (preview) {
       setHomes(previewHomes); setAreas([{ id: 'kelowna', name: 'Kelowna' }, { id: 'whistler', name: 'Whistler' }]);
       setGuides(previewHomes.map(home => ({
@@ -81,6 +83,20 @@ export function PortalHomes({ preview }: { preview: boolean }) {
     return () => { cancelled = true; };
   }, [preview, enabled]);
 
+  const pageSize = 9;
+  const pageCount = Math.max(1, Math.ceil(homes.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pageStart = (currentPage - 1) * pageSize;
+  const visibleHomes = homes.slice(pageStart, pageStart + pageSize);
+  const pages = Array.from({ length: pageCount }, (_, index) => index + 1);
+  function goToPage(nextPage: number) {
+    setPage(nextPage);
+    requestAnimationFrame(() => collectionTop.current?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      block: 'start',
+    }));
+  }
+
   async function saveGuide(draft: Guide) {
     let saved = draft;
     if (!preview) {
@@ -108,15 +124,22 @@ export function PortalHomes({ preview }: { preview: boolean }) {
     }
     setAreas(previous => [...previous, area]); return area;
   }
-  return <section className="space-y-6">
-    <div><p className="text-xs uppercase tracking-widest text-[#344054]">Homes & house guides</p><h2 className="mt-2">Your collection</h2><p className="mt-2 text-sm text-gray-500">Property details and shared local knowledge, thoughtfully managed.</p></div>
+  return <section ref={collectionTop} className="scroll-mt-6 space-y-6">
     {loading ? <p role="status">Loading homes…</p> : null}
     {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
     {!preview && !enabled ? <p className="restnest-card p-6 text-sm text-gray-500">Home editing becomes available after the guide details migration is enabled in staging.</p> : null}
-    <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">{homes.map(home => {
+    <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">{visibleHomes.map(home => {
       const guide = guides.find(item => item.property_id === home.id) ?? emptyGuide(home);
       return <article key={home.id} className="restnest-card p-6"><House size={22} className="mb-5 text-[#667085]" aria-hidden="true" /><p className="text-xs uppercase tracking-widest text-[#344054]">{guide.city || home.city || 'Location pending'} · Sleeps {guide.sleeps ?? home.max_guests}</p><h3 className="mt-3 font-serif text-2xl">{guide.home_name || home.title}</h3><dl className="my-5 space-y-3 text-sm"><div className="flex justify-between border-b border-gray-200 pb-3"><dt className="text-gray-500">Check-in</dt><dd>{guide.check_in_time?.slice(0, 5) || 'Not set'}</dd></div><div className="flex justify-between"><dt className="text-gray-500">Checkout</dt><dd>{guide.check_out_time?.slice(0, 5) || 'Not set'}</dd></div></dl><p className="mb-5 text-xs text-gray-500">{guide.sections.length} guide sections · {selections.filter(item => item.area_id === guide.area_id).length} local selections</p><button type="button" className={secondary} aria-label={`Edit home & guide: ${home.title}`} onClick={() => setSelected(home)}>Edit home & guide</button></article>;
     })}</div>
+    {homes.length > 0 ? <div className={styles.pagination}>
+      <p className={styles.paginationSummary}>Showing <strong>{pageStart + 1}–{Math.min(pageStart + pageSize, homes.length)}</strong> of <strong>{homes.length}</strong> homes</p>
+      <nav className={styles.pageControls} aria-label="Home pages">
+        <button type="button" disabled={currentPage === 1} onClick={() => goToPage(currentPage - 1)}>Previous</button>
+        {pages.map(pageNumber => <button type="button" key={pageNumber} aria-label={`Page ${pageNumber}`} aria-current={pageNumber === currentPage ? 'page' : undefined} onClick={() => goToPage(pageNumber)}>{pageNumber}</button>)}
+        <button type="button" disabled={currentPage === pageCount} onClick={() => goToPage(currentPage + 1)}>Next</button>
+      </nav>
+    </div> : null}
     {selected ? <HomeGuideEditor key={selected.id} home={selected} guide={guides.find(item => item.property_id === selected.id) ?? emptyGuide(selected)} areas={areas} selections={selections} preview={preview} onClose={() => setSelected(null)} onSave={saveGuide} onSelectionSave={saveSelection} onAreaAdd={addArea} /> : null}
   </section>;
 }

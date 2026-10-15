@@ -32,11 +32,25 @@
 .filterButton, .filterActive { min-height: 40px; padding: .5rem .85rem; border: 1px solid var(--portal-line); border-radius: 8px; background: #fff; color: #475467; font-size: .8125rem; font-weight: 500; }
 .filterButton:hover { background: #f3f4f6; }
 .filterActive { border-color: #667085; background: #f3f4f6; color: #344054; }
+.pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; padding: 1rem .25rem .25rem; color: #667085; }
+.paginationSummary { min-width: 180px; font-size: .8125rem; }
+.paginationSummary strong { color: #344054; font-weight: 600; }
+.pageSize { display: inline-flex; flex: 0 0 auto; align-items: center; gap: .625rem; white-space: nowrap; font-size: .8125rem; }
+.pageSize select { width: 80px; min-width: 80px; min-height: 38px; margin-top: 0; padding: .4rem 2rem .4rem .75rem; background-color: #fff; color: #344054; }
+.pageControls { display: flex; align-items: center; gap: .25rem; }
+.pageControls button { min-width: 38px; min-height: 38px; padding: .4rem .7rem; border: 1px solid var(--portal-line); background: #fff; color: #475467; font-size: .8125rem; font-weight: 500; }
+.pageControls button:hover:not(:disabled):not([aria-current='page']) { background: #f3f4f6; color: #1d2939; }
+.pageControls button[aria-current='page'] { border-color: #344054; background: #344054; color: #fff; }
+.pageControls button:disabled { background: #f8fafc; color: #98a2b3; }
+.pageItem { display: inline-flex; align-items: center; gap: .25rem; }
+.ellipsis { min-width: 22px; text-align: center; color: #98a2b3; }
 .bookingDialog { width: min(760px, calc(100vw - 2rem)); max-height: calc(100dvh - 3rem); overflow-y: auto; border: 1px solid #d0d5dd; border-radius: 16px; padding: clamp(1.25rem, 3vw, 2rem); background: #fff; color: #292b2d; box-shadow: 0 24px 80px #29241d26; }
 .bookingDialog::backdrop { background: #26231e80; backdrop-filter: blur(4px); }
 @media (max-width: 760px) {
   .sectionHeader { padding: 1.25rem; }
   .workspace :global(.restnest-card) { padding: 1.25rem; }
+  .pagination { align-items: flex-start; }
+  .pageControls { width: 100%; overflow-x: auto; padding-bottom: .25rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .workspace button, .workspace a { transition: none; }

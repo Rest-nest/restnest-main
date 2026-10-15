@@ -491,3 +491,5 @@
 .codeVerifying .codeBox{isolation:isolate;background:transparent}
 @keyframes codeBorderTurn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.codeVerifying .codeBox::before{animation:none}.codeVerifying .codeBox{border-color:#ae9674}}
+.formPanel{container-type:inline-size}
+.formPanel h1.welcomeTitle{font-size:clamp(1.25rem,11.5cqi,3.25rem);line-height:1.15;white-space:nowrap;letter-spacing:-.035em}

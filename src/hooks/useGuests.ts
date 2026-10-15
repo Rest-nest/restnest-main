@@ -17,14 +17,24 @@ export function useGuests() {
         return;
       }
 
-      const { data, error } = await supabase
-        .from('guests')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const [guestsResult, bookingsResult] = await Promise.all([
+        supabase.from('guests').select('*').order('created_at', { ascending: false }),
+        supabase.from('bookings').select('guest_id,status,is_cancelled').not('guest_id', 'is', null),
+      ]);
 
-      if (error) throw error;
+      if (guestsResult.error) throw guestsResult.error;
+      if (bookingsResult.error) throw bookingsResult.error;
 
-      setGuests(data || []);
+      const bookedGuestIds = new Set(
+        (bookingsResult.data || [])
+          .filter((booking) => !booking.is_cancelled && booking.status !== 'cancelled' && booking.status !== 'lost')
+          .map((booking) => booking.guest_id)
+          .filter((id): id is string => Boolean(id)),
+      );
+      setGuests((guestsResult.data || []).map((guest) => ({
+        ...guest,
+        booked: bookedGuestIds.has(guest.id),
+      })));
     } catch (err: any) {
       console.error('Error fetching guests:', err);
       setError(err instanceof Error ? err.message : 'Failed to fetch guests');

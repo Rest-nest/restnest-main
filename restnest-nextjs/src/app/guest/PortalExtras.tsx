@@ -81,7 +81,7 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPa
     {notice ? <p role="status" className={styles.notice}>{notice}</p> : null}
 
     {view === 'experiences' ? <>
-      <p className={styles.information}>Your host confirms availability, timing and the final price before a service is booked. Journey reward eligibility is managed through your Journey account.</p>
+      <p className={styles.information}>Chef, driver and concierge services are requests to RestNest. Your host confirms availability, timing and the final price before anything is booked. Reservation fees and Hostaway add-ons are managed from Payments.</p>
       <div className={styles.offerGrid}>{offers.map(offer => <article key={offer.id} className={styles.offerCard}>
         <p className={styles.eyebrow}>{offer.category}</p><h3>{offer.title}</h3><p>{offer.description}</p>
         <strong>{offer.priceCents == null ? 'On request' : `From ${money(offer.priceCents / 100, offer.currency)}`}</strong>
@@ -89,7 +89,7 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPa
         {demo || supportEnabled ? <button type="button" className={styles.primaryAction} onClick={() => openRequest(offer)}>Request this service <span aria-hidden="true">↗</span></button> : <p>Contact your host to arrange this service.</p>}
       </article>)}</div>
       {!loading && !error && offers.length === 0 ? <p className={styles.information}>Your host has not published services for this property yet.</p> : null}
-      <details className={styles.accordion}><summary>Explore your next RestNest stay</summary><p>Find your next home and check reward options through Journey.</p><a href="/properties" className={styles.inlineLink}>Explore the collection ↗</a></details>
+      <details className={styles.accordion}><summary>Explore your next RestNest stay</summary><p>Find your next RestNest home.</p><a href="/properties" className={styles.inlineLink}>Explore the collection ↗</a></details>
     </> : null}
 
     {view === 'help' ? <>
@@ -112,7 +112,7 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPa
       <div><p className={styles.eyebrow}>{booking.number}</p><h3>{booking.listingName}</h3><p>{booking.checkIn} — {booking.checkOut}</p></div>
       <div><strong>{money(booking.total)}</strong><p>{booking.balance ? `${money(booking.balance)} remaining` : 'Paid in full'}</p></div>
       <button type="button" className={styles.signOut} onClick={() => setInvoice(booking)}>View booking summary</button>
-    </article>)}</div> : <div className={styles.information}><p>Invoice documents have not been connected yet. Contact your host for your official invoice.</p>{paymentsEnabled ? <button type="button" className={styles.signOut} onClick={onPayments}>View payment summary</button> : null}</div> : null}
+    </article>)}</div> : <div className={styles.information}><p>Your booking invoices, receipts and Hostaway add-ons are available with the payment details for the selected reservation.</p>{paymentsEnabled ? <button type="button" className={styles.signOut} onClick={onPayments}>Open payments & documents</button> : <p>Contact your host for your official documents.</p>}</div> : null}
 
     <dialog ref={requestDialog} className={styles.portalDialog} onCancel={() => setRequestOpen(false)} onClose={() => setRequestOpen(false)} aria-labelledby="request-title">
       <div className={styles.dialogHeader}><h3 id="request-title">{selectedOffer ? selectedOffer.title : 'A little help from your host'}</h3><button type="button" className={styles.signOut} disabled={loading} onClick={() => setRequestOpen(false)} aria-label="Close request">×</button></div>

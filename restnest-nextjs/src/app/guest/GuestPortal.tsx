@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import styles from './guest.module.css'
+import GuestRewards from './GuestRewards'
 import { PortalExtras } from './PortalExtras'
 import { demoBookings } from '@/lib/guest-portal/catalog'
 import GuestAccountMenu from './GuestAccountMenu'
@@ -48,7 +49,16 @@ type ArrivalAccess =
   | { status: 'available'; code: string; instruction: string | null }
   | { status: 'unavailable' }
 
-interface PaymentSummary { currency: string; total: number | null; balance: number | null }
+interface PaymentSummary {
+  currency: string
+  total: number | null
+  balance: number | null
+  paymentUrl?: string | null
+  charges?: Array<{ id: number; type: string; title: string; amount: number; currency: string; paymentMethod: string; status: string; date: string | null }>
+  chargesAvailable?: boolean
+  rentalAgreementStatus?: 'not_required' | 'signed' | 'not_signed' | null
+  rentalAgreementUrl?: string | null
+}
 interface BookingSummary { number: string; listingName: string; checkIn: string | null; checkOut: string | null; current: boolean; status?: string | null; canAccess?: boolean }
 
 const DEMO_STAY: Stay = {
@@ -89,6 +99,8 @@ export default function GuestPortal() {
   const pageStart = useRef<HTMLElement>(null)
   const [step, setStep] = useState<'loading' | 'identify' | 'verify' | 'stay' | 'account' | 'demo'>('loading')
   const [email, setEmail] = useState('')
+  const [reservationNumber, setReservationNumber] = useState('')
+  const [returningGuest, setReturningGuest] = useState(false)
   const [code, setCode] = useState('')
   const [challengeId, setChallengeId] = useState('')
   const [stay, setStay] = useState<Stay | null>(null)
@@ -216,7 +228,7 @@ export default function GuestPortal() {
       const response = await fetch('/api/guest/request-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, reservationNumber: returningGuest ? undefined : reservationNumber }),
       })
       const result = await response.json() as { error?: string; message?: string; challengeId?: string }
       if (!response.ok || !result.challengeId) throw new Error(result.error || 'Could not request a code.')
@@ -402,7 +414,7 @@ export default function GuestPortal() {
             </article>)}
             {historyCursor ? <button type="button" className={styles.signOut} disabled={sectionLoading} onClick={() => openSection('history', historyCursor)}>Load more stays</button> : null}
           </section>
-          <div className={styles.journeyCard}><p className={styles.eyebrow}>RestNest rewards</p><h2>Continue your Journey.</h2><p>Journey manages your points balance, rewards and redemptions. Claim eligible points through your Journey account.</p><a href="https://www.journey.com/traveler/invite/restnest" target="_blank" rel="noopener noreferrer">Open Journey rewards ↗</a></div>
+          <GuestRewards />
         </> : (step === 'stay' || step === 'demo') && stay ? (
           <>
             <div className={styles.portalContext}>
@@ -440,7 +452,7 @@ export default function GuestPortal() {
                 <button type="button" className={styles.signOut} onClick={() => setActiveView('help')}>Contact RestNest</button>
               </div>
             </section> : null}
-            {activeView === 'stay' ? <div className={styles.homeRewards}><div><p className={styles.eyebrow}>Your rewards</p><h2>Every stay has a next chapter.</h2><p>Claim your points and explore your rewards with Journey.</p></div><button type="button" className={styles.signOut} onClick={() => setActiveView('rewards')}>View rewards ↗</button></div> : null}
+            {activeView === 'stay' ? <div className={styles.homeRewards}><div><p className={styles.eyebrow}>Your rewards</p><h2>Every stay has a next chapter.</h2><p>Earn 2 points per CAD $1 of eligible spending with RestNest rewards.</p></div><button type="button" className={styles.signOut} onClick={() => setActiveView('rewards')}>View rewards ↗</button></div> : null}
             {activeView === 'stay' && step === 'demo' ? <div className={styles.demoStayGroups}>{['upcoming', 'past'].map(group => <details key={group} className={styles.accordion}><summary>{group === 'upcoming' ? 'More upcoming stays' : 'Past stays'}</summary>{demoBookings.filter(item => item.status === group && item.number !== stay.number).map(item => <article key={item.number} className={styles.invoiceRow}><div><p className={styles.eyebrow}>{item.area}</p><h3>{item.listingName}</h3><p>{formatDate(item.checkIn)} — {formatDate(item.checkOut)}</p></div><button type="button" className={styles.signOut} onClick={() => { if (item.status === 'past') { setActiveView('invoices'); return } setStay({ ...item, status: 'demo' }); setGuide(null); setPayment(null) }}>{item.status === 'past' ? 'View invoice' : 'View stay'}</button></article>)}</details>)}</div> : null}
             {activeView === 'experiences' && !servicesAvailable ? <section className={styles.detailSection} aria-label="Concierge"><p className={styles.eyebrow}>Make yourself at home</p><h2>Concierge</h2><p>Online service requests are not available yet. Contact RestNest to discuss services for your stay.</p><button type="button" className={styles.primaryAction} onClick={() => setActiveView('help')}>Contact RestNest</button></section> : null}
             {activeView === 'guide' && !canOpenGuide ? <section className={styles.detailSection} aria-label="Property guide"><p className={styles.eyebrow}>Your home, thoughtfully prepared</p><h2>Stay guide</h2><p>{guideUnavailableReason}</p><button type="button" className={styles.primaryAction} onClick={() => setActiveView('help')}>Contact RestNest</button></section> : null}
@@ -459,7 +471,12 @@ export default function GuestPortal() {
                 <div><span>Total stay</span><strong>{formatMoney(payment.total, payment.currency)}</strong></div>
                 <div><span>Remaining balance</span><strong>{formatMoney(payment.balance, payment.currency)}</strong></div>
               </div> : null}
-              <p className={styles.stayNote}>For payment assistance, contact your host.</p>
+              {payment?.paymentUrl && payment.balance != null && payment.balance > 0 ? <a className={styles.primaryAction} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">Finalize payment securely</a> : null}
+              {payment?.paymentUrl ? <a className={styles.signOut} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">Booking add-ons, invoices & receipts &nearr;</a> : null}
+              <p className={styles.stayNote}>{payment?.paymentUrl ? 'Payments, booking fees and booking add-ons open through the secure Hostaway portal. RestNest concierge services are requested separately.' : 'For payment assistance, documents or booking add-ons, contact your host.'}</p>
+              {payment?.charges?.length ? <div className={styles.historyList}><h3>Payment activity</h3>{payment.charges.map(charge => <article key={charge.id} className={styles.historyItem}><div><strong>{charge.title}</strong><p>{charge.paymentMethod.replaceAll('_', ' ')} · {charge.status}{charge.date ? ` · ${new Date(charge.date).toLocaleDateString('en-CA')}` : ''}</p></div><span>{formatMoney(charge.amount, charge.currency)}</span></article>)}</div> : null}
+              {payment && payment.chargesAvailable === false ? <p className={styles.stayNote}>Payment activity could not be loaded from Hostaway. The balance shown above is still current.</p> : null}
+              {payment?.rentalAgreementUrl ? <a className={styles.signOut} href={payment.rentalAgreementUrl} target="_blank" rel="noopener noreferrer">Download signed rental agreement</a> : payment?.rentalAgreementStatus === 'not_signed' ? <p className={styles.stayNote}>Your rental agreement is awaiting signature. Contact RestNest for the signing link.</p> : null}
             </section> : null}
             {activeView === 'history' ? <section className={styles.detailSection} aria-label="Booking history">
               <p className={styles.eyebrow}>Your RestNest stays</p><h2>My bookings</h2>
@@ -472,14 +489,9 @@ export default function GuestPortal() {
               </article>)}
               {historyCursor ? <button type="button" className={styles.signOut} disabled={sectionLoading} onClick={() => openSection('history', historyCursor)}>Load more stays</button> : null}
             </section> : null}
-            {activeView === 'rewards' ? <section className={styles.journeyCard} aria-label="Journey rewards">
-              <p className={styles.eyebrow}>RestNest rewards</p><h2>Continue your Journey.</h2>
-              <p>Earn and use points through RestNest’s Journey partnership. Your current balance and redemption options are managed in your Journey account.</p>
-              <a href="https://www.journey.com/traveler/invite/restnest" target="_blank" rel="noopener noreferrer">Claim or view Journey points ↗</a>
-              <a className={styles.journeySecondary} href="/journey">How Journey works</a>
-            </section> : null}
+            {activeView === 'rewards' ? <GuestRewards key={stay.number} /> : null}
             {error ? <p role="alert" className={styles.error}>{error}</p> : null}
-            {activeView === 'stay' && step !== 'demo' ? <p className={styles.stayNote}>{stay.status === 'inquiry' ? 'Your booking inquiry is awaiting confirmation. The dates shown are requested dates; please check your booking confirmation before making travel plans.' : 'Your rewards and payment details will appear here as each feature is released.'}</p> : null}
+            {activeView === 'stay' && step !== 'demo' && stay.status === 'inquiry' ? <p className={styles.stayNote}>Your booking inquiry is awaiting confirmation. The dates shown are requested dates; please check your booking confirmation before making travel plans.</p> : null}
             </div>
             </div>
           </>
@@ -495,18 +507,20 @@ export default function GuestPortal() {
                   <p className={styles.eyebrow}>RestNest guest access</p>
                   {step === 'identify' ? (
                     <>
-                      <h1>Welcome to your stay.</h1>
-                      <p className={styles.description}>Enter the email used for your booking. We’ll send a secure sign-in code to access your stay.</p>
+                      <h1 className={styles.welcomeTitle}>Welcome to your stay.</h1>
+                      <p className={styles.description}>Enter your booking email and Hostaway reservation number. We will send a secure sign-in code to link your booking to your account.</p>
                       <form onSubmit={requestCode} className={styles.form} aria-busy={busy}>
                         <div className={styles.field}><label htmlFor="guest-email">Email address</label><input id="guest-email" type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></div>
+                        {!returningGuest ? <div className={styles.field}><label htmlFor="guest-reservation">Hostaway reservation number</label><input id="guest-reservation" type="text" autoComplete="off" required maxLength={64} pattern="[a-zA-Z0-9-]{1,64}" value={reservationNumber} onChange={event => setReservationNumber(event.target.value.trim())} placeholder="Your reservation number" /><small className={styles.codeHint}>Only needed when linking a booking for the first time.</small></div> : <p className={styles.codeHint}>Use the email you previously verified. Your linked bookings remain in your account.</p>}
+                        <button type="button" className={styles.textButton} disabled={busy} onClick={() => { setReturningGuest(!returningGuest); setError('') }}>{returningGuest ? 'Link a booking with a reservation number' : 'Already linked your booking? Sign in with email'}</button>
                         <button type="submit" disabled={busy} className={styles.submit}>{busy ? 'Checking…' : 'Continue with email'}<span aria-hidden="true">→</span></button>
                       </form>
                     </>
                   ) : (
                     <>
-                      <h1>Check your email.</h1>
-                      <p className={styles.description}>If {email} is linked to an eligible booking, you’ll receive a sign-in code. Enter it below within ten minutes.</p>
-                      <p className={styles.codeHint}>Check your inbox and spam folder for an email from RestNest.</p>
+                      <h1>Enter your sign-in code.</h1>
+                      <p className={styles.description}>{returningGuest ? `If ${email} belongs to a previously verified account, you’ll receive a sign-in code.` : `If your email and reservation number match an eligible booking, we’ll send a sign-in code to ${email}.`} Enter the code below within ten minutes.</p>
+                      <p className={styles.codeHint}>Check your inbox and spam folder. If no email arrives, review your sign-in details and try again.</p>
                       <form onSubmit={verify} className={styles.form} aria-busy={busy}>
                         <div className={styles.field}><label htmlFor="verification-code">Verification code</label><div className={`${styles.codeEntry} ${busy ? styles.codeVerifying : ''}`}>
                           <input id="verification-code" className={styles.codeCapture} type="text" inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" required maxLength={6} value={code} readOnly={busy} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} aria-describedby="verification-code-hint" />
@@ -514,7 +528,7 @@ export default function GuestPortal() {
                         </div><small id="verification-code-hint" className={styles.codeHint}>Enter the 6-digit code. You can also paste it.</small></div>
                         <button type="submit" disabled={busy} className={styles.submit}>{busy ? 'Verifying…' : 'Open my stay'}<span aria-hidden="true">→</span></button>
                       </form>
-                      <button type="button" onClick={() => { setStep('identify'); setCode(''); setError(''); setMessage('') }} className={styles.textButton}>Use a different email</button>
+                      <button type="button" onClick={() => { setStep('identify'); setCode(''); setError(''); setMessage('') }} className={styles.textButton}>Edit sign-in details</button>
                     </>
                   )}
                   {error ? <p role="alert" className={styles.error}>{error}</p> : null}

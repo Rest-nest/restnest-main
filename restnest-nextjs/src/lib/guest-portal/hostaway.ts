@@ -8,7 +8,10 @@ export interface GuestReservation {
   reservationId?: string | null
   confirmationCode?: string | null
   guestName?: string | null
+  guestFirstName?: string | null
+  guestLastName?: string | null
   guestEmail?: string | null
+  guestPhone?: string | null
   arrivalDate?: string | null
   departureDate?: string | null
   checkOutTime?: number | null
@@ -21,7 +24,36 @@ export interface GuestReservation {
   currency?: string | null
   totalPrice?: number | null
   remainingBalance?: number | null
+  guestPortalUrl?: string | null
+  rentalAgreementFileUrl?: string | null
+  reservationAgreement?: 'not_required' | 'signed' | 'not_signed' | null
+  channelId?: number | null
+  channelName?: string | null
+  numberOfGuests?: number | null
+  adults?: number | null
+  children?: number | null
+  financeField?: Array<{
+    name?: string | null
+    type?: string | null
+    value?: number | null
+    total?: number | null
+  }>
   accessExpiresAt?: string
+}
+
+export interface GuestCharge {
+  id: number
+  reservationId?: number | null
+  type?: 'charge' | 'preAuth' | 'refund' | null
+  title?: string | null
+  currency?: string | null
+  paymentMethod?: string | null
+  amount?: number | null
+  capturedAmount?: number | null
+  status?: string | null
+  scheduledDate?: string | null
+  chargeDate?: string | null
+  paymentProvider?: string | null
 }
 
 const HISTORY_STATUSES = new Set(['new', 'modified', 'cancelled'])
@@ -67,7 +99,7 @@ const matches = (booking: GuestReservation, email: string, number: string) =>
     inquiryId: process.env.GUEST_PORTAL_LOCAL_TEST_INQUIRY_ID,
   })
 
-async function reservationCheckout(reservation: GuestReservation): Promise<Date | null> {
+export async function reservationCheckoutAt(reservation: GuestReservation): Promise<Date | null> {
   if (reservation.isDatesUnspecified === 1 || !reservation.departureDate) return null
   let checkOutHour = reservationUtcHourToLocal(reservation.departureDate, reservation.checkOutTime)
   if (reservation.checkOutTime != null && checkOutHour == null) return null
@@ -77,13 +109,18 @@ async function reservationCheckout(reservation: GuestReservation): Promise<Date 
     checkOutHour = listing.checkOutTime ?? null
   }
   const expiry = stayAccessExpiresAt(reservation.departureDate, checkOutHour, reservation.isDatesUnspecified)
+  return expiry
+}
+
+async function reservationAccessExpiresAt(reservation: GuestReservation): Promise<Date | null> {
+  const expiry = await reservationCheckoutAt(reservation)
   if (!expiry) return null
   const policy = await guestAccessPolicy()
   return new Date(expiry.getTime() + policy.checkout_hours * 60 * 60 * 1000)
 }
 
 export async function stayIsCurrent(reservation: GuestReservation): Promise<boolean> {
-  const expiry = await reservationCheckout(reservation)
+  const expiry = await reservationAccessExpiresAt(reservation)
   return expiry != null && Date.now() < expiry.getTime()
 }
 
@@ -111,7 +148,7 @@ export async function findGuestReservation(email: string, number?: string): Prom
   if (/^\d{1,12}$/.test(number)) {
     try {
       const reservation = await hostawayGet<GuestReservation>(`reservations/${number}`)
-      if (matches(reservation, email, number) && (process.env.GUEST_PORTAL_HISTORY_ENABLED === 'true' || await stayIsCurrent(reservation))) return reservation
+      if (matches(reservation, email, number) || (HISTORY_STATUSES.has(reservation.status ?? '') && reservation.guestEmail?.trim().toLowerCase() === email.trim().toLowerCase() && String(reservation.id) === number)) return reservation
     } catch (error) {
       if (!(error instanceof Error) || !/\((403|404)\)/.test(error.message)) throw error
     }
@@ -125,7 +162,7 @@ export async function findGuestReservation(email: string, number?: string): Prom
     if (afterId) params.set('afterId', String(afterId))
     const reservations = await hostawayGet<GuestReservation[]>(`reservations?${params}`)
     const found = reservations.find((reservation) => matches(reservation, email, number))
-    if (found && (process.env.GUEST_PORTAL_HISTORY_ENABLED === 'true' || await stayIsCurrent(found))) return found
+    if (found) return found
     if (reservations.length < 100) break
     afterId = reservations[reservations.length - 1]?.id ?? null
     if (!afterId) break
@@ -142,7 +179,7 @@ export async function getVerifiedReservation(id: string, email: string, includeP
 export async function getAuthorizedReservation(id: string, email: string, includePayments = false): Promise<GuestReservation | null> {
   const reservation = await getVerifiedReservation(id, email, includePayments)
   if (!reservation || reservation.status === 'cancelled') return null
-  const expiry = await reservationCheckout(reservation)
+  const expiry = await reservationAccessExpiresAt(reservation)
   return expiry && Date.now() < expiry.getTime() ? { ...reservation, accessExpiresAt: expiry.toISOString() } : null
 }
 
@@ -159,8 +196,29 @@ export async function getGuestBookingHistory(email: string, afterId?: string): P
   }
 }
 
+export async function getHostawayReservations(afterId?: string): Promise<{ bookings: GuestReservation[]; nextCursor: string | null }> {
+  const params = new URLSearchParams({ limit: '100', includePayments: '1', includeResources: '1' })
+  if (afterId) params.set('afterId', afterId)
+  const bookings = await hostawayGet<GuestReservation[]>(`reservations?${params}`)
+  return { bookings, nextCursor: bookings.length === 100 ? String(bookings[bookings.length - 1].id) : null }
+}
+
 export async function getListingArrivalHour(listingId: number): Promise<number | null> {
   const listing = await hostawayGet<{ checkInTimeStart?: number | null }>(`listings/${listingId}`)
   const hour = listing.checkInTimeStart
   return Number.isInteger(hour) && hour! >= 0 && hour! <= 23 ? hour! : null
+}
+
+export async function getGuestCharges(reservationId: string): Promise<GuestCharge[]> {
+  if (!/^[1-9]\d{0,11}$/.test(reservationId)) return []
+  const charges = await hostawayGet<GuestCharge[]>(`guestPayments/charges?reservationIds=${encodeURIComponent(reservationId)}&limit=500`)
+  // Keep this local ownership check even though Hostaway supports reservationIds.
+  // It prevents another reservation's payments from leaking if an upstream filter regresses.
+  return charges.filter(charge => String(charge.reservationId) === reservationId)
+}
+
+export function eligibleAccommodationAmount(reservation: GuestReservation): number | null {
+  const baseRate = reservation.financeField?.find(field => field.name === 'baseRate')
+  const amount = baseRate?.total ?? baseRate?.value
+  return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : null
 }

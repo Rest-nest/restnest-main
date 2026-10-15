@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getAuthorizedReservation } from '@/lib/guest-portal/hostaway'
+import { getVerifiedReservation } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { createServerClient } from '@/lib/supabase-server'
 
@@ -9,7 +9,7 @@ export async function GET(request: NextRequest) {
   try {
     const session = await guestSession(request)
     if (!session) return NextResponse.json({ error: 'Sign in to view your stay.' }, { status: 401, headers: noStoreHeaders() })
-    const reservation = await getAuthorizedReservation(session.reservationId, session.email)
+    const reservation = await getVerifiedReservation(session.reservationId, session.email)
     if (!reservation) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
 
     // Return a strict allowlist. Hostaway responses can contain door codes,
@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
         checkIn: reservation.arrivalDate ?? null,
         checkOut: reservation.departureDate ?? null,
         status: reservation.status,
-        accessExpiresAt: new Date(Math.min(new Date(session.expiresAt).getTime(), new Date(reservation.accessExpiresAt!).getTime())).toISOString(),
+        accessExpiresAt: session.expiresAt,
       },
     }, { headers: noStoreHeaders() })
   } catch {

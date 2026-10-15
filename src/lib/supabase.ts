@@ -369,6 +369,8 @@ export interface Booking {
   guest_rating?: number;
   guest_review?: string;
   created_by?: string;
+  hostaway_reservation_id?: number;
+  managed_by_hostaway?: boolean;
   guest?: Guest;
   property?: Property;
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { doorCodeAvailableAt, reservationUtcHourToLocal } from '@/lib/guest-portal/access-window'
-import { getAuthorizedReservation, getListingArrivalHour } from '@/lib/guest-portal/hostaway'
+import { getVerifiedReservation, getListingArrivalHour, reservationCheckoutAt } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { guestAccessPolicy } from '@/lib/guest-portal/policy'
 
@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
   try {
     const session = await guestSession(request)
     if (!session) return NextResponse.json({ error: 'Sign in to view arrival access.' }, { status: 401, headers: noStoreHeaders() })
-    const reservation = await getAuthorizedReservation(session.reservationId, session.email)
+    const reservation = await getVerifiedReservation(session.reservationId, session.email)
     if (!reservation) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
     if (reservation.status === 'inquiry' || reservation.status === 'cancelled') {
       return NextResponse.json({ error: 'Entry details are available after your booking is confirmed.' }, { status: 403, headers: noStoreHeaders() })
@@ -33,6 +33,10 @@ export async function GET(request: NextRequest) {
     if (!availableAt) return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
     if (Date.now() < availableAt.getTime()) {
       return NextResponse.json({ status: 'locked', availableAt: availableAt.toISOString() }, { headers: noStoreHeaders() })
+    }
+    const checkoutAt = await reservationCheckoutAt(reservation)
+    if (!checkoutAt || Date.now() >= checkoutAt.getTime()) {
+      return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
     }
     return NextResponse.json({
       status: 'available',

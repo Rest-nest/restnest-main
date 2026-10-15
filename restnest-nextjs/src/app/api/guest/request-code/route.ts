@@ -7,17 +7,22 @@ import { guestPortalStore } from '@/lib/guest-portal/store'
 
 export const runtime = 'nodejs'
 
-const genericMessage = 'If these details match an eligible booking, a verification code has been sent.'
+const bookingMismatchMessage = 'We could not verify these booking details. Check the email and Hostaway reservation number and try again.'
 
 export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return NextResponse.json({ error: 'Invalid request origin' }, { status: 403, headers: noStoreHeaders() })
 
   let email: string
+  let reservationNumber: string
   try {
     const body = await request.json()
     email = String(body.email ?? '').trim().toLowerCase()
+    reservationNumber = String(body.reservationNumber ?? '').trim()
   } catch {
     return NextResponse.json({ error: 'Invalid request' }, { status: 400, headers: noStoreHeaders() })
+  }
+  if (reservationNumber && !/^[a-zA-Z0-9-]{1,64}$/.test(reservationNumber)) {
+    return NextResponse.json({ error: 'Enter a valid reservation number.' }, { status: 400, headers: noStoreHeaders() })
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     return NextResponse.json({ error: 'Enter a valid email address.' }, { status: 400, headers: noStoreHeaders() })
@@ -43,27 +48,40 @@ export async function POST(request: NextRequest) {
     }
 
     const challengeId = randomUUID()
-    const reservation = await findGuestReservation(email)
-    if (reservation) {
-      const code = newCode()
-      const { error } = await guestPortalStore().from('guest_login_challenges').insert({
-        id: challengeId,
-        email,
-        reservation_id: String(reservation.id),
-        code_hash: codeHash(challengeId, code),
-        expires_at: new Date(Date.now() + CODE_LIFETIME_SECONDS * 1000).toISOString(),
-      })
-      if (error) throw error
-      try {
-        await sendGuestCode(email, code)
-      } catch {
-        await guestPortalStore().from('guest_login_challenges').delete().eq('id', challengeId)
-        // Keep the response indistinguishable from an unknown reservation.
-        console.error('Guest verification email could not be delivered')
+    const db = guestPortalStore()
+    let lookupNumber = reservationNumber
+    if (!lookupNumber) {
+      const { data: account, error: accountError } = await db.from('guest_accounts').select('id').eq('email', email).maybeSingle()
+      if (accountError) throw accountError
+      if (account) {
+        const { data: links, error: linkError } = await db.from('guest_account_bookings')
+          .select('reservation_id').eq('account_id', account.id).order('verified_at', { ascending: false }).limit(1)
+        if (linkError) throw linkError
+        lookupNumber = links?.[0]?.reservation_id ?? ''
       }
     }
+    const reservation = lookupNumber ? await findGuestReservation(email, lookupNumber) : null
+    if (!reservation) {
+      return NextResponse.json({ error: bookingMismatchMessage }, { status: 404, headers: noStoreHeaders() })
+    }
 
-    return NextResponse.json({ message: genericMessage, challengeId }, { status: 202, headers: noStoreHeaders() })
+    const code = newCode()
+    const { error } = await guestPortalStore().from('guest_login_challenges').insert({
+      id: challengeId,
+      email,
+      reservation_id: String(reservation.id),
+      code_hash: codeHash(challengeId, code),
+      expires_at: new Date(Date.now() + CODE_LIFETIME_SECONDS * 1000).toISOString(),
+    })
+    if (error) throw error
+    try {
+      await sendGuestCode(email, code)
+    } catch {
+      await guestPortalStore().from('guest_login_challenges').delete().eq('id', challengeId)
+      throw new Error('Guest verification email could not be delivered')
+    }
+
+    return NextResponse.json({ message: 'A verification code has been sent to your email.', challengeId }, { status: 202, headers: noStoreHeaders() })
   } catch {
     console.error('Guest verification request failed')
     return NextResponse.json({ error: 'Verification is temporarily unavailable.' }, { status: 503, headers: noStoreHeaders() })

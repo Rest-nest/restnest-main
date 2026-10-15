@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getVerifiedReservation, getGuestBookingHistory, stayIsCurrent } from '@/lib/guest-portal/hostaway'
+import { getVerifiedReservation, getGuestBookingHistory } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { createServerClient } from '@/lib/supabase-server'
+import { guestPortalStore } from '@/lib/guest-portal/store'
 
 export const runtime = 'nodejs'
 
@@ -15,7 +16,15 @@ export async function GET(request: NextRequest) {
     if (!session) return NextResponse.json({ error: 'Sign in to view booking history.' }, { status: 401, headers: noStoreHeaders() })
     const verified = await getVerifiedReservation(session.reservationId, session.email)
     if (!verified) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
-    const { bookings: reservations, nextCursor } = await getGuestBookingHistory(session.email, cursor)
+    const { bookings: emailReservations, nextCursor } = await getGuestBookingHistory(session.email, cursor)
+    const db = guestPortalStore()
+    const { data: account, error: accountError } = await db.from('guest_accounts').select('id').eq('email', session.email).maybeSingle()
+    if (accountError) throw accountError
+    if (!account) return NextResponse.json({ error: 'Your booking account is unavailable.' }, { status: 403, headers: noStoreHeaders() })
+    const { data: links, error: linksError } = await db.from('guest_account_bookings').select('reservation_id').eq('account_id', account.id)
+    if (linksError) throw linksError
+    const linkedIds = new Set((links ?? []).map(link => link.reservation_id))
+    const reservations = emailReservations.filter(reservation => linkedIds.has(String(reservation.id)))
     const listingIds = [...new Set(reservations.map((item) => item.listingMapId).filter((id): id is number => typeof id === 'number'))]
     const names = new Map<number, string>()
     if (listingIds.length) {
@@ -23,15 +32,15 @@ export async function GET(request: NextRequest) {
       if (error) throw error
       for (const property of data ?? []) if (property.hostaway_listing_id != null) names.set(Number(property.hostaway_listing_id), property.title)
     }
-    const bookings = await Promise.all(reservations.map(async (item) => ({
+    const bookings = reservations.map((item) => ({
       number: String(item.id),
       listingName: item.listingMapId ? names.get(item.listingMapId) ?? 'RestNest property' : 'RestNest property',
       checkIn: item.arrivalDate ?? null,
       checkOut: item.departureDate ?? null,
       current: String(item.id) === session.reservationId,
       status: item.status,
-      canAccess: item.status !== 'cancelled' && await stayIsCurrent(item),
-    })))
+      canAccess: item.status !== 'cancelled',
+    }))
     return NextResponse.json({ nextCursor, bookings }, { headers: noStoreHeaders() })
   } catch {
     console.error('Guest history lookup failed')
