@@ -38,6 +38,18 @@ export interface GuestReservation {
     value?: number | null
     total?: number | null
   }>
+  reservationFees?: Array<{
+    id?: number | null
+    name?: string | null
+    title?: string | null
+    type?: string | null
+    feeType?: string | null
+    currency?: string | null
+    amount?: number | null
+    total?: number | null
+    value?: number | null
+    isMandatory?: number | boolean | null
+  }>
   accessExpiresAt?: string
 }
 
@@ -54,6 +66,19 @@ export interface GuestCharge {
   scheduledDate?: string | null
   chargeDate?: string | null
   paymentProvider?: string | null
+}
+
+export interface ListingFeeSetting {
+  id: number
+  feeTitle?: string | null
+  feeDescription?: string | null
+  feeType?: string | null
+  amount?: number | null
+  amountType?: string | null
+  feeAppliedPer?: string | null
+  appearsIn?: string[] | null
+  isMandatory?: number | boolean | null
+  isQuantitySelectable?: number | boolean | null
 }
 
 const HISTORY_STATUSES = new Set(['new', 'modified', 'cancelled'])
@@ -170,8 +195,13 @@ export async function findGuestReservation(email: string, number?: string): Prom
   return null
 }
 
-export async function getVerifiedReservation(id: string, email: string, includePayments = false): Promise<GuestReservation | null> {
-  const reservation = await hostawayGet<GuestReservation>(`reservations/${encodeURIComponent(id)}${includePayments ? '?includePayments=1' : ''}`)
+export async function getVerifiedReservation(id: string, email: string, includePayments = false, includeResources = false): Promise<GuestReservation | null> {
+  const params = new URLSearchParams()
+  if (includePayments) params.set('includePayments', '1')
+  if (includeResources) params.set('includeResources', '1')
+  const queryString = params.toString()
+  const query = queryString ? `?${queryString}` : ''
+  const reservation = await hostawayGet<GuestReservation>(`reservations/${encodeURIComponent(id)}${query}`)
   const owned = reservation.guestEmail?.trim().toLowerCase() === email.trim().toLowerCase()
   return owned && (HISTORY_STATUSES.has(reservation.status ?? '') || matches(reservation, email, id)) ? reservation : null
 }
@@ -215,6 +245,11 @@ export async function getGuestCharges(reservationId: string): Promise<GuestCharg
   // Keep this local ownership check even though Hostaway supports reservationIds.
   // It prevents another reservation's payments from leaking if an upstream filter regresses.
   return charges.filter(charge => String(charge.reservationId) === reservationId)
+}
+
+export async function getListingFeeSettings(listingId: number): Promise<ListingFeeSetting[]> {
+  if (!Number.isSafeInteger(listingId) || listingId <= 0) return []
+  return hostawayGet<ListingFeeSetting[]>(`listingFeeSettings/${listingId}`)
 }
 
 export function eligibleAccommodationAmount(reservation: GuestReservation): number | null {

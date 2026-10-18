@@ -16,7 +16,9 @@ export default function GuestRewards() {
   const [points, setPoints] = useState('')
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
+  const [rulesOpen, setRulesOpen] = useState(false)
   const requestId = useRef<string | null>(null)
+  const rulesDialog = useRef<HTMLDialogElement>(null)
   const load = () => fetch('/api/guest/rewards', { cache: 'no-store' }).then(async response => {
     const data = await response.json()
     if (!response.ok) throw new Error(data.error || 'Rewards are unavailable.')
@@ -33,6 +35,10 @@ export default function GuestRewards() {
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Rewards are unavailable.') })
     return () => controller.abort()
   }, [])
+  useEffect(() => {
+    if (rulesOpen) rulesDialog.current?.showModal()
+    else rulesDialog.current?.close()
+  }, [rulesOpen])
   async function redeem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(''); setNotice('')
     const value = Number(points)
@@ -52,6 +58,7 @@ export default function GuestRewards() {
   return <section className={styles.detailSection} aria-label="RestNest rewards">
     <p className={styles.eyebrow}>RestNest rewards</p><h2>Every stay brings more.</h2>
     <p>Earn 2 points for every CAD $1 of eligible accommodation cost after a completed stay. Redeem 100 points for CAD $1 toward eligible accommodation purchases. Taxes and other fees are excluded.</p>
+    <button type="button" className={styles.rulesLink} onClick={() => setRulesOpen(true)}>Review Rewards Program rules</button>
     {!rewards && !error ? <p role="status">Loading your points…</p> : null}
     {error ? <p role="alert" className={styles.error}>{error}</p> : null}
     {rewards ? <>
@@ -62,5 +69,20 @@ export default function GuestRewards() {
       <h3>Points activity</h3>
       {rewards.entries.length === 0 ? <p>No points activity yet.</p> : rewards.entries.map(entry => <article key={entry.id} className={styles.historyItem}><div><strong>{entry.description}</strong><p>{new Date(entry.created_at).toLocaleDateString('en-CA')}</p></div><span>{entry.points > 0 ? '+' : ''}{entry.points.toLocaleString('en-CA')} points</span></article>)}
     </> : null}
+    <dialog ref={rulesDialog} className={`${styles.portalDialog} ${styles.rulesDialog}`} onCancel={() => setRulesOpen(false)} onClose={() => setRulesOpen(false)} aria-labelledby="rewards-rules-title">
+      <div className={styles.dialogHeader}>
+        <div><p className={styles.eyebrow}>RestNest rewards</p><h3 id="rewards-rules-title">Rewards Program rules</h3></div>
+        <button type="button" className={styles.dialogClose} onClick={() => setRulesOpen(false)} aria-label="Close Rewards Program rules">×</button>
+      </div>
+      <div className={styles.rulesContent}>
+        <section><h4>Earning points</h4><p>Members earn 2 points for every CAD $1 of eligible accommodation cost after an eligible stay is completed.</p></section>
+        <section><h4>Eligible spending</h4><p>Points are based on eligible accommodation charges. Taxes, service fees, deposits and other excluded charges do not earn points.</p></section>
+        <section><h4>Using points</h4><p>Every 100 points may be requested as CAD $1 toward eligible accommodation purchases. Requests must be made in increments of 100 points.</p></section>
+        <section><h4>Redemption limit</h4><p>Points may cover up to 10% of the eligible accommodation cost. Taxes and fees remain payable.</p></section>
+        <section><h4>Confirmation</h4><p>A points request does not change a booking immediately. RestNest reviews and confirms the credit before it is applied to the reservation balance.</p></section>
+        <section><h4>Account activity</h4><p>Your available balance, reserved points and points activity appear in this Rewards workspace.</p></section>
+      </div>
+      <button type="button" className={styles.primaryAction} onClick={() => setRulesOpen(false)}>Done</button>
+    </dialog>
   </section>
 }
