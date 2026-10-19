@@ -11,7 +11,13 @@ dist
 coverage
 *.log
 *.tsbuildinfo
-restnest-nextjs
+restnest-nextjs/*
+!restnest-nextjs/src/
+restnest-nextjs/src/*
+!restnest-nextjs/src/lib/
+restnest-nextjs/src/lib/*
+!restnest-nextjs/src/lib/guest-portal/
+!restnest-nextjs/src/lib/guest-portal/**
 restnest-react
 docs
 scripts
