@@ -1,0 +1,11 @@
+.git
+.github
+.next
+.env
+.env.*
+node_modules
+coverage
+*.log
+*.tsbuildinfo
+AGENTS.md
+GUEST_PORTAL_SETUP.md

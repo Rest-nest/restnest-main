@@ -1,6 +1,10 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  experimental: {
+    // Keep static generation from saturating the shared staging server.
+    cpus: 4,
+  },
   turbopack: {
     root: __dirname,
   },
