@@ -149,7 +149,7 @@ export default function PropertyPasswordGate({
             <button
               type="submit"
               disabled={!password || submitting}
-              className="mt-5 flex w-full items-center justify-center bg-[#222933] px-5 py-3.5 text-sm font-semibold uppercase tracking-[0.12em] text-white transition hover:bg-[#ac9576] disabled:cursor-not-allowed disabled:opacity-55"
+              className="mt-5 flex w-full items-center justify-center bg-[#ac9576] px-5 py-3.5 text-sm font-semibold uppercase tracking-[0.12em] text-white shadow-[0_10px_26px_rgba(172,149,118,0.28)] transition hover:bg-[#947b5c] hover:shadow-[0_12px_30px_rgba(172,149,118,0.38)] disabled:cursor-not-allowed disabled:opacity-55"
             >
               {submitting ? 'Checking…' : 'View property'}
             </button>

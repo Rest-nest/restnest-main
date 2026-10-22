@@ -83,11 +83,11 @@ export default function FilterBar({ activeCities, activeSort, cities, onFilterCh
                 onClick={() => setSortOpen((open) => !open)}
                 aria-haspopup="listbox"
                 aria-expanded={sortOpen}
-                className={`flex min-h-11 w-full items-center justify-between gap-3 border bg-white px-5 py-2.5 text-sm tracking-wide transition-all duration-200 sm:w-[245px] ${
+                className={`flex min-h-11 w-full items-center justify-between gap-3 whitespace-nowrap border bg-white px-5 py-2.5 text-sm tracking-wide transition-all duration-200 sm:w-[275px] ${
                   sortOpen ? 'border-gold shadow-md' : 'border-dark/15 hover:border-gold/60'
                 }`}
               >
-                <span className="flex items-center gap-2 text-dark/75">
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap text-dark/75">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-5 w-5 text-gold" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M3 7.5 7.5 3m0 0L12 7.5M7.5 3v13.5m13.5 0L16.5 21m0 0L12 16.5m4.5 4.5V7.5" />
                   </svg>
@@ -130,7 +130,9 @@ export default function FilterBar({ activeCities, activeSort, cities, onFilterCh
               onClick={applyFilters}
               disabled={!hasPendingChanges}
               className={`min-h-11 px-6 py-2.5 text-sm font-medium tracking-wide transition-all duration-200 ${
-                hasPendingChanges ? 'bg-dark text-white shadow-md hover:bg-gold' : 'cursor-not-allowed bg-dark/10 text-dark/35'
+                hasPendingChanges
+                  ? 'bg-gold text-white shadow-md hover:bg-gold/90 hover:shadow-lg'
+                  : 'cursor-not-allowed bg-gold/45 text-white/90'
               }`}
             >
               Apply Filters
