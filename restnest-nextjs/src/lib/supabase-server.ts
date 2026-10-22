@@ -89,6 +89,7 @@ export interface Property {
   where_youll_sleep?: SleepRoom[] | null
   status: 'Draft' | 'Published'
   hidden: boolean
+  is_password_protected?: boolean
   display_order: number
   is_extraordinary?: boolean
   is_featured?: boolean

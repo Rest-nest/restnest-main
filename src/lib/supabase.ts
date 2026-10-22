@@ -99,6 +99,7 @@ export interface Property {
   is_featured: boolean;
   is_extraordinary: boolean;
   hidden: boolean;
+  is_password_protected?: boolean;
   status: string;
   property_images?: PropertyImage[];
   // Hostaway Integration

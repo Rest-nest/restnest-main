@@ -8,6 +8,9 @@ import PropertyDetailTabs from '@/components/PropertyDetailTabs'
 import { getLocationDetails, type PropertyImageCategoryConfig } from '@/lib/supabase-server'
 import { getSupabaseTransformedImageUrl } from '@/lib/image-url'
 import { getEntityMetadata } from '@/lib/seo'
+import { cookies } from 'next/headers'
+import PropertyPasswordGate from './PropertyPasswordGate'
+import { hasPropertyAccess, propertyAccessCookieName } from '@/lib/property-access'
 
 interface PropertyPageProps {
   params: Promise<{ slug: string }>
@@ -62,6 +65,14 @@ export async function generateMetadata({ params }: PropertyPageProps) {
     }
   }
 
+  if (property.is_password_protected) {
+    return {
+      title: 'Private Property | RestNest',
+      description: 'This RestNest property is available by invitation.',
+      robots: { index: false, follow: false },
+    }
+  }
+
   const locationName = getLocationDetails(property.location).name
 
   const priceDisplay = property.price_type === 'inquire'
@@ -95,11 +106,35 @@ export async function generateStaticParams() {
 export default async function PropertyPage({ params }: PropertyPageProps) {
   const { slug } = await params
   const property = await getPropertyBySlug(slug)
-  const relatedProperties = await getFeaturedProperties(3)
 
   if (!property) {
     notFound()
   }
+
+  if (property.is_password_protected) {
+    const cookieStore = await cookies()
+    const token = cookieStore.get(propertyAccessCookieName(property.id))?.value
+    let accessGranted = false
+
+    try {
+      accessGranted = await hasPropertyAccess(property.id, token)
+    } catch {
+      console.error('Property access session lookup failed')
+    }
+
+    if (!accessGranted) {
+      return (
+        <PropertyPasswordGate
+          slug={property.slug}
+          title={property.title}
+          location={getLocationDetails(property.location).name}
+          imageUrl={getCardImageUrl(property)}
+        />
+      )
+    }
+  }
+
+  const relatedProperties = await getFeaturedProperties(3)
 
   const locationDetails = getLocationDetails(property.location)
   const locationName = locationDetails.name

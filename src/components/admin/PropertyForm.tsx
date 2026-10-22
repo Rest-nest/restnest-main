@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ArrowLeft, Upload, Plus, Minus, Link2, Loader2, FileText, Trash2, Paperclip } from 'lucide-react';
+import { ArrowLeft, Upload, Plus, Minus, Link2, Loader2, FileText, Trash2, Paperclip, LockKeyhole, Eye, EyeOff } from 'lucide-react';
 import { PhotoManager } from './PhotoManager';
 import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
@@ -120,6 +120,8 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
     featured: property?.is_featured || false,
     extraordinary: property?.is_extraordinary || false,
     hidden: property?.hidden || false,
+    isPasswordProtected: property?.is_password_protected || false,
+    propertyPassword: '',
     status: property?.status || 'Draft',
 
     // Hostaway Integration
@@ -145,6 +147,7 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
   const [hostawayListings, setHostawayListings] = useState<HostawayListing[]>([]);
   const [loadingHostaway, setLoadingHostaway] = useState(false);
   const [hostawayError, setHostawayError] = useState<string | null>(null);
+  const [showPropertyPassword, setShowPropertyPassword] = useState(false);
 
   // Document upload state
   const [uploadingDocument, setUploadingDocument] = useState(false);
@@ -572,6 +575,20 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
         return;
       }
 
+      const passwordWasAlreadyConfigured = Boolean(property?.is_password_protected);
+      if (
+        formData.isPasswordProtected &&
+        (!passwordWasAlreadyConfigured || formData.propertyPassword.length > 0) &&
+        formData.propertyPassword.length < 8
+      ) {
+        toast({
+          title: "Password Required",
+          description: "Use at least 8 characters for the listing password.",
+          variant: "destructive"
+        });
+        return;
+      }
+
       // Step 1: Save property data (WITHOUT amenities field)
       // Build location as JSON object with name and optional coordinates
       const locationData = {
@@ -653,6 +670,16 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
         if (error) throw error;
         propertyId = data.id;
         setSavedPropertyId(data.id);
+      }
+
+      if (formData.isPasswordProtected || property?.is_password_protected) {
+        const { error: passwordError } = await supabase.rpc('set_property_password', {
+          target_property_id: propertyId,
+          new_password: formData.propertyPassword || null,
+          enabled: formData.isPasswordProtected,
+        });
+
+        if (passwordError) throw passwordError;
       }
 
       // Step 2: Update property_amenities junction table
@@ -1436,6 +1463,65 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
                   Hidden properties won't appear in search results or listings but remain accessible via direct link. Hidden properties are also blocked from search engine indexing.
                 </p>
               </div>
+            </CardContent>
+          </Card>
+
+          {/* Public listing access */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <LockKeyhole className="h-5 w-5" />
+                Page Access
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-start space-x-3">
+                <Checkbox
+                  id="password-protected"
+                  checked={formData.isPasswordProtected}
+                  onCheckedChange={(checked) => handleInputChange('isPasswordProtected', checked === true)}
+                />
+                <div className="space-y-1">
+                  <Label htmlFor="password-protected" className="text-sm font-medium leading-none">
+                    Require a password to view this listing
+                  </Label>
+                  <p className="text-xs leading-5 text-gray-500">
+                    Visitors will see a password popup over a blurred property preview.
+                  </p>
+                </div>
+              </div>
+
+              {formData.isPasswordProtected && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-4">
+                  <Label htmlFor="property-password">
+                    {property?.is_password_protected ? 'Change password' : 'Listing password'}
+                  </Label>
+                  <div className="relative mt-2">
+                    <Input
+                      id="property-password"
+                      type={showPropertyPassword ? 'text' : 'password'}
+                      value={formData.propertyPassword}
+                      onChange={(event) => handleInputChange('propertyPassword', event.target.value)}
+                      placeholder={property?.is_password_protected ? 'Leave blank to keep the current password' : 'Minimum 8 characters'}
+                      autoComplete="new-password"
+                      className="pr-11 bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPropertyPassword((visible) => !visible)}
+                      className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-gray-400 hover:text-gray-700"
+                      aria-label={showPropertyPassword ? 'Hide listing password' : 'Show listing password'}
+                    >
+                      {showPropertyPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <p className="mt-2 text-xs leading-5 text-amber-900/70">
+                    {property?.is_password_protected
+                      ? 'Leave this empty to keep the existing password. Enter a new value only when you want to replace it.'
+                      : 'Use at least 8 characters. The password is stored securely and cannot be viewed later.'}
+                  </p>
+                </div>
+              )}
             </CardContent>
           </Card>
 

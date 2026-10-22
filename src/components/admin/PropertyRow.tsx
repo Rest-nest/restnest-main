@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { SmartImage } from '@/components/ui/SmartImage';
 import {
-  CreditCard as Edit, Trash2, Image, MapPin, Users, Bed, Bath, GripVertical, ArrowUp, ArrowDown,
+  CreditCard as Edit, Trash2, Image, MapPin, Users, Bed, Bath, GripVertical, ArrowUp, ArrowDown, LockKeyhole,
 } from 'lucide-react';
 import { getLocationDetails, Property } from '@/lib/supabase';
 
@@ -112,6 +112,12 @@ export function PropertyRow({
               )}
               {property.hidden && (
                 <Badge variant="outline" className="text-xs bg-gray-100">Hidden</Badge>
+              )}
+              {property.is_password_protected && (
+                <Badge variant="outline" className="gap-1 text-xs border-amber-300 bg-amber-50 text-amber-800">
+                  <LockKeyhole className="h-3 w-3" />
+                  Password protected
+                </Badge>
               )}
               <span className="text-sm text-gray-500">{property.square_footage?.toLocaleString()} sqft</span>
             </div>
