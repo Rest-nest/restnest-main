@@ -16,7 +16,11 @@ interface PropertyPageProps {
   params: Promise<{ slug: string }>
 }
 
-export const revalidate = 60
+// Property access depends on a per-visitor HTTP-only cookie and the latest
+// password-protection state in Supabase. This page must run on every request;
+// pre-rendering it would bypass the access check with a cached public page.
+export const dynamic = 'force-dynamic'
+export const revalidate = 0
 
 const getCardImageUrl = (property: {
   featured_image_url?: string | null
