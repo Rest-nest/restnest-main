@@ -19,6 +19,11 @@ const PropertyImageSlider = dynamic(() => import('./PropertyImageSlider'), {
 
 const PROPERTIES_PER_PAGE = 16
 const PROPERTY_CARD_SKELETON_COUNT = 16
+const CITY_FILTER_OPTIONS = [
+  { name: 'Kelowna', value: 'kelowna' },
+  { name: 'Whistler', value: 'whistler' },
+  { name: 'Vancouver', value: 'vancouver' },
+]
 
 function MapIcon() {
   return (
@@ -126,7 +131,6 @@ function PropertyCardSkeleton() {
 
 type PreparedProperty = Property & {
   normalizedLocationName: string
-  normalizedAmenities: string[]
   cardImages: string[]
 }
 
@@ -142,16 +146,12 @@ export default function PropertiesList({ allProperties }: { allProperties: Prope
 
   const filters = useMemo(() => ({
     cityFilters: searchParams.getAll('location'),
-    amenityFilters: searchParams.getAll('amenity'),
-    minGuests: searchParams.get('minGuests') || '1',
-    maxGuests: searchParams.get('maxGuests') || '16',
     sortOption: searchParams.get('sort') || 'recommended',
   }), [searchParams])
 
   const preparedProperties = useMemo<PreparedProperty[]>(() => {
     return allProperties.map((property) => {
       const locationDetails = getLocationDetails(property.location)
-      const normalizedAmenities = property.property_amenities?.map((a: any) => a.amenities.name.toLowerCase()) || []
       const cardImages = (() => {
         if (property.property_images && property.property_images.length > 0) {
           const sortedImages = [...property.property_images].sort((a: any, b: any) => a.order_index - b.order_index)
@@ -164,32 +164,10 @@ export default function PropertiesList({ allProperties }: { allProperties: Prope
       return {
         ...property,
         normalizedLocationName: locationDetails.name.toLowerCase(),
-        normalizedAmenities,
         cardImages,
       }
     })
   }, [allProperties])
-
-  const cities = useMemo(() => {
-    const locations = new Set<string>()
-    preparedProperties.forEach((property) => {
-      const locationName = getLocationDetails(property.location).name
-      if (locationName && locationName !== 'Location TBD') {
-        locations.add(locationName)
-      }
-    })
-
-    const cityArray = Array.from(locations).map((loc) => ({
-      name: loc,
-      value: loc.toLowerCase(),
-    }))
-
-    return cityArray.length > 0 ? cityArray : [
-      { name: 'Whistler', value: 'whistler' },
-      { name: 'Kelowna', value: 'kelowna' },
-      { name: 'Vancouver', value: 'vancouver' }
-    ]
-  }, [preparedProperties])
 
   const filteredProperties = useMemo(() => {
     let filtered = [...preparedProperties]
@@ -202,21 +180,6 @@ export default function PropertiesList({ allProperties }: { allProperties: Prope
             location.toLowerCase().includes(property.normalizedLocationName)
         )
       )
-    }
-
-    if (filters.amenityFilters.length > 0) {
-      filtered = filtered.filter((property) =>
-        filters.amenityFilters.some((amenity) => property.normalizedAmenities.includes(amenity.toLowerCase()))
-      )
-    }
-
-    const minGuestsNum = parseInt(filters.minGuests)
-    const maxGuestsNum = parseInt(filters.maxGuests)
-    if (minGuestsNum !== 1 || maxGuestsNum !== 16) {
-      filtered = filtered.filter((property) => {
-        const propertyGuests = property.max_guests || 0
-        return propertyGuests >= minGuestsNum && propertyGuests <= maxGuestsNum
-      })
     }
 
     return [...filtered].sort((a, b) => {
@@ -264,25 +227,15 @@ export default function PropertiesList({ allProperties }: { allProperties: Prope
     gridRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [currentPage])
 
-  const activeFilters = useMemo(() => {
-    const active = [...filters.cityFilters, ...filters.amenityFilters]
-    if (filters.minGuests !== '1' || filters.maxGuests !== '16') active.push('guests')
-    return active
-  }, [filters])
+  const activeFilters = filters.cityFilters
 
   const handleFilterChange = (filterValues: {
     locations: string[]
-    amenities: string[]
-    minGuests: string
-    maxGuests: string
     sort: string
   }) => {
     const params = new URLSearchParams()
 
     filterValues.locations.forEach((loc) => params.append('location', loc))
-    filterValues.amenities.forEach((am) => params.append('amenity', am))
-    if (filterValues.minGuests !== '1') params.set('minGuests', filterValues.minGuests)
-    if (filterValues.maxGuests !== '16') params.set('maxGuests', filterValues.maxGuests)
     if (filterValues.sort !== 'recommended') params.set('sort', filterValues.sort)
 
     const nextUrl = params.toString() ? `${pathname}?${params.toString()}` : pathname
@@ -329,13 +282,9 @@ export default function PropertiesList({ allProperties }: { allProperties: Prope
       </section>
 
       <FilterBar
-        activeFilters={activeFilters}
         activeCities={filters.cityFilters}
-        activeAmenities={filters.amenityFilters}
-        minGuests={filters.minGuests}
-        maxGuests={filters.maxGuests}
         activeSort={filters.sortOption}
-        cities={cities}
+        cities={CITY_FILTER_OPTIONS}
         onFilterChange={handleFilterChange}
       />
 
