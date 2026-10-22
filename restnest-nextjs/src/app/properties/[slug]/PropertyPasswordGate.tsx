@@ -41,7 +41,13 @@ export default function PropertyPasswordGate({
         return
       }
 
+      // Next.js preserves the current scroll position during router.refresh().
+      // Reset it before and after the protected page replaces the access gate.
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
       router.refresh()
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+      })
     } catch {
       setError('We could not verify that password. Please try again.')
     } finally {
