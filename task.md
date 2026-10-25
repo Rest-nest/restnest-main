@@ -9,6 +9,7 @@
 - [x] Local tests, TypeScript, targeted lint, API and browser review passed; parent verified production build. Full lint reports existing unrelated findings.
 - [x] Focused review fixes: preserved transient-error recovery, quote/recovery expiry separation, refreshed cookies, durable rejected-request limits, optional financial decoding and explicit browser session bootstrap.
 - [x] Follow-up: prevent property-title hydration mismatch by removing its unused global animation opt-in.
+- [x] Follow-up: align checkout preview colors, typography, spacing, borders and keyboard focus with RestNest branding.
 - [ ] Verify isolated Hostaway/Stripe test configuration and charge/3DS contract (external prerequisite, unavailable).
 - [ ] Implement and test actual Hostaway reservation/payment mutations after prerequisites are verified.
 
