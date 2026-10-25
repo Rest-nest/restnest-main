@@ -21,6 +21,7 @@ export interface GuestReservation {
   currency?: string | null
   totalPrice?: number | null
   remainingBalance?: number | null
+  paymentStatus?: string | null
   accessExpiresAt?: string
 }
 
