@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGuestCharges, getListingFeeSettings, getVerifiedReservation } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
+import { normalizeFinancials } from '@/lib/checkout/financials'
 
 export const runtime = 'nodejs'
 
@@ -22,8 +23,6 @@ export async function GET(request: NextRequest) {
     const reservation = await getVerifiedReservation(session.reservationId, session.email, true, true)
     if (!reservation) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
     const currency = currencyCode(reservation.currency)
-    const total = typeof reservation.totalPrice === 'number' && Number.isFinite(reservation.totalPrice) && reservation.totalPrice >= 0 ? reservation.totalPrice : null
-    const balance = typeof reservation.remainingBalance === 'number' && Number.isFinite(reservation.remainingBalance) && reservation.remainingBalance >= 0 ? reservation.remainingBalance : null
     let paymentUrl: string | null = null
     if (reservation.guestPortalUrl) {
       try {
@@ -91,12 +90,11 @@ export async function GET(request: NextRequest) {
       }]
     }) : []
     if (feeResult.status === 'rejected') console.error('Hostaway listing fee settings could not be loaded')
+    const financials = normalizeFinancials(reservation, chargeResult.status === 'fulfilled' ? chargeResult.value : null)
     return NextResponse.json({
       payment: {
+        ...financials,
         currency,
-        total,
-        balance,
-        paid: total != null && balance != null ? Math.max(0, total - balance) : null,
         paymentUrl,
         charges,
         chargesAvailable,

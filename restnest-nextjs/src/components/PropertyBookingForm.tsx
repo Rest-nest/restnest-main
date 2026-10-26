@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import DatePicker from 'react-datepicker'
 import 'react-datepicker/dist/react-datepicker.css'
 import HostawayCalendar from '@/components/HostawayCalendar'
+import CheckoutPreviewLink from '@/components/CheckoutPreviewLink'
 import {
   createHostawayBooking,
   formatDateLocal,
@@ -340,6 +341,7 @@ export default function PropertyBookingForm({
         )}
       </div>
 
+      {isHostawayBooking && <CheckoutPreviewLink propertyId={propertyId} />}
       {successMessage ? (
         <div className="animate-fadeIn py-8 text-center">
           <div className="w-20 h-20 mx-auto mb-6 bg-green-50 flex items-center justify-center border-4 border-green-100">

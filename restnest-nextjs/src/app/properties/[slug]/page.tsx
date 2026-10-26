@@ -297,7 +297,7 @@ export default async function PropertyPage({ params }: PropertyPageProps) {
           <div className="lg:col-span-2">
             {/* Title and Location */}
             <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-4">
-              <h1 className="text-3xl md:text-4xl lg:text-5xl font-light mb-3 md:mb-0 reveal-text" style={{ lineHeight: 1.2 }}>
+              <h1 className="text-3xl md:text-4xl lg:text-5xl font-light mb-3 md:mb-0" style={{ lineHeight: 1.2 }}>
                 {property.title}
               </h1>
               <div className="flex items-center gap-1 mb-4">

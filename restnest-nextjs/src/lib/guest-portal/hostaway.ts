@@ -50,6 +50,7 @@ export interface GuestReservation {
     value?: number | null
     isMandatory?: number | boolean | null
   }>
+  paymentStatus?: string | null
   accessExpiresAt?: string
 }
 
