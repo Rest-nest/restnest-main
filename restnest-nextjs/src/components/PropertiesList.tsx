@@ -19,11 +19,6 @@ const PropertyImageSlider = dynamic(() => import('./PropertyImageSlider'), {
 
 const PROPERTIES_PER_PAGE = 16
 const PROPERTY_CARD_SKELETON_COUNT = 16
-const CITY_FILTER_OPTIONS = [
-  { name: 'Kelowna', value: 'kelowna' },
-  { name: 'Whistler', value: 'whistler' },
-  { name: 'Vancouver', value: 'vancouver' },
-]
 
 function MapIcon() {
   return (
@@ -130,6 +125,7 @@ function PropertyCardSkeleton() {
 }
 
 type PreparedProperty = Property & {
+  locationName: string
   normalizedLocationName: string
   cardImages: string[]
 }
@@ -163,22 +159,34 @@ export default function PropertiesList({ allProperties }: { allProperties: Prope
 
       return {
         ...property,
-        normalizedLocationName: locationDetails.name.toLowerCase(),
+        locationName: locationDetails.name.trim(),
+        normalizedLocationName: locationDetails.name.trim().toLocaleLowerCase(),
         cardImages,
       }
     })
   }, [allProperties])
+
+  const cityFilterOptions = useMemo(() => {
+    const citiesByValue = new Map<string, string>()
+
+    preparedProperties.forEach((property) => {
+      if (!property.locationName || property.locationName === 'Location TBD') return
+      if (!citiesByValue.has(property.normalizedLocationName)) {
+        citiesByValue.set(property.normalizedLocationName, property.locationName)
+      }
+    })
+
+    return Array.from(citiesByValue, ([value, name]) => ({ name, value })).sort((a, b) =>
+      a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })
+    )
+  }, [preparedProperties])
 
   const filteredProperties = useMemo(() => {
     let filtered = [...preparedProperties]
 
     if (filters.cityFilters.length > 0) {
       filtered = filtered.filter((property) =>
-        filters.cityFilters.some(
-          (location) =>
-            property.normalizedLocationName.includes(location.toLowerCase()) ||
-            location.toLowerCase().includes(property.normalizedLocationName)
-        )
+        filters.cityFilters.some((location) => property.normalizedLocationName === location.trim().toLocaleLowerCase())
       )
     }
 
@@ -284,7 +292,7 @@ export default function PropertiesList({ allProperties }: { allProperties: Prope
       <FilterBar
         activeCities={filters.cityFilters}
         activeSort={filters.sortOption}
-        cities={CITY_FILTER_OPTIONS}
+        cities={cityFilterOptions}
         onFilterChange={handleFilterChange}
       />
 
