@@ -93,6 +93,7 @@ export interface Property {
   overview_content: string | null;
   bedrooms_content: string | null;
   pricing_content: string | null;
+  license_number?: string | null;
   featured_image_url: string | null;
   image_category_config?: PropertyImageCategoryConfig[] | null;
   where_youll_sleep?: SleepRoom[] | null;

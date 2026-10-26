@@ -106,6 +106,7 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
     overviewContent: property?.overview_content || '',
     bedroomsContent: property?.bedrooms_content || '',
     pricingContent: property?.pricing_content || '',
+    licenseNumber: property?.license_number || '',
     whereYoullSleep: Array.isArray(property?.where_youll_sleep)
       ? property.where_youll_sleep.map((room: SleepRoom, index: number) => ({
           id: room.id || `${Date.now()}-${index}`,
@@ -617,6 +618,7 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
         overview_content: formData.overviewContent,
         bedrooms_content: formData.bedroomsContent,
         pricing_content: formData.pricingContent,
+        license_number: formData.licenseNumber.trim() || null,
         where_youll_sleep: formData.whereYoullSleep
           .map((room: SleepRoom) => ({
             id: room.id,
@@ -845,11 +847,12 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
         {/* Main Form */}
         <div className="lg:col-span-3">
           <Tabs defaultValue="basic" className="w-full">
-            <TabsList className="grid w-full grid-cols-4">
+            <TabsList className="grid w-full grid-cols-5">
               <TabsTrigger value="basic">Basic Info</TabsTrigger>
               <TabsTrigger value="overview">Overview</TabsTrigger>
               <TabsTrigger value="bedrooms">Bedrooms</TabsTrigger>
               <TabsTrigger value="pricing">Pricing</TabsTrigger>
+              <TabsTrigger value="license">License</TabsTrigger>
             </TabsList>
 
             {/* Basic Information Tab */}
@@ -1378,6 +1381,27 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
                     style={{ height: '350px', marginBottom: '50px' }}
                     placeholder="Enter pricing details including rates, minimum stay requirements, fees, taxes, and seasonal pricing..."
                   />
+                </CardContent>
+              </Card>
+            </TabsContent>
+
+            {/* Property License Tab */}
+            <TabsContent value="license" className="space-y-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Property License</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  <Label htmlFor="license-number">License Number</Label>
+                  <Input
+                    id="license-number"
+                    value={formData.licenseNumber}
+                    onChange={(event) => handleInputChange('licenseNumber', event.target.value)}
+                    placeholder="Enter the property license number"
+                  />
+                  <p className="text-sm text-gray-500">
+                    When provided, this number appears at the bottom of the public property page.
+                  </p>
                 </CardContent>
               </Card>
             </TabsContent>

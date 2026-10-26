@@ -99,6 +99,7 @@ export interface Property {
   overview_content?: string | null
   bedrooms_content?: string | null
   pricing_content?: string | null
+  license_number?: string | null
   property_images?: PropertyImage[]
   property_amenities?: PropertyAmenity[]
 }
