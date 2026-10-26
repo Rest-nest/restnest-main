@@ -554,6 +554,17 @@ export default async function PropertyPage({ params }: PropertyPageProps) {
         </div>
       </section>
 
+      {property.license_number ? (
+        <section className="border-b border-gold/15 bg-white pb-8 md:pb-12">
+          <div className="container mx-auto px-4 md:px-8">
+            <p className="text-xs uppercase tracking-[0.16em] text-dark/55">
+              Property License Number:{' '}
+              <span className="font-medium text-dark/75">{property.license_number}</span>
+            </p>
+          </div>
+        </section>
+      ) : null}
+
       {/* Related Properties */}
       {relatedProperties.length > 0 && (
         <section className="py-10 md:py-14 bg-white">
@@ -644,16 +655,6 @@ export default async function PropertyPage({ params }: PropertyPageProps) {
           </div>
         </div>
       </section>
-
-      {property.license_number ? (
-        <section className="border-t border-gold/15 bg-white py-5">
-          <div className="container mx-auto px-4 text-center md:px-8">
-            <p className="text-xs uppercase tracking-[0.16em] text-dark/55">
-              License Number: <span className="font-medium text-dark/75">{property.license_number}</span>
-            </p>
-          </div>
-        </section>
-      ) : null}
 
       <style>{`
         .prose h2 {
