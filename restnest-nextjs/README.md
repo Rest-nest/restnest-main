@@ -4,7 +4,7 @@ Use `npm run dev` for local development, `npm run build` for production compilat
 
 ## Local checkout simulation
 
-The on-site checkout is staging-only and disabled by default. Set `CHECKOUT_MODE=staging`, `CHECKOUT_STAGING_WRITE_ENABLED=true`, `GUEST_PORTAL_STAGING_BOOKINGS=true`, and an exact `CHECKOUT_ORIGIN`. Production accepts an HTTPS staging hostname but rejects the live RestNest hostnames. Local development may use a loopback HTTP origin.
+The on-site checkout is staging-only and disabled by default. Set `CHECKOUT_MODE=staging`, `CHECKOUT_STAGING_WRITE_ENABLED=true`, `GUEST_PORTAL_STAGING_BOOKINGS=true`, `HOSTAWAY_RESERVATION_WRITES_ENABLED=false`, and an exact `CHECKOUT_ORIGIN`. Production accepts an HTTPS staging hostname but rejects the live RestNest hostnames. Local development may use a loopback HTTP origin. Hostaway credentials can remain configured for read-only synchronization; reservation creation is rejected unless its separate write switch is explicitly enabled.
 
 ```powershell
 node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3010

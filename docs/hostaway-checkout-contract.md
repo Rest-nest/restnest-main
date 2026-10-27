@@ -15,6 +15,7 @@ CHECKOUT_MODE=staging
 CHECKOUT_STAGING_WRITE_ENABLED=true
 CHECKOUT_ORIGIN=https://your-staging-host.example
 GUEST_PORTAL_STAGING_BOOKINGS=true
+HOSTAWAY_RESERVATION_WRITES_ENABLED=false
 GUEST_GUIDE_SUPABASE_URL=https://your-staging-supabase.example
 GUEST_GUIDE_SUPABASE_SERVICE_ROLE_KEY=server-only-staging-key
 GUEST_SUPABASE_URL=https://your-staging-supabase.example
@@ -22,6 +23,8 @@ SUPABASE_SERVICE_ROLE_KEY=server-only-staging-key
 ```
 
 Apply `20261027000000_staging_checkout_flow.sql` to the staging Supabase database used by the Admin Dashboard. The public site and dashboard properties are matched by public property UUID, then Hostaway listing ID, then exact title. The booking stores a title snapshot so the dashboard shows the public listing name even when staging property labels differ.
+
+Hostaway credentials may remain configured for read-only calendar, reservation, charge, and CRM synchronization. `HOSTAWAY_RESERVATION_WRITES_ENABLED` must remain `false` (or unset) on staging; the reservation proxy rejects every create request unless that switch is explicitly `true`. The Guest Portal sync secret authorizes synchronization into the staging database and does not authorize a Hostaway reservation write.
 
 For local review, `scripts/start-guest-portal-local.ps1` sets the staging flags and points Guest Portal and dashboard projection writes to local Supabase. The property form routes directly to checkout and passes guest details through same-tab session storage. A successful test payment is a simulated full payment and does not reproduce the live account's installment schedule.
 

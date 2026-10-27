@@ -42,6 +42,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
 export async function POST(request: NextRequest, context: RouteContext) {
   const { path } = await context.params
   if (path.join('/') !== 'v1/reservations') return NextResponse.json({ error: 'Not found' }, { status: 404, headers: noStoreHeaders() })
+  if (process.env.HOSTAWAY_RESERVATION_WRITES_ENABLED !== 'true') {
+    return NextResponse.json({ error: 'Hostaway reservation writes are disabled' }, { status: 403, headers: noStoreHeaders() })
+  }
   if (!sameOrigin(request)) return NextResponse.json({ error: 'Invalid request origin' }, { status: 403, headers: noStoreHeaders() })
   try {
     if (!await allowAttempt(`booking-ip:${clientIp(request)}`, 10, '1 hour')) {
