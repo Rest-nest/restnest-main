@@ -357,6 +357,7 @@ export interface Booking {
   payout_amount?: number;
   status: 'tentative' | 'confirmed' | 'checked_in' | 'checked_out' | 'cancelled' | 'lost';
   confirmation_code?: string;
+  booking_property_title?: string;
   platform?: string;
   is_cancelled: boolean;
   cancellation_date?: string;

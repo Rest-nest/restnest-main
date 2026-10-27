@@ -15,10 +15,11 @@ test.mock.method(Date, 'now', () => Date.parse('2027-03-01T12:00:00Z'))
 const input = { propertyId: DEMO_PROPERTY.id, checkIn: '2027-04-01', checkOut: '2027-04-04', guests: 2, operationKey: 'quote-operation-0001' }
 const attempt = () => ({ id: 'a'.repeat(64), owner: 'owner', fingerprint: 'fingerprint', quote: mockQuote(input, DEMO_PROPERTY), createdAt: Date.now(), expiresAt: Date.now() + 60000, state: 'quoted' })
 
-test('only explicit nonproduction mock mode with loopback http origin is enabled', () => {
-  const env = { NODE_ENV: 'development', CHECKOUT_MODE: 'mock', CHECKOUT_ORIGIN: 'http://127.0.0.1:3010' }
-  assert.equal(checkoutMode(env), 'mock')
-  for (const change of [{ NODE_ENV: 'production' }, { CHECKOUT_MODE: 'live' }, { CHECKOUT_MODE: 'test' }, { CHECKOUT_MODE: undefined }, { CHECKOUT_ORIGIN: 'https://restnest.ca' }, { CHECKOUT_ORIGIN: 'http://127.0.0.1.evil.test' }, { CHECKOUT_ORIGIN: 'http://user@localhost:3010' }, { CHECKOUT_ORIGIN: 'http://localhost:3010/?remote=1' }]) assert.equal(checkoutMode({ ...env, ...change }), 'disabled')
+test('only explicit staging mode with the write switch and a safe origin is enabled', () => {
+  const env = { CHECKOUT_MODE: 'staging', CHECKOUT_STAGING_WRITE_ENABLED: 'true', CHECKOUT_ORIGIN: 'http://127.0.0.1:3010' }
+  assert.equal(checkoutMode(env), 'staging')
+  assert.equal(checkoutMode({ ...env, CHECKOUT_ORIGIN: 'https://staging.restnest.example' }), 'staging')
+  for (const change of [{ CHECKOUT_STAGING_WRITE_ENABLED: undefined }, { CHECKOUT_MODE: 'live' }, { CHECKOUT_MODE: 'test' }, { CHECKOUT_MODE: undefined }, { CHECKOUT_ORIGIN: 'https://restnest.ca' }, { CHECKOUT_ORIGIN: 'https://www.restnest.ca' }, { CHECKOUT_ORIGIN: 'https://admin.restnest.ca' }, { CHECKOUT_ORIGIN: 'http://127.0.0.1.evil.test' }, { CHECKOUT_ORIGIN: 'http://user@localhost:3010' }, { CHECKOUT_ORIGIN: 'http://localhost:3010/?remote=1' }]) assert.equal(checkoutMode({ ...env, ...change }), 'disabled')
 })
 
 test('calendar validity, past dates, excessive length and occupancy are rejected', () => {

@@ -11,10 +11,10 @@ type Attempt = ReturnType<typeof publicAttempt>
 const money = (cents: number) => new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(cents / 100)
 const field = 'mt-2 min-h-12 w-full border-2 border-dark/20 bg-white px-4 py-3 text-sm text-dark transition-colors hover:border-gold/50 focus:border-gold focus:outline-none focus:ring-2 focus:ring-dark rounded-none'
 const button = 'min-h-12 border border-gold bg-gold px-6 py-4 text-sm font-semibold uppercase tracking-wide text-white transition-colors hover:bg-gold/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-50 rounded-none'
-const labels = { quoted: 'Review your quote', ready: 'Ready for simulation', requires_action: 'Bank verification simulation', pending: 'Checking simulated payment', paid: 'Booking confirmed', failed: 'Simulation stopped' }
+const labels = { quoted: 'Review your quote', ready: 'Ready for test payment', requires_action: 'Bank verification', pending: 'Confirming payment', paid: 'Booking confirmed', failed: 'Payment not completed' }
 
 const displayDate = (value: string) => new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`))
-const testReference = (value?: string) => `RN-${(value ?? 'TEST0000').replace(/^SIM-/, '').slice(-8).toUpperCase()}`
+const testReference = (value?: string) => value ?? 'RN-STG-PENDING'
 
 type Confirmation = { id: string; operationKey: string; outcome: Outcome; acceptedCents: number }
 const api = (action: string, body?: Record<string, unknown>) => checkoutRequest<Attempt>(action, body)
@@ -32,6 +32,9 @@ export default function CheckoutPayment({ propertyId, propertyTitle, maxGuests }
   const [checkIn, setCheckIn] = useState('')
   const [checkOut, setCheckOut] = useState('')
   const [guests, setGuests] = useState(Math.min(2, guestLimit))
+  const [guestName, setGuestName] = useState('')
+  const [guestEmail, setGuestEmail] = useState('')
+  const [guestPhone, setGuestPhone] = useState('')
   const [attempt, setAttempt] = useState<Attempt | null>(null)
   const [outcome, setOutcome] = useState<Outcome>('success')
   const [busy, setBusy] = useState(true)
@@ -46,11 +49,17 @@ export default function CheckoutPayment({ propertyId, propertyTitle, maxGuests }
 
   useEffect(() => {
     let active = true
+    let prefill: { checkIn?: string; checkOut?: string; guests?: number; name?: string; email?: string; phone?: string } = {}
+    try { prefill = JSON.parse(sessionStorage.getItem(`restnest-staging-checkout-prefill:${propertyId}`) || '{}') } catch { /* Optional prefill. */ }
     const date = new Date()
     date.setUTCDate(date.getUTCDate() + 30)
-    setCheckIn(date.toISOString().slice(0, 10))
+    setCheckIn(prefill.checkIn || date.toISOString().slice(0, 10))
     date.setUTCDate(date.getUTCDate() + 3)
-    setCheckOut(date.toISOString().slice(0, 10))
+    setCheckOut(prefill.checkOut || date.toISOString().slice(0, 10))
+    if (Number.isInteger(prefill.guests)) setGuests(Math.max(1, Math.min(guestLimit, Number(prefill.guests))))
+    setGuestName(prefill.name || '')
+    setGuestEmail(prefill.email || '')
+    setGuestPhone(prefill.phone || '')
     setQuoteOperation(crypto.randomUUID())
     setOperation(crypto.randomUUID())
     const saved = storageGet(referenceKey)
@@ -105,21 +114,21 @@ export default function CheckoutPayment({ propertyId, propertyTitle, maxGuests }
 
   return <div className="mx-auto max-w-6xl px-4 py-12 md:px-8 md:py-16">
     <Link href="/properties" className="text-sm text-dark/70 underline underline-offset-4 transition-colors hover:text-dark focus-visible:outline-dark focus-visible:outline-2 focus-visible:outline-offset-2">← Back to properties</Link>
-    <div className="mt-8 border border-gold/20 border-l-4 border-l-gold bg-gold/5 p-4 text-sm leading-relaxed text-dark md:p-6" role="note">
-      <strong>Local checkout simulation.</strong> No reservation is created and no money is charged. Prices, taxes and availability are fictional. Do not enter card details.
+    <div className="mt-8 border border-gold/20 bg-gold/5 p-4 text-sm leading-relaxed text-dark md:p-6" role="note">
+      <strong>Staging checkout.</strong> This creates a test booking in the staging dashboard and updates its payment state. No live Hostaway reservation or Stripe charge is created.
     </div>
-    <p className="mt-10 text-xs uppercase tracking-[0.25em] text-gold">RestNest · checkout preview</p>
+    <p className="mt-10 text-xs uppercase tracking-[0.25em] text-gold">RestNest · staging checkout</p>
     <h1 className="mt-3 text-3xl font-light text-dark md:text-5xl">Your next stay, all in one place.</h1>
     <p className="mt-4 text-dark/70">{propertyTitle}</p>
     <ol className="mt-8 flex flex-wrap gap-4 border-b border-gold/20 pb-6 text-sm md:gap-8" aria-label="Checkout steps">
-      {['Your stay', 'Review', 'Test payment'].map((label, index) => <li key={label} className="flex items-center gap-2" aria-current={index === activeStep ? 'step' : undefined}>
+      {['Your stay', 'Review', 'Payment'].map((label, index) => <li key={label} className="flex items-center gap-2" aria-current={index === activeStep ? 'step' : undefined}>
         <span className={`flex h-8 w-8 shrink-0 items-center justify-center border-2 text-xs font-semibold ${index <= activeStep ? 'border-gold bg-gold text-white' : 'border-dark/20 text-dark/50'}`}>{index + 1}</span>
         <span className={index === activeStep ? 'font-semibold text-dark' : 'text-dark/60'}>{label}</span>
       </li>)}
     </ol>
     <div className="mt-8 grid gap-8 md:grid-cols-[1.2fr_1fr]">
       <section className="border-2 border-dark/10 bg-white p-6 rounded-none md:p-8">
-        {!attempt && savedId ? <div><h2 className="text-2xl font-light text-dark">Recover existing simulation</h2><p className="mt-4 text-sm text-dark/70">Your checkout reference is preserved. Check its status before starting another attempt.</p><button className="mt-5 text-sm underline underline-offset-4" disabled={busy} onClick={reset}>Discard reference and start a new simulation</button></div> : !attempt ? <form onSubmit={event => { event.preventDefault(); void run('quote', { propertyId, checkIn, checkOut, guests, operationKey: quoteOperation }) }}>
+        {!attempt && savedId ? <div><h2 className="text-2xl font-light text-dark">Recover existing checkout</h2><p className="mt-4 text-sm text-dark/70">Your checkout reference is preserved. Check its status before starting another attempt.</p><button className="mt-5 text-sm underline underline-offset-4" disabled={busy} onClick={reset}>Discard reference and start again</button></div> : !attempt ? <form onSubmit={event => { event.preventDefault(); void run('quote', { propertyId, checkIn, checkOut, guests, name: guestName, email: guestEmail, phone: guestPhone, operationKey: quoteOperation }) }}>
           <h2 className="text-2xl font-light text-dark">Choose your stay</h2>
           <fieldset disabled={busy} className="mt-6 space-y-5">
             {quoteOperation && <CheckoutCalendar checkIn={checkIn} checkOut={checkOut} onChange={(start, end) => { setCheckIn(start); setCheckOut(end); setQuoteOperation(crypto.randomUUID()) }} />}
@@ -138,18 +147,23 @@ export default function CheckoutPayment({ propertyId, propertyTitle, maxGuests }
                 </ListboxOption>)}
               </ListboxOptions>
             </Listbox>
-            <button className={button} disabled={busy || !quoteOperation || !checkIn || !checkOut}>{busy ? 'Getting quote…' : 'Review simulated quote'}</button>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block text-sm font-medium text-dark sm:col-span-2">Full name<input className={field} required value={guestName} onChange={event => { setGuestName(event.target.value); setQuoteOperation(crypto.randomUUID()) }} autoComplete="name" /></label>
+              <label className="block text-sm font-medium text-dark">Email address<input className={field} required type="email" value={guestEmail} onChange={event => { setGuestEmail(event.target.value); setQuoteOperation(crypto.randomUUID()) }} autoComplete="email" /></label>
+              <label className="block text-sm font-medium text-dark">Phone number<input className={field} required type="tel" value={guestPhone} onChange={event => { setGuestPhone(event.target.value); setQuoteOperation(crypto.randomUUID()) }} autoComplete="tel" /></label>
+            </div>
+            <button className={button} disabled={busy || !quoteOperation || !checkIn || !checkOut || !guestName || !guestEmail || !guestPhone}>{busy ? 'Getting quote…' : 'Review booking'}</button>
           </fieldset>
         </form> : <div aria-live="polite">
           <h2 className="text-2xl font-light text-dark">{labels[attempt.state]}</h2>
           <p className="mt-4 text-sm text-dark/70">{attempt.quote.checkIn} → {attempt.quote.checkOut} · {attempt.quote.nights} nights · {attempt.quote.guests} guests</p>
-          {attempt.state === 'quoted' ? <div className="mt-6 space-y-5"><p className="text-sm leading-relaxed">Review the fictional total. Continuing only prepares this local simulation; it does not save or verify a payment card.</p><button className={button} disabled={busy} onClick={() => void run('setup', { id: attempt.id })}>Continue to test payment</button></div> : null}
+          {attempt.state === 'quoted' ? <div className="mt-6 space-y-5"><p className="text-sm leading-relaxed">A pending booking is now visible in the staging dashboard. Review the total before continuing to the test payment.</p><button className={button} disabled={busy} onClick={() => void run('setup', { id: attempt.id })}>Continue to payment</button></div> : null}
           {attempt.state === 'ready' ? <div className="mt-6 space-y-5">
-            <label className="block text-sm">Test scenario<select className={field} disabled={busy || Boolean(pendingConfirmation)} value={outcome} onChange={event => setOutcome(event.target.value as Outcome)}>
+            <label className="block text-sm">Staging payment scenario<select className={field} disabled={busy || Boolean(pendingConfirmation)} value={outcome} onChange={event => setOutcome(event.target.value as Outcome)}>
               <option value="success">Payment succeeds</option><option value="decline">Card declined</option><option value="authentication">Bank verification required</option><option value="timeout">Response timeout, then reconcile</option><option value="unavailable">Dates became unavailable</option><option value="price-change">Price changed before confirmation</option>
             </select></label>
-            <p className="text-sm leading-relaxed text-dark/70">The eventual integration will use Hostaway’s connected Stripe account. This preview uses no Stripe account and collects no card details.</p>
-            <button className={button} disabled={busy} onClick={() => void run('confirm', pendingConfirmation ?? { id: attempt.id, operationKey: operation, outcome, acceptedCents: attempt.quote.totalCents })}>{pendingConfirmation ? 'Retry same simulation' : 'Simulate payment'} · {money(attempt.quote.totalCents)}</button>
+            <p className="text-sm leading-relaxed text-dark/70">This staging step reproduces the final states without collecting card details. The live adapter will later use Hostaway and its connected Stripe account.</p>
+            <button className={button} disabled={busy} onClick={() => void run('confirm', pendingConfirmation ?? { id: attempt.id, operationKey: operation, outcome, acceptedCents: attempt.quote.totalCents })}>{pendingConfirmation ? 'Retry same payment' : 'Complete test payment'} · {money(attempt.quote.totalCents)}</button>
           </div> : null}
           {attempt.state === 'requires_action' ? <div className="mt-6 space-y-4"><p className="text-sm">This is a fictional bank verification step. No bank or Stripe request is made.</p><div className="flex flex-wrap gap-3"><button disabled={busy} className={button} onClick={() => void run('confirm', { id: attempt.id, authentication: 'complete' })}>Complete test verification</button><button disabled={busy} className="min-h-12 border border-gold px-6 py-4 text-sm font-medium text-dark transition-colors hover:bg-gold/10 focus-visible:outline-dark focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 rounded-none" onClick={() => void run('confirm', { id: attempt.id, authentication: 'cancel' })}>Cancel verification</button></div></div> : null}
           {attempt.message ? <p className="mt-6 border border-gold/20 bg-gold/5 p-4 text-sm leading-relaxed">{attempt.message}</p> : null}
@@ -174,10 +188,11 @@ export default function CheckoutPayment({ propertyId, propertyTitle, maxGuests }
               <div><p className="text-xs text-dark/55">Amount paid</p><p className="mt-1 text-xl font-semibold">{money(attempt.paidCents)}</p></div>
               <div className="sm:text-right"><p className="text-xs text-dark/55">Balance remaining</p><p className="mt-1 text-xl font-semibold">{money(attempt.remainingCents)}</p></div>
             </div>
-            <div className="border-t border-gold/20 bg-gold/5 px-5 py-4 text-xs leading-relaxed text-dark/65 md:px-7"><strong className="text-dark">Preview completed successfully.</strong> This is a test confirmation. No real reservation was created, no payment was collected, and no confirmation email was sent.</div>
+            <div className="border-t border-gold/20 bg-gold/5 px-5 py-4 text-xs leading-relaxed text-dark/65 md:px-7"><strong className="text-dark">Staging flow completed successfully.</strong> The booking is confirmed and paid in the staging dashboard. No live Hostaway reservation or Stripe charge was created.</div>
+            <div className="border-t border-gold/20 px-5 py-5 md:px-7"><Link className={`${button} inline-flex items-center justify-center`} href={`/guest?email=${encodeURIComponent(attempt.guest.email)}&reservation=${encodeURIComponent(testReference(attempt.reservationId))}`}>Open guest portal</Link></div>
           </div> : null}
           {attempt.state !== 'paid' ? <p className="mt-5 text-xs text-dark/50">Quote expires: {new Date(attempt.expiresAt).toLocaleTimeString()}</p> : null}
-          <button className="mt-6 text-sm text-dark underline underline-offset-4" disabled={busy} onClick={reset}>{attempt.state === 'paid' ? 'Test another booking' : 'Start a new simulation'}</button>
+          <button className="mt-6 text-sm text-dark underline underline-offset-4" disabled={busy} onClick={reset}>{attempt.state === 'paid' ? 'Create another test booking' : 'Start a new checkout'}</button>
         </div>}
         {error ? <p role="alert" className="mt-6 border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p> : null}
         {savedId && (error || !attempt) ? <button disabled={busy} className={`${button} mt-5`} onClick={() => void run(`status?id=${encodeURIComponent(savedId)}`)}>Retry status of existing attempt</button> : null}
@@ -185,8 +200,8 @@ export default function CheckoutPayment({ propertyId, propertyTitle, maxGuests }
       </section>
       <aside className="h-fit border border-gold/30 bg-gold/5 p-6 text-dark rounded-none md:p-8">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-dark/70">Your stay</p><h2 className="mt-3 text-2xl font-light">{attempt?.quote.title ?? propertyTitle}</h2>
-        {attempt ? <><dl className="mt-8 space-y-4 text-sm">{attempt.quote.components.map(component => <div key={component.title} className="flex justify-between gap-4"><dt className="text-dark/70">{component.title}</dt><dd>{money(component.cents)}</dd></div>)}</dl><div className="mt-6 flex justify-between gap-4 border-t border-gold/30 pt-6"><span>Total CAD</span><strong className="text-xl text-dark">{money(attempt.quote.totalCents)}</strong></div></> : <p className="mt-6 text-sm leading-relaxed text-dark/70">Choose your dates to see the server-calculated simulation, including fictional cleaning and taxes.</p>}
-        <p className="mt-8 border-t border-gold/20 pt-6 text-xs leading-relaxed text-dark/70">This local preview does not indicate availability or a price offered by Hostaway. Existing public booking inquiries continue through their current flow.</p>
+        {attempt ? <><dl className="mt-8 space-y-4 text-sm">{attempt.quote.components.map(component => <div key={component.title} className="flex justify-between gap-4"><dt className="text-dark/70">{component.title}</dt><dd>{money(component.cents)}</dd></div>)}</dl><div className="mt-6 flex justify-between gap-4 border-t border-gold/30 pt-6"><span>Total CAD</span><strong className="text-xl text-dark">{money(attempt.quote.totalCents)}</strong></div></> : <p className="mt-6 text-sm leading-relaxed text-dark/70">Your selected dates and guest details will appear here before payment.</p>}
+        <p className="mt-8 border-t border-gold/20 pt-6 text-xs leading-relaxed text-dark/70">Staging only. Availability and pricing are calculated for the test flow; Hostaway and Stripe are not mutated.</p>
       </aside>
     </div>
   </div>

@@ -98,12 +98,12 @@ function formatDate(value: string | null): string {
     : new Intl.DateTimeFormat('en-CA', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date)
 }
 
-export default function GuestPortal() {
+export default function GuestPortal({ initialEmail = '', initialReservation = '' }: { initialEmail?: string; initialReservation?: string }) {
   const sessionVersion = useRef(0)
   const pageStart = useRef<HTMLElement>(null)
   const [step, setStep] = useState<'loading' | 'identify' | 'verify' | 'stay' | 'account' | 'demo'>('loading')
-  const [email, setEmail] = useState('')
-  const [reservationNumber, setReservationNumber] = useState('')
+  const [email, setEmail] = useState(initialEmail)
+  const [reservationNumber, setReservationNumber] = useState(initialReservation)
   const [returningGuest, setReturningGuest] = useState(false)
   const [code, setCode] = useState('')
   const [challengeId, setChallengeId] = useState('')

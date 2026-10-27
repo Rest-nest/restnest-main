@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 }
 
-export default function GuestPage() {
-  return <GuestPortal />
+export default async function GuestPage({ searchParams }: { searchParams: Promise<{ email?: string; reservation?: string }> }) {
+  const { email = '', reservation = '' } = await searchParams
+  return <GuestPortal initialEmail={email} initialReservation={reservation} />
 }

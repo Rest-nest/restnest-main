@@ -1,25 +1,29 @@
-# Hostaway checkout: verified reads and local simulation
+# Hostaway checkout: staging flow and live boundary
 
 The accepted architecture keeps checkout in RestNest and collection in Hostaway through its connected Stripe account. RestNest must not charge Stripe directly or manufacture offline charges to imitate online payment.
 
 ## Current implementation
 
-An explicitly enabled local preview implements quote review, setup, simulated success/decline, simulated bank authentication, availability/price conflicts, timeout reconciliation, persistence, ownership and idempotent confirmation. Every page and result is marked as a simulation. It creates no Hostaway reservation, card, SetupIntent or charge and collects no card information.
+An explicitly enabled staging flow connects the public property form, RestNest checkout, staging Admin Dashboard, and Guest Portal. Starting checkout creates a tentative/pending staging booking. A successful simulated payment updates the same booking to confirmed/paid and links its `RN-STG-*` reference to the verified Guest Portal account. Decline, authentication, timeout, availability and price-change states remain available for review. It creates no Hostaway reservation, card, SetupIntent or Stripe charge and collects no card information.
 
-External collection is unavailable. Setting `CHECKOUT_MODE=test` or `live` cannot activate it. Production always disables mock checkout. The existing public inquiry path is preserved.
+External collection is unavailable. Setting `CHECKOUT_MODE=test`, `mock`, or `live` cannot activate it. Only the explicit staging mode can create staging database records, and live RestNest hostnames are rejected.
 
-### Local review
-
-In the ignored `restnest-nextjs/.env.local`, set only:
+### Staging configuration
 
 ```dotenv
-CHECKOUT_MODE=mock
-CHECKOUT_ORIGIN=http://127.0.0.1:3010
+CHECKOUT_MODE=staging
+CHECKOUT_STAGING_WRITE_ENABLED=true
+CHECKOUT_ORIGIN=https://your-staging-host.example
+GUEST_PORTAL_STAGING_BOOKINGS=true
+GUEST_GUIDE_SUPABASE_URL=https://your-staging-supabase.example
+GUEST_GUIDE_SUPABASE_SERVICE_ROLE_KEY=server-only-staging-key
+GUEST_SUPABASE_URL=https://your-staging-supabase.example
+SUPABASE_SERVICE_ROLE_KEY=server-only-staging-key
 ```
 
-Run development bound to loopback only (`--hostname 127.0.0.1 --port 3010`), then visit `http://127.0.0.1:3010/booking/checkout`. Binding to `0.0.0.0`, exposing the port or placing it behind a public proxy is unsupported. Host and Origin checks are application checks, not a substitute for loopback network binding: arbitrary remote HTTP clients can set those headers. The default property is a fictional fixture. A `?property=<public-property-uuid>` preview binds to an existing Published, nonhidden, Hostaway-connected property and uses its nightly price only for fictional totals. The test tax rate and cleaning fee are illustrative, not legal rates or bookable prices.
+Apply `20261027000000_staging_checkout_flow.sql` to the staging Supabase database used by the Admin Dashboard. The public site and dashboard properties are matched by public property UUID, then Hostaway listing ID, then exact title. The booking stores a title snapshot so the dashboard shows the public listing name even when staging property labels differ.
 
-The page never calls the existing inquiry endpoint. The existing property form exposes a separate local simulation link when the server allows mock mode. A selected success means only a simulated full payment; it does not reproduce the account's installment schedule.
+For local review, `scripts/start-guest-portal-local.ps1` sets the staging flags and points Guest Portal and dashboard projection writes to local Supabase. The property form routes directly to checkout and passes guest details through same-tab session storage. A successful test payment is a simulated full payment and does not reproduce the live account's installment schedule.
 
 ## Read-only account evidence, 25 October 2026
 
@@ -38,22 +42,22 @@ These findings were supplied from the preceding authorized read-only inspection;
 3. Verify how a Stripe-hosted browser SetupIntent/payment method is attached to a reservation and what supported action starts collection. Creating/saving a card must not be treated as payment.
 4. Verify charge-level 3D Secure behavior. Stripe can authenticate setup, but this does not establish on-site authentication for every later Hostaway charge. If Hostaway requires an external payment link, report the mismatch with the accepted on-site experience before changing it.
 5. Verify reservation creation, charge recovery, provider timeouts and reconciliation in isolation. Identify supported idempotency or recovery lookup before retrying any external mutation.
-6. Add durable production-grade storage and transactional controls before any shared staging/live rollout. The local file store is not a distributed deployment database.
+6. Replace the staging file lock and database projection pair with a transactional provider-backed state machine before live rollout. Staging recovery is stored in `staging_checkout_attempts`, but its architecture is intentionally isolated from a live payment processor.
 7. Implement official Stripe fields only once the account context and authentication contract are verified; test actual success, decline, authentication, partial payment and balance synchronization across all systems.
 
 Official references: [Hostaway API](https://api.hostaway.com/documentation), [automated payments](https://support.hostaway.com/hc/en-us/articles/360036454133-Automating-Guest-Payments-General-Rules), [Stripe setup authentication](https://docs.stripe.com/js/setup_intents/confirm_setup).
 
-## Security implications and local storage
+## Security boundary
 
-All mock APIs require explicit development configuration and exact loopback origin/host. Mutations require matching Origin, sessions use an HttpOnly SameSite cookie, and persisted ownership stores a token hash. The owner cookie is refreshed for 24 hours on every successful authorized response. Quotes ignore browser-supplied totals. A confirmation key is unique within an owner, and repeated requests reuse the original attempt/reference. A quote permits starting confirmation for 15 minutes; submitted attempts, verification, idempotent replays and results remain recoverable for 24 hours from creation. No contact details, raw cards or provider secrets are stored by the simulation.
+All checkout APIs require explicit staging configuration and an exact origin/host. The live `restnest.ca`, `www.restnest.ca`, and `admin.restnest.ca` hostnames are rejected. Mutations require matching Origin, sessions use an HttpOnly SameSite cookie, and persisted ownership stores a token hash. Quotes ignore browser-supplied totals. A confirmation key is unique within an owner, and repeated requests reuse the original attempt/reference. No raw cards or provider secrets are accepted or stored.
 
 Quotes require an existing owner session; they never create or replace an owner cookie. The browser initializes through `/api/checkout/session` and serializes initialization across tabs with Web Locks. Without Web Locks, initialization is serialized within one tab only; opening multiple first-use tabs concurrently is an explicit unsupported local-preview limitation. Service-level concurrent idempotency is tested; universal cookie-bootstrap idempotency for arbitrary HTTP clients is not claimed.
 
 Transient server/network errors preserve the browser's attempt reference and submitted confirmation payload. The page offers status recovery before another attempt, and replays keep the same operation key/outcome. Only missing reference/session (404/401) clears the reference automatically; expiry requires explicit start-new. Browser storage failures do not convert API success into an apparent failure, but reload recovery requires browser storage to be available. Expired unsubmitted quotes must be replaced; a delayed submitted result must not be mistaken for a new checkout. Rejected service operations consume separately committed rate-limit accounting.
 
-Records are stored outside Git in the OS temporary directory `restnest-checkout-mock-v1/store.json`. An exclusive directory lock serializes processes and atomic replacement persists updates. A process crash while holding the lock fails closed with HTTP 503; it does not automatically break stale locks. For recovery, stop all local RestNest processes and remove only the `store.lock` directory inside that exact mock directory, then restart. Removing the whole mock directory also resets fictional records and must be done only after stopping the app. This is local test data, not actual reservation/payment storage.
+Checkout state is projected into the service-role-only `staging_checkout_attempts` table. The staging guest and booking records are visible in the Admin Dashboard through the existing realtime booking queries. The OS temporary store remains a process-level serialization cache, while a missing local cache entry can be recovered from the staging table.
 
-There are no external write adapters hidden behind these controls. The Hostaway module exposes calculator/charge reads and an explicitly failing collection function. Fake `SIM-` references never reach Hostaway.
+There are no external write adapters hidden behind these controls. The Hostaway module exposes calculator/charge reads and an explicitly failing collection function. `RN-STG-*` references never reach Hostaway.
 
 ## Verification
 

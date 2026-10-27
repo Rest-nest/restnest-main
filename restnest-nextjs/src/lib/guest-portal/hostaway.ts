@@ -2,9 +2,10 @@ import 'server-only'
 import { reservationUtcHourToLocal, stayAccessExpiresAt } from './access-window'
 import { bookingMatchesIdentity, bookingMatchesLocalTestInquiry } from './booking-identity'
 import { guestAccessPolicy } from './policy'
+import { guestGuideStore } from './store'
 
 export interface GuestReservation {
-  id: number
+  id: number | string
   reservationId?: string | null
   confirmationCode?: string | null
   guestName?: string | null
@@ -56,7 +57,7 @@ export interface GuestReservation {
 
 export interface GuestCharge {
   id: number
-  reservationId?: number | null
+  reservationId?: number | string | null
   type?: 'charge' | 'preAuth' | 'refund' | null
   title?: string | null
   currency?: string | null
@@ -84,6 +85,70 @@ export interface ListingFeeSetting {
 
 const HISTORY_STATUSES = new Set(['new', 'modified', 'cancelled'])
 let tokenCache: { value: string; expiresAt: number } | null = null
+const stagingEnabled = () => process.env.GUEST_PORTAL_STAGING_BOOKINGS === 'true'
+const isStagingReference = (value: string) => /^RN-STG-[A-F0-9]{10}$/.test(value)
+
+type StagingBookingRow = {
+  confirmation_code: string
+  check_in_date: string
+  check_out_date: string
+  guests_adults: number | null
+  guests_children: number | null
+  total_price: number | null
+  currency: string | null
+  payment_status: string | null
+  status: string | null
+  booking_property_title?: string | null
+  guest?: { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null } | null
+  property?: { title?: string | null; hostaway_listing_id?: number | null } | null
+}
+
+function stagingReservation(row: StagingBookingRow): GuestReservation {
+  const first = row.guest?.first_name?.trim() || 'Guest'
+  const last = row.guest?.last_name?.trim() || ''
+  return {
+    id: row.confirmation_code,
+    reservationId: row.confirmation_code,
+    confirmationCode: row.confirmation_code,
+    guestName: `${first} ${last}`.trim(), guestFirstName: first, guestLastName: last,
+    guestEmail: row.guest?.email ?? null, guestPhone: row.guest?.phone ?? null,
+    arrivalDate: row.check_in_date, departureDate: row.check_out_date,
+    checkInTime: 16, checkOutTime: 10, isDatesUnspecified: 0,
+    listingMapId: row.property?.hostaway_listing_id ?? null,
+    status: row.status === 'confirmed' ? 'new' : 'modified',
+    currency: row.currency || 'CAD', totalPrice: row.total_price ?? 0,
+    remainingBalance: row.payment_status === 'paid' ? 0 : row.total_price ?? 0,
+    paymentStatus: row.payment_status, channelId: 2000, channelName: 'RestNest Staging',
+    numberOfGuests: (row.guests_adults ?? 0) + (row.guests_children ?? 0),
+    adults: row.guests_adults ?? 0, children: row.guests_children ?? 0,
+    financeField: [{ name: 'baseRate', total: row.total_price ?? 0 }],
+  }
+}
+
+const stagingSelect = `confirmation_code,check_in_date,check_out_date,guests_adults,guests_children,total_price,currency,payment_status,status,booking_property_title,
+  guest:guest_id(first_name,last_name,email,phone),property:property_id(title,hostaway_listing_id)`
+
+async function getStagingReservation(email: string, reference: string): Promise<GuestReservation | null> {
+  if (!stagingEnabled() || !isStagingReference(reference)) return null
+  const { data, error } = await guestGuideStore().from('bookings').select(stagingSelect)
+    .eq('confirmation_code', reference).maybeSingle()
+  if (error) throw error
+  const row = data as unknown as StagingBookingRow | null
+  if (!row || row.guest?.email?.trim().toLowerCase() !== email.trim().toLowerCase()) return null
+  return stagingReservation(row)
+}
+
+async function getStagingReservations(email: string): Promise<GuestReservation[]> {
+  if (!stagingEnabled()) return []
+  const db = guestGuideStore()
+  const guest = await db.from('guests').select('id').eq('email', email.trim().toLowerCase()).maybeSingle()
+  if (guest.error) throw guest.error
+  if (!guest.data?.id) return []
+  const { data, error } = await db.from('bookings').select(stagingSelect).eq('guest_id', guest.data.id)
+    .eq('platform', 'restnest_staging').order('check_in_date', { ascending: false }).limit(50)
+  if (error) throw error
+  return ((data || []) as unknown as StagingBookingRow[]).map(stagingReservation)
+}
 
 export async function hostawayAccessToken(): Promise<string> {
   if (tokenCache && tokenCache.expiresAt > Date.now() + 300_000) return tokenCache.value
@@ -152,6 +217,7 @@ export async function stayIsCurrent(reservation: GuestReservation): Promise<bool
 
 /** Only the email address on an active Hostaway booking can receive a code. */
 export async function findGuestReservation(email: string, number?: string): Promise<GuestReservation | null> {
+  if (number && isStagingReference(number)) return getStagingReservation(email, number)
   if (!number) {
     let emailCursor: number | null = null
     let historicalBooking: GuestReservation | null = null
@@ -166,7 +232,8 @@ export async function findGuestReservation(email: string, number?: string): Prom
         if (!historicalBooking) historicalBooking = reservation
       }
       if (reservations.length < 100) break
-      emailCursor = reservations[reservations.length - 1]?.id ?? null
+      const lastId = reservations[reservations.length - 1]?.id
+      emailCursor = typeof lastId === 'number' ? lastId : Number(lastId) || null
       if (!emailCursor) break
     }
     return historicalBooking
@@ -190,13 +257,15 @@ export async function findGuestReservation(email: string, number?: string): Prom
     const found = reservations.find((reservation) => matches(reservation, email, number))
     if (found) return found
     if (reservations.length < 100) break
-    afterId = reservations[reservations.length - 1]?.id ?? null
+    const lastId = reservations[reservations.length - 1]?.id
+    afterId = typeof lastId === 'number' ? lastId : Number(lastId) || null
     if (!afterId) break
   }
   return null
 }
 
 export async function getVerifiedReservation(id: string, email: string, includePayments = false, includeResources = false): Promise<GuestReservation | null> {
+  if (isStagingReference(id)) return getStagingReservation(email, id)
   const params = new URLSearchParams()
   if (includePayments) params.set('includePayments', '1')
   if (includeResources) params.set('includeResources', '1')
@@ -216,13 +285,16 @@ export async function getAuthorizedReservation(id: string, email: string, includ
 
 /** Only non-sensitive booking summaries for the already verified email. */
 export async function getGuestBookingHistory(email: string, afterId?: string): Promise<{ bookings: GuestReservation[]; nextCursor: string | null }> {
+  const staged = !afterId ? await getStagingReservations(email) : []
   const params = new URLSearchParams({ guestEmail: email, limit: '50' })
   if (afterId) params.set('afterId', afterId)
-  const reservations = await hostawayGet<GuestReservation[]>(`reservations?${params}`)
+  let reservations: GuestReservation[] = []
+  try { reservations = await hostawayGet<GuestReservation[]>(`reservations?${params}`) }
+  catch (error) { if (!stagingEnabled()) throw error }
   return {
-    bookings: reservations.filter((reservation) =>
+    bookings: [...staged, ...reservations.filter((reservation) =>
       (HISTORY_STATUSES.has(reservation.status ?? '') || matches(reservation, email, String(reservation.id))) && reservation.guestEmail?.trim().toLowerCase() === email,
-    ),
+    )],
     nextCursor: reservations.length === 50 ? String(reservations[reservations.length - 1].id) : null,
   }
 }
@@ -241,6 +313,14 @@ export async function getListingArrivalHour(listingId: number): Promise<number |
 }
 
 export async function getGuestCharges(reservationId: string): Promise<GuestCharge[]> {
+  if (isStagingReference(reservationId)) {
+    const { data } = await guestGuideStore().from('bookings').select('total_price,currency,payment_status,payment_date')
+      .eq('confirmation_code', reservationId).maybeSingle()
+    if (!data || data.payment_status !== 'paid') return []
+    return [{ id: 1, reservationId, type: 'charge', title: 'RestNest staging payment', currency: data.currency || 'CAD',
+      paymentMethod: 'Staging simulation', amount: Number(data.total_price || 0), capturedAmount: Number(data.total_price || 0),
+      status: 'successful', chargeDate: data.payment_date ?? null, paymentProvider: 'staging' }]
+  }
   if (!/^[1-9]\d{0,11}$/.test(reservationId)) return []
   const charges = await hostawayGet<GuestCharge[]>(`guestPayments/charges?reservationIds=${encodeURIComponent(reservationId)}&limit=500`)
   // Keep this local ownership check even though Hostaway supports reservationIds.

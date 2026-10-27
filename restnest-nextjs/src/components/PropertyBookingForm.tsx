@@ -4,9 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import DatePicker from 'react-datepicker'
 import 'react-datepicker/dist/react-datepicker.css'
 import HostawayCalendar from '@/components/HostawayCalendar'
-import CheckoutPreviewLink from '@/components/CheckoutPreviewLink'
 import {
-  createHostawayBooking,
   formatDateLocal,
   getPriceCalculation,
   type PriceBreakdown,
@@ -49,6 +47,7 @@ export default function PropertyBookingForm({
   const [hostawayPricePerNight, setHostawayPricePerNight] = useState(defaultPrice || 0)
   const [priceBreakdown, setPriceBreakdown] = useState<PriceBreakdown | null>(null)
   const [isDesktopViewport, setIsDesktopViewport] = useState(false)
+  const [stagingCheckoutEnabled, setStagingCheckoutEnabled] = useState(false)
   const bookingFormRef = useRef<HTMLFormElement | null>(null)
   const guestNameRef = useRef<HTMLInputElement | null>(null)
   const guestEmailRef = useRef<HTMLInputElement | null>(null)
@@ -87,6 +86,15 @@ export default function PropertyBookingForm({
     mediaQuery.addEventListener('change', updateViewport)
 
     return () => mediaQuery.removeEventListener('change', updateViewport)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/checkout/config', { cache: 'no-store' })
+      .then(response => response.ok ? response.json() : { staging: false })
+      .then(result => { if (active) setStagingCheckoutEnabled(result.staging === true) })
+      .catch(() => { if (active) setStagingCheckoutEnabled(false) })
+    return () => { active = false }
   }, [])
 
   useEffect(() => {
@@ -236,45 +244,18 @@ export default function PropertyBookingForm({
           throw new Error('Please enter your phone number to continue to checkout.')
         }
 
-        const activePrice =
-          priceBreakdown ||
-          ({
-            basePrice: fallbackTotalPrice,
-            cleaningFee: 0,
-            taxAmount: 0,
-            totalPrice: fallbackTotalPrice,
-            currency: 'CAD',
-            nights,
-            pricePerNight: defaultPrice || 0,
-          } satisfies PriceBreakdown)
-
-        const bookingResult = await createHostawayBooking({
-          listingId: hostawayListingNumber,
+        if (!stagingCheckoutEnabled) throw new Error('Staging checkout is temporarily unavailable. Please try again shortly.')
+        sessionStorage.setItem(`restnest-staging-checkout-prefill:${propertyId}`, JSON.stringify({
           checkIn: bookingPayload.check_in_date,
           checkOut: bookingPayload.check_out_date,
           guests,
-          guestName: name,
-          guestEmail: email,
-          guestPhone: phone,
-          basePrice: activePrice.basePrice,
-          cleaningFee: activePrice.cleaningFee,
-          taxAmount: activePrice.taxAmount,
-          totalPrice: activePrice.totalPrice,
-          currency: activePrice.currency,
-        })
-
-        await saveInquiry({
-          ...bookingPayload,
-          message: `Hostaway booking initiated. Reservation: ${bookingResult.reservationId}. Base Price: ${activePrice.basePrice} ${activePrice.currency}.`,
-        })
-
+          name,
+          email,
+          phone,
+        }))
         trackBookingRedirect(propertyTitle, propertyId)
-        window.open(bookingResult.checkoutUrl, '_blank', 'noopener,noreferrer')
-
-        resetFormState(form)
-        setSuccessMessage(
-          'Booking created successfully. The secure Hostaway payment portal has opened in a new tab.'
-        )
+        window.location.assign(`/booking/checkout?property=${encodeURIComponent(propertyId)}`)
+        return
       } else {
         await saveInquiry({
           ...bookingPayload,
@@ -341,7 +322,9 @@ export default function PropertyBookingForm({
         )}
       </div>
 
-      {isHostawayBooking && <CheckoutPreviewLink propertyId={propertyId} />}
+      {isHostawayBooking && stagingCheckoutEnabled && <div className="mb-4 border border-gold/25 bg-gold/5 px-4 py-3 text-xs leading-relaxed text-dark/65">
+        Staging checkout · completes the full RestNest flow without creating a live Hostaway reservation or Stripe charge.
+      </div>}
       {successMessage ? (
         <div className="animate-fadeIn py-8 text-center">
           <div className="w-20 h-20 mx-auto mb-6 bg-green-50 flex items-center justify-center border-4 border-green-100">
@@ -627,7 +610,7 @@ export default function PropertyBookingForm({
                     </svg>
                     <div>
                       <p className="font-semibold text-blue-900 mb-1">Secure payment</p>
-                      <p className="text-blue-700">You’ll be redirected to Hostaway’s secure guest portal to complete your booking.</p>
+                      <p className="text-blue-700">You’ll continue to RestNest’s staging checkout to complete this test booking.</p>
                     </div>
                   </div>
                 </div>

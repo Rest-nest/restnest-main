@@ -4,7 +4,7 @@ Use `npm run dev` for local development, `npm run build` for production compilat
 
 ## Local checkout simulation
 
-The on-site checkout preview is disabled by default. In ignored `.env.local`, set `CHECKOUT_MODE=mock` and `CHECKOUT_ORIGIN=http://127.0.0.1:3010`, then start development on that exact host and port:
+The on-site checkout is staging-only and disabled by default. Set `CHECKOUT_MODE=staging`, `CHECKOUT_STAGING_WRITE_ENABLED=true`, `GUEST_PORTAL_STAGING_BOOKINGS=true`, and an exact `CHECKOUT_ORIGIN`. Production accepts an HTTPS staging hostname but rejects the live RestNest hostnames. Local development may use a loopback HTTP origin.
 
 ```powershell
 node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3010

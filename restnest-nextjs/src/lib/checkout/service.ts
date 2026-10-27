@@ -1,11 +1,14 @@
-import { hash, selection, mockQuote, owned, prepare, confirm, reconcile, authenticate, publicAttempt, CheckoutError, type MockProperty, type Outcome } from './domain.ts'
+import { hash, selection, guestContact, mockQuote, owned, prepare, confirm, reconcile, authenticate, publicAttempt, CheckoutError, type Attempt, type MockProperty, type Outcome } from './domain.ts'
 import { MockCheckoutStore, limit } from './store.ts'
+
+type CheckoutLifecycle = { load(id: string, owner: string): Promise<Attempt | null>; save(attempt: Attempt): Promise<void> }
 
 export class CheckoutService {
   private store: MockCheckoutStore
   private property: (id: string) => Promise<MockProperty>
+  private lifecycle?: CheckoutLifecycle
   private clock: () => number
-  constructor(store: MockCheckoutStore, property: (id: string) => Promise<MockProperty>, clock = Date.now) { this.store = store; this.property = property; this.clock = clock }
+  constructor(store: MockCheckoutStore, property: (id: string) => Promise<MockProperty>, clock = Date.now, lifecycle?: CheckoutLifecycle) { this.store = store; this.property = property; this.clock = clock; this.lifecycle = lifecycle }
 
   private async consume(owner: string, action: 'quote' | 'updates', maximum: number) {
     // Commit accounting separately so a later validation error cannot roll it back.
@@ -15,21 +18,26 @@ export class CheckoutService {
   async quote(owner: string, body: Record<string, unknown>) {
     await this.consume(owner, 'quote', 30)
     const input = selection(body, this.clock())
+    const guest = guestContact(body)
     const key = String(body.operationKey ?? '')
     if (!/^[a-zA-Z0-9-]{16,80}$/.test(key)) throw new CheckoutError('Invalid operation key.')
     const property = await this.property(input.propertyId)
     const quote = mockQuote(input, property)
-    const fingerprint = hash(JSON.stringify(input))
+    const fingerprint = hash(JSON.stringify({ input, guest }))
     const id = hash(`${owner}:quote:${key}`)
-    return this.store.transaction(data => {
+    const restored = this.lifecycle ? await this.lifecycle.load(id, owner) : null
+    return this.store.transaction(async data => {
+      if (!data.attempts[id] && restored) data.attempts[id] = restored
       if (data.attempts[id]) {
         const previous = owned(data.attempts[id], owner, this.clock())
         if (previous.fingerprint !== fingerprint) throw new CheckoutError('Use a new operation key for a different selection.', 409)
         return publicAttempt(previous)
       }
       const now = this.clock()
-      const attempt = { id, owner, fingerprint, quote, createdAt: now, expiresAt: now + 15 * 60000, state: 'quoted' as const }
+      const attempt = { id, owner, fingerprint, quote, guest, property, createdAt: now, expiresAt: now + 15 * 60000, state: 'quoted' as const,
+        mockReservationId: `RN-STG-${id.slice(0, 10).toUpperCase()}` }
       data.attempts[id] = attempt
+      await this.lifecycle?.save(attempt)
       return publicAttempt(attempt)
     })
   }
@@ -37,7 +45,9 @@ export class CheckoutService {
   async update(owner: string, id: string, action: 'setup' | 'confirm' | 'status', body: Record<string, unknown> = {}) {
     await this.consume(owner, 'updates', 180)
     if (!/^[a-f0-9]{64}$/.test(id)) throw new CheckoutError('Checkout not found.', 404)
-    return this.store.transaction(data => {
+    const restored = this.lifecycle ? await this.lifecycle.load(id, owner) : null
+    return this.store.transaction(async data => {
+      if (!data.attempts[id] && restored) data.attempts[id] = restored
       const attempt = owned(data.attempts[id], owner, this.clock())
       if (action === 'setup') prepare(attempt, this.clock())
       if (action === 'confirm') {
@@ -46,6 +56,7 @@ export class CheckoutService {
         else confirm(attempt, String(body.operationKey ?? ''), body.outcome as Outcome, Number(body.acceptedCents), this.clock())
       }
       if (action === 'status') reconcile(attempt)
+      await this.lifecycle?.save(attempt)
       return publicAttempt(attempt)
     })
   }

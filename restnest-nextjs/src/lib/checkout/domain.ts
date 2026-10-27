@@ -5,11 +5,12 @@ export class CheckoutError extends Error {
   constructor(message: string, status = 400) { super(message); this.status = status }
 }
 export type Selection = { propertyId: string; checkIn: string; checkOut: string; guests: number }
-export type MockProperty = { id: string; title: string; nightlyRate: number; maxGuests: number }
+export type GuestContact = { name: string; email: string; phone: string }
+export type MockProperty = { id: string; title: string; nightlyRate: number; maxGuests: number; hostawayListingId?: number | null }
 export type Quote = Selection & { title: string; nights: number; currency: 'CAD'; totalCents: number; components: { title: string; cents: number }[] }
 export type Outcome = 'success' | 'decline' | 'authentication' | 'timeout' | 'unavailable' | 'price-change'
 export type State = 'quoted' | 'ready' | 'requires_action' | 'pending' | 'paid' | 'failed'
-export type Attempt = { id: string; owner: string; fingerprint: string; quote: Quote; createdAt: number; expiresAt: number; state: State; operationKey?: string; outcome?: Outcome; mockReservationId?: string; message?: string }
+export type Attempt = { id: string; owner: string; fingerprint: string; quote: Quote; guest: GuestContact; property: MockProperty; createdAt: number; expiresAt: number; state: State; operationKey?: string; outcome?: Outcome; mockReservationId?: string; message?: string }
 
 export const DEMO_PROPERTY: MockProperty = { id: 'mock-coastal-retreat', title: 'Coastal Retreat · fictional test property', nightlyRate: 400, maxGuests: 8 }
 export const RETENTION_MS = 24 * 60 * 60000
@@ -28,6 +29,17 @@ export function selection(input: Record<string, unknown>, now = Date.now()): Sel
   return { propertyId, checkIn, checkOut, guests: Number(guests) }
 }
 
+export function guestContact(input: Record<string, unknown>): GuestContact {
+  const name = String(input.name ?? '').trim().replace(/\s+/g, ' ')
+  const email = String(input.email ?? '').trim().toLowerCase()
+  const phone = String(input.phone ?? '').trim()
+  if (name.length < 2 || name.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    || email.length > 254 || phone.length < 7 || phone.length > 40) {
+    throw new CheckoutError('Enter valid guest contact details.')
+  }
+  return { name, email, phone }
+}
+
 export function mockQuote(input: Selection, property: MockProperty): Quote {
   if (input.propertyId !== property.id || input.guests > property.maxGuests) throw new CheckoutError('This property cannot accommodate this selection.')
   const nights = (Date.parse(input.checkOut) - Date.parse(input.checkIn)) / 86400000
@@ -35,7 +47,7 @@ export function mockQuote(input: Selection, property: MockProperty): Quote {
   const cleaning = 15000
   const tax = Math.round((accommodation + cleaning) * 0.16)
   return { ...input, title: property.title, nights, currency: 'CAD', totalCents: accommodation + cleaning + tax,
-    components: [{ title: 'Simulated accommodation', cents: accommodation }, { title: 'Simulated cleaning', cents: cleaning }, { title: 'Simulated taxes (16%)', cents: tax }] }
+    components: [{ title: 'Accommodation', cents: accommodation }, { title: 'Cleaning fee', cents: cleaning }, { title: 'Taxes (16%)', cents: tax }] }
 }
 
 export function owned(attempt: Attempt | undefined, owner: string, now = Date.now()): Attempt {
@@ -73,7 +85,7 @@ export function confirm(attempt: Attempt, operationKey: string, outcome: Outcome
   }
   attempt.operationKey = operationKey
   attempt.outcome = outcome
-  attempt.mockReservationId = `SIM-${attempt.id}`
+  attempt.mockReservationId ||= `RN-STG-${attempt.id.slice(0, 10).toUpperCase()}`
   attempt.state = outcome === 'success' ? 'paid' : outcome === 'decline' ? 'failed' : outcome === 'authentication' ? 'requires_action' : 'pending'
   attempt.message = outcome === 'timeout' ? 'Simulated uncertain response. Check status to reconcile; do not resubmit.' : undefined
   return attempt
@@ -95,6 +107,7 @@ export function authenticate(attempt: Attempt, action: 'complete' | 'cancel') {
 export function publicAttempt(attempt: Attempt) {
   return { id: attempt.id, quote: attempt.quote, state: attempt.state, expiresAt: attempt.expiresAt,
     simulation: true as const, reservationId: attempt.mockReservationId, message: attempt.message,
+    guest: attempt.guest,
     paidCents: attempt.state === 'paid' ? attempt.quote.totalCents : 0,
     remainingCents: attempt.state === 'paid' ? 0 : attempt.quote.totalCents }
 }

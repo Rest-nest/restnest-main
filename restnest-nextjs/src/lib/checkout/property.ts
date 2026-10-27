@@ -11,5 +11,6 @@ export async function checkoutProperty(id: string): Promise<MockProperty> {
     .eq('id', id).eq('status', 'Published').eq('hidden', false).eq('hostaway_connected', true).maybeSingle()
   if (error || !data || !data.hostaway_listing_id || data.price_type === 'inquire'
     || !Number.isFinite(data.price_per_night) || data.price_per_night <= 0) throw new CheckoutError('Property unavailable for this preview.', 404)
-  return { id: data.id, title: data.title, nightlyRate: data.price_per_night, maxGuests: data.max_guests }
+  return { id: data.id, title: data.title, nightlyRate: data.price_per_night, maxGuests: data.max_guests,
+    hostawayListingId: Number(data.hostaway_listing_id) }
 }

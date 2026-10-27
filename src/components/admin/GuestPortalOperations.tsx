@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useBookings } from '../../hooks/useBookings';
 import { demoBookings, demoOffers, type PortalRequest } from '../../../restnest-nextjs/src/lib/guest-portal/catalog';
@@ -34,6 +35,7 @@ const additionalPreviewBookings: PortalBookingRow[] = [
 export function GuestPortalOperations({ section, onSectionChange, onGuides }: { section: GuestOperationsSection; onSectionChange: (section: GuestOperationsSection) => void; onGuides: () => void }) {
   const bookingTableTop = useRef<HTMLElement>(null);
   const guestTableTop = useRef<HTMLElement>(null);
+  const requestListTop = useRef<HTMLElement>(null);
   const [selectedBooking, setSelectedBooking] = useState<PortalBookingRow | null>(null);
   const [selectedGuestId, setSelectedGuestId] = useState<string | null>(null);
   const [previewEdits, setPreviewEdits] = useState<Record<string, Partial<PortalBookingRow>>>({});
@@ -44,6 +46,9 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   const [bookingPageSize, setBookingPageSize] = useState(10);
   const [guestPage, setGuestPage] = useState(1);
   const [guestPageSize, setGuestPageSize] = useState(10);
+  const [requestPage, setRequestPage] = useState(1);
+  const [requestPageSize, setRequestPageSize] = useState(10);
+  const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [requests, setRequests] = useState<StaffRequest[]>([]);
   const [areas, setAreas] = useState<{ id: string; name: string }[]>([]);
@@ -80,7 +85,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   }, [demo, enabled]);
 
   const rows: PortalBookingRow[] = demo ? [...demoBookings.map(item => ({ id: item.number, guestId: 'demo-alexandra', number: item.number, guest: item.guestName, email: 'alex.chen@example.com', home: item.listingName, start: item.checkIn, end: item.checkOut, adults: item.guests, children: 0, payment: (item.balance ? 'partial' : 'paid') as Booking['payment_status'], status: 'confirmed' as Booking['status'], platform: 'direct', notes: '', deposit: item.total - item.balance, depositPaid: true, currency: 'CAD', total: item.total, ...previewEdits[item.number] })), ...additionalPreviewBookings.map(item => ({ ...item, ...previewEdits[item.id] }))]
-    : bookings.map(item => ({ id: item.id, guestId: item.guest_id, number: item.confirmation_code || item.id, guest: `${item.guest?.first_name ?? ''} ${item.guest?.last_name ?? ''}`.trim() || 'Guest', email: item.guest?.email ?? '', home: item.property?.title || 'Property', start: item.check_in_date, end: item.check_out_date, adults: item.guests_adults, children: item.guests_children, payment: item.payment_status, status: item.is_cancelled ? 'cancelled' : item.status, platform: item.platform ?? '', notes: item.special_requests ?? '', deposit: item.deposit_amount ?? 0, depositPaid: item.deposit_paid, currency: item.currency, total: item.total_price ?? 0 }));
+    : bookings.map(item => ({ id: item.id, guestId: item.guest_id, number: item.confirmation_code || item.id, guest: `${item.guest?.first_name ?? ''} ${item.guest?.last_name ?? ''}`.trim() || 'Guest', email: item.guest?.email ?? '', home: item.booking_property_title || item.property?.title || 'Property', start: item.check_in_date, end: item.check_out_date, adults: item.guests_adults, children: item.guests_children, payment: item.payment_status, status: item.is_cancelled ? 'cancelled' : item.status, platform: item.platform ?? '', notes: item.special_requests ?? '', deposit: item.deposit_amount ?? 0, depositPaid: item.deposit_paid, currency: item.currency, total: item.total_price ?? 0 }));
   const guestGroups = new Map<string, PortalGuestProfile>();
   for (const row of rows) {
     const id = row.guestId ? `guest:${row.guestId}` : `booking:${row.id}`;
@@ -124,6 +129,13 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     })
     .slice(0, 5);
   const displayedBookings = section === 'Today' ? radarBookings : paginatedBookings;
+  const requestPageCount = Math.max(1, Math.ceil(requests.length / requestPageSize));
+  const currentRequestPage = Math.min(requestPage, requestPageCount);
+  const requestStart = (currentRequestPage - 1) * requestPageSize;
+  const paginatedRequests = requests.slice(requestStart, requestStart + requestPageSize);
+  const requestPages = Array.from({ length: requestPageCount }, (_, index) => index + 1).filter(page =>
+    page === 1 || page === requestPageCount || Math.abs(page - currentRequestPage) <= 1,
+  );
 
   useEffect(() => {
     setBookingPage(1);
@@ -132,6 +144,11 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   useEffect(() => {
     setGuestPage(1);
   }, [search, demo, guestPageSize]);
+
+  useEffect(() => {
+    setRequestPage(1);
+    setExpandedRequestId(null);
+  }, [requestPageSize]);
 
   function goToBookingPage(nextPage: number) {
     setBookingPage(nextPage);
@@ -144,6 +161,15 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   function goToGuestPage(nextPage: number) {
     setGuestPage(nextPage);
     requestAnimationFrame(() => guestTableTop.current?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      block: 'start',
+    }));
+  }
+
+  function goToRequestPage(nextPage: number) {
+    setRequestPage(nextPage);
+    setExpandedRequestId(null);
+    requestAnimationFrame(() => requestListTop.current?.scrollIntoView({
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
       block: 'start',
     }));
@@ -205,7 +231,47 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     </section> : null}
     {section === 'Rewards' ? <PortalRewards preview={demo} guests={guests} supportRequests={requests.filter(request => request.topic === 'Missing points')} onOpenSupport={() => onSectionChange('Support')} /> : null}
     {section === 'Services' ? <div className="grid gap-6 lg:grid-cols-2"><section className="restnest-card p-6"><h2 className="mb-5 text-2xl font-light">Experiences & stay extras</h2>{offers.length === 0 ? <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6"><h3 className="font-medium text-gray-900">No services added yet</h3><p className="mt-2 text-sm leading-6 text-gray-500">Create a service using the form. Saved services remain drafts until you publish them.</p></div> : offers.map(item => <article key={item.id} className="border-b py-4"><div className="flex justify-between gap-3"><h3 className="font-medium">{item.title}</h3><span className="text-xs text-gray-500">{item.active ? 'Published' : 'Draft'}</span></div><p className="my-2 text-sm text-gray-500">{item.description}</p><p className="mb-3 text-sm">{item.price_cents == null ? 'Price on request' : money(item.price_cents / 100, item.currency)}</p><button className={secondary} disabled={busy} onClick={() => void toggleOffer(item)}>{item.active ? 'Unpublish' : 'Publish'}</button></article>)}</section><form className="restnest-card space-y-4 p-6" onSubmit={saveOffer}><h2 className="text-2xl font-light">Add a service</h2><label className="block text-sm">Name<input required maxLength={120} className={field} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label><label className="block text-sm">Description<textarea maxLength={2000} rows={4} className={field} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} /></label><label className="block text-sm">Category<select className={field} value={draft.category} onChange={event => setDraft({ ...draft, category: event.target.value })}>{['Concierge', 'Dining', 'Wellness', 'Outdoors', 'Stay extras'].map(value => <option key={value}>{value}</option>)}</select></label><label className="block text-sm">Starting price in CAD (optional)<input type="number" min="0" max="100000" step="0.01" className={field} value={draft.price} onChange={event => setDraft({ ...draft, price: event.target.value })} /></label><label className="block text-sm">Shared area<select className={field} value={draft.area} onChange={event => setDraft({ ...draft, area: event.target.value })}><option value="">All mapped properties</option>{areas.map(area => <option key={area.id} value={area.id}>{area.name}</option>)}</select></label><button disabled={busy} className="bg-[#344054] px-4 py-2 text-sm text-white">Save draft service</button></form></div> : null}
-    {section === 'Support' ? <section className="restnest-card p-6"><h2 className="mb-5 text-2xl font-light">Guest requests</h2>{requests.length === 0 ? <p className="text-sm text-gray-500">No requests yet.</p> : requests.map(request => <article key={request.id} className="space-y-3 border-b py-5"><div className="flex justify-between"><strong>{request.topic}</strong><span className="text-sm">{request.status.replace('_', ' ')}</span></div><p className="text-xs text-gray-500">{request.guest_email} · {request.reservation_id}</p><p className="whitespace-pre-line text-sm">{request.message}</p><label className="block text-sm">Reply to guest<textarea maxLength={2000} className={field} rows={3} value={responses[request.id] ?? request.reply ?? ''} onChange={event => setResponses({ ...responses, [request.id]: event.target.value })} /></label><div className="flex flex-wrap gap-2"><button className={secondary} disabled={busy} onClick={() => void replyToRequest(request, 'in_progress')}>Save reply / In progress</button><button className={secondary} disabled={busy} onClick={() => void replyToRequest(request, 'resolved')}>Resolve request</button></div></article>)}</section> : null}
+    {section === 'Support' ? <section ref={requestListTop} className="restnest-card scroll-mt-6 p-6">
+      <div className={styles.requestHeading}>
+        <div><h2>Guest requests</h2><p>Select a request to read the message and respond.</p></div>
+        {requests.length > 0 ? <span>{requests.length} {requests.length === 1 ? 'request' : 'requests'}</span> : null}
+      </div>
+      {requests.length === 0 ? <p className="text-sm text-gray-500">No requests yet.</p> : <div className={styles.requestList}>{paginatedRequests.map(request => {
+        const expanded = expandedRequestId === request.id;
+        const statusLabel = request.status.replace('_', ' ');
+        const createdAt = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(request.created_at));
+        return <article key={request.id} className={styles.requestItem}>
+          <button
+            type="button"
+            className={styles.requestSummary}
+            aria-expanded={expanded}
+            aria-controls={`request-details-${request.id}`}
+            onClick={() => setExpandedRequestId(expanded ? null : request.id)}
+          >
+            <span className={styles.requestChevron}><ChevronDown aria-hidden="true" /></span>
+            <span className={styles.requestIdentity}>
+              <strong>{request.topic}</strong>
+              <span>{request.guest_email} · Reservation {request.reservation_id}</span>
+            </span>
+            <span className={styles.requestDate}>{createdAt}</span>
+            <span className={`${styles.requestStatus} ${styles[`requestStatus_${request.status}`] ?? ''}`}>{statusLabel}</span>
+          </button>
+          {expanded ? <div id={`request-details-${request.id}`} className={styles.requestDetails}>
+            <div className={styles.requestMessage}>
+              <span>Guest message</span>
+              <p>{request.message}</p>
+            </div>
+            <label className="block text-sm">Reply to guest<textarea maxLength={2000} className={field} rows={4} value={responses[request.id] ?? request.reply ?? ''} onChange={event => setResponses({ ...responses, [request.id]: event.target.value })} /></label>
+            <div className="flex flex-wrap gap-2"><button className={secondary} disabled={busy} onClick={() => void replyToRequest(request, 'in_progress')}>Save reply / In progress</button><button className={secondary} disabled={busy} onClick={() => void replyToRequest(request, 'resolved')}>Resolve request</button></div>
+          </div> : null}
+        </article>;
+      })}</div>}
+      {requests.length > 0 ? <div className={styles.pagination}>
+        <p className={styles.paginationSummary}>Showing <strong>{requestStart + 1}–{Math.min(requestStart + requestPageSize, requests.length)}</strong> of <strong>{requests.length}</strong> requests</p>
+        <label className={styles.pageSize}>Requests per page<select value={requestPageSize} onChange={event => setRequestPageSize(Number(event.target.value))}>{[10, 25, 50].map(size => <option key={size} value={size}>{size}</option>)}</select></label>
+        <nav className={styles.pageControls} aria-label="Request pages"><button type="button" disabled={currentRequestPage === 1} onClick={() => goToRequestPage(currentRequestPage - 1)}>Previous</button>{requestPages.map((page, index) => <span key={page} className={styles.pageItem}>{index > 0 && page - requestPages[index - 1] > 1 ? <span className={styles.ellipsis} aria-hidden="true">…</span> : null}<button type="button" aria-label={`Page ${page}`} aria-current={page === currentRequestPage ? 'page' : undefined} onClick={() => goToRequestPage(page)}>{page}</button></span>)}<button type="button" disabled={currentRequestPage === requestPageCount} onClick={() => goToRequestPage(currentRequestPage + 1)}>Next</button></nav>
+      </div> : null}
+    </section> : null}
     {section === 'Settings' ? <GuestPortalSettings preview={demo} /> : null}
     {selectedGuest ? <PortalGuestDialog key={selectedGuest.id} guest={selectedGuest} onClose={() => setSelectedGuestId(null)} onOpenBooking={booking => { setSelectedGuestId(null); setSelectedBooking(booking); }} onOpenRewards={() => { setSelectedGuestId(null); onSectionChange('Rewards'); }} /> : null}
     {selectedBooking ? <PortalBookingDialog key={selectedBooking.id} booking={selectedBooking} preview={demo} onClose={() => setSelectedBooking(null)} onSave={saveSelectedBooking} /> : null}

@@ -78,7 +78,11 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPa
     <p className={styles.sectionLead}>{view === 'experiences' ? 'A private chef, a quiet moment, a day out. Make the stay your own.' : view === 'invoices' ? 'Your booking documents, together in one place.' : 'A comfortable stay starts with a little support.'}</p>
     {loading && !requestOpen ? <p role="status">Loading…</p> : null}
     {error && !requestOpen ? <p role="alert" className={styles.error}>{error}</p> : null}
-    {notice ? <p role="status" className={styles.notice}>{notice}</p> : null}
+    {notice ? <div role="status" aria-live="polite" className={styles.supportNotice}>
+      <span className={styles.supportNoticeIcon} aria-hidden="true">✓</span>
+      <div><strong>Request sent</strong><p>{notice}</p></div>
+      <button type="button" onClick={() => setNotice('')} aria-label="Dismiss confirmation">×</button>
+    </div> : null}
 
     {view === 'experiences' ? <>
       <p className={styles.information}>Chef, driver and concierge services are requests to RestNest. Your host confirms availability, timing and the final price before anything is booked. Reservation fees and Hostaway add-ons are managed from Payments.</p>

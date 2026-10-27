@@ -1,5 +1,5 @@
 interface BookingIdentity {
-  id: number
+  id: number | string
   reservationId?: string | null
   confirmationCode?: string | null
   guestEmail?: string | null

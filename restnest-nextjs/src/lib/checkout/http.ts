@@ -6,10 +6,11 @@ import { CheckoutError, hash } from './domain.ts'
 import { CheckoutService } from './service.ts'
 import { MockCheckoutStore } from './store.ts'
 import { checkoutProperty } from './property.ts'
+import { StagingCheckoutProjection } from './staging-projection'
 
 const cookie = 'restnest_mock_checkout'
 const headers = { 'Cache-Control': 'no-store', Pragma: 'no-cache' }
-const cookieOptions = { httpOnly: true, sameSite: 'strict' as const, secure: false, path: '/', maxAge: 86400 }
+const cookieOptions = { httpOnly: true, sameSite: 'strict' as const, secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 86400 }
 
 export function available(request: NextRequest) {
   const origin = checkoutOrigin()
@@ -43,7 +44,7 @@ export async function checkoutHandler(request: NextRequest, action: 'quote' | 's
       try { body = JSON.parse(text) as Record<string, unknown> } catch { throw new CheckoutError('Invalid request.') }
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new CheckoutError('Invalid request.')
     }
-    const service = new CheckoutService(new MockCheckoutStore(), checkoutProperty)
+    const service = new CheckoutService(new MockCheckoutStore(), checkoutProperty, Date.now, new StagingCheckoutProjection())
     const result = action === 'quote' ? await service.quote(hash(session), body)
       : await service.update(hash(session), String(action === 'status' ? request.nextUrl.searchParams.get('id') ?? '' : body.id ?? ''), action, body)
     const response = NextResponse.json(result, { headers })

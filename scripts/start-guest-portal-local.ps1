@@ -28,17 +28,20 @@ foreach ($required in @('API_URL', 'ANON_KEY', 'SERVICE_ROLE_KEY')) {
 }
 
 # Process variables take precedence over restnest-nextjs/.env. This guarantees
-# that all Guest Portal reads and writes target the local stack.
+# that Guest Portal server data targets the local stack. Keep the public
+# Supabase variables from .env so property and checkout pages use website data.
 $env:GUEST_SUPABASE_URL = $localValues.API_URL
 $env:GUEST_GUIDE_SUPABASE_URL = $localValues.API_URL
-$env:NEXT_PUBLIC_SUPABASE_URL = $localValues.API_URL
-$env:NEXT_PUBLIC_SUPABASE_ANON_KEY = $localValues.ANON_KEY
 $env:SUPABASE_SERVICE_ROLE_KEY = $localValues.SERVICE_ROLE_KEY
 $env:GUEST_GUIDE_SUPABASE_SERVICE_ROLE_KEY = $localValues.SERVICE_ROLE_KEY
 $env:GUEST_PORTAL_ORIGIN = 'http://localhost:3000'
 $env:GUEST_PORTAL_OTP_SECRET = 'restnest-local-guest-otp-secret-2026'
 $env:GUEST_REWARDS_SYNC_SECRET = 'restnest-local-rewards-sync-secret-2026'
 $env:GUEST_HOSTAWAY_SYNC_SECRET = 'restnest-local-hostaway-sync-secret-2026'
+$env:CHECKOUT_MODE = 'staging'
+$env:CHECKOUT_STAGING_WRITE_ENABLED = 'true'
+$env:CHECKOUT_ORIGIN = 'http://localhost:3000'
+$env:GUEST_PORTAL_STAGING_BOOKINGS = 'true'
 
 $env:GUEST_PORTAL_GUIDES_ENABLED = 'true'
 $env:NEXT_PUBLIC_GUEST_GUIDES_ENABLED = 'true'

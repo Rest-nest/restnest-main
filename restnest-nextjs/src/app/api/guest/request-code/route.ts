@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
     : emailProvider === 'mailgun' && Boolean(process.env.MAILGUN_API_KEY && process.env.MAILGUN_DOMAIN)
   if (!emailConfigured || !process.env.GUEST_PORTAL_FROM_EMAIL
     || !process.env.GUEST_PORTAL_OTP_SECRET || !process.env.SUPABASE_SERVICE_ROLE_KEY
-    || !process.env.HOSTAWAY_CLIENT_ID || !process.env.HOSTAWAY_CLIENT_SECRET) {
+    || (process.env.GUEST_PORTAL_STAGING_BOOKINGS !== 'true' && (!process.env.HOSTAWAY_CLIENT_ID || !process.env.HOSTAWAY_CLIENT_SECRET))) {
     return NextResponse.json({ error: 'Verification is temporarily unavailable.' }, { status: 503, headers: noStoreHeaders() })
   }
 
