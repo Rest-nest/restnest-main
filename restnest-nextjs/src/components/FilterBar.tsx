@@ -10,13 +10,8 @@ interface FilterBarProps {
 }
 
 export default function FilterBar({ activeCities, activeSort, cities, onFilterChange }: FilterBarProps) {
-  const [pendingCity, setPendingCity] = useState(activeCities[0] || '')
-  const [pendingSort, setPendingSort] = useState(activeSort)
   const [sortOpen, setSortOpen] = useState(false)
   const sortRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => setPendingCity(activeCities[0] || ''), [activeCities])
-  useEffect(() => setPendingSort(activeSort), [activeSort])
 
   useEffect(() => {
     const closeSort = (event: MouseEvent) => {
@@ -27,22 +22,14 @@ export default function FilterBar({ activeCities, activeSort, cities, onFilterCh
   }, [])
 
   const getSortText = () => {
-    if (pendingSort === 'price-low') return 'Price: Low to High'
-    if (pendingSort === 'price-high') return 'Price: High to Low'
+    if (activeSort === 'price-low') return 'Price: Low to High'
+    if (activeSort === 'price-high') return 'Price: High to Low'
     return 'Recommended'
   }
 
-  const hasPendingChanges = pendingCity !== (activeCities[0] || '') || pendingSort !== activeSort
   const hasActiveSelection = activeCities.length > 0 || activeSort !== 'recommended'
 
-  const applyFilters = () => {
-    onFilterChange({ locations: pendingCity ? [pendingCity] : [], sort: pendingSort })
-    setSortOpen(false)
-  }
-
   const clearFilters = () => {
-    setPendingCity('')
-    setPendingSort('recommended')
     onFilterChange({ locations: [], sort: 'recommended' })
     setSortOpen(false)
   }
@@ -55,13 +42,16 @@ export default function FilterBar({ activeCities, activeSort, cities, onFilterCh
             <p className="mb-3 text-[11px] font-medium uppercase tracking-[0.2em] text-dark/45">Select a city</p>
             <div className="flex flex-wrap gap-2" role="group" aria-label="Filter properties by city">
               {cities.map((city) => {
-                const selected = pendingCity === city.value
+                const selected = activeCities[0] === city.value
                 return (
                   <button
                     key={city.value}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => setPendingCity(selected ? '' : city.value)}
+                    onClick={() => onFilterChange({
+                      locations: selected ? [] : [city.value],
+                      sort: activeSort,
+                    })}
                     className={`min-h-11 border px-5 py-2.5 text-sm tracking-wide transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/40 focus-visible:ring-offset-2 ${
                       selected
                         ? 'border-gold bg-gold text-white shadow-[0_8px_24px_rgba(172,149,118,0.24)]'
@@ -109,13 +99,13 @@ export default function FilterBar({ activeCities, activeSort, cities, onFilterCh
                       key={option.value}
                       type="button"
                       role="option"
-                      aria-selected={pendingSort === option.value}
+                      aria-selected={activeSort === option.value}
                       onClick={() => {
-                        setPendingSort(option.value)
+                        onFilterChange({ locations: activeCities, sort: option.value })
                         setSortOpen(false)
                       }}
                       className={`w-full px-4 py-2.5 text-left text-sm tracking-wide transition-colors ${
-                        pendingSort === option.value ? 'bg-gold text-white' : 'text-dark/75 hover:bg-light/60 hover:text-gold'
+                        activeSort === option.value ? 'bg-gold text-white' : 'text-dark/75 hover:bg-light/60 hover:text-gold'
                       }`}
                     >
                       {option.label}
@@ -124,19 +114,6 @@ export default function FilterBar({ activeCities, activeSort, cities, onFilterCh
                 </div>
               ) : null}
             </div>
-
-            <button
-              type="button"
-              onClick={applyFilters}
-              disabled={!hasPendingChanges}
-              className={`min-h-11 px-6 py-2.5 text-sm font-medium tracking-wide transition-all duration-200 ${
-                hasPendingChanges
-                  ? 'bg-gold text-white shadow-md hover:bg-gold/90 hover:shadow-lg'
-                  : 'cursor-not-allowed bg-gold/45 text-white/90'
-              }`}
-            >
-              Apply Filters
-            </button>
 
             {hasActiveSelection ? (
               <button type="button" onClick={clearFilters} className="min-h-11 px-3 py-2.5 text-sm tracking-wide text-dark/55 transition-colors hover:text-gold">
