@@ -18,6 +18,7 @@ interface GuideRecord {
 }
 
 const firstText = (...values: Array<string | null | undefined>) => values.find(value => value?.trim())?.trim() ?? ''
+const areaKey = (value: string | null | undefined) => value?.trim().toLocaleLowerCase('en-CA').replace(/[^a-z0-9]+/g, ' ').trim() ?? ''
 const displayHour = (hour: number | null, fallback?: string | null) => hour == null
   ? fallback?.slice(0, 5) ?? null
   : `${String(hour).padStart(2, '0')}:00`
@@ -94,7 +95,15 @@ export async function GET(request: NextRequest) {
 
     let areaName: string | null = null
     let recommendations: Array<{ category: string; title: string; description: string; url: string | null }> = []
-    const areaId = guide?.area_id
+    let areaId = guide?.area_id ?? null
+    if (!areaId) {
+      const city = firstText(listing.city, extended ? guide?.city : null, property.city)
+      if (city) {
+        const { data: areas, error: areasError } = await db.from('guest_guide_areas').select('id,name')
+        if (areasError) throw areasError
+        areaId = areas?.find(area => areaKey(area.name) === areaKey(city))?.id ?? null
+      }
+    }
     if (areaId) {
       const [areaResult, recommendationResult] = await Promise.all([
         db.from('guest_guide_areas').select('name').eq('id', areaId).maybeSingle(),

@@ -67,6 +67,10 @@ async function loadHostawayHomes(): Promise<HostawayHome[]> {
 }
 
 const hour = (value: number | null) => value == null ? null : `${String(value).padStart(2, '0')}:00`;
+const areaKey = (value: string | null | undefined) => value?.trim().toLocaleLowerCase('en-CA').replace(/[^a-z0-9]+/g, ' ').trim() ?? '';
+const matchedArea = (guide: Guide, home: Home, hostaway: HostawayHome | undefined, areas: Area[]) => guide.area_id
+  ? areas.find(area => area.id === guide.area_id)
+  : areas.find(area => areaKey(area.name) === areaKey(hostaway?.city || guide.city || home.city));
 const hostawaySections = (home?: HostawayHome): Array<[string, string]> => home ? [
   ['About your stay', home.description],
   ['Access & arrival', home.accessInstructions],
@@ -174,8 +178,9 @@ export function PortalHomes({ preview }: { preview: boolean }) {
     <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">{visibleHomes.map(home => {
       const guide = guides.find(item => item.property_id === home.id) ?? emptyGuide(home);
       const hostaway = hostawayHomes[home.id];
+      const area = matchedArea(guide, home, hostaway, areas);
       const sections = hostawaySections(hostaway).length + guide.sections.length;
-      return <article key={home.id} className="restnest-card p-6"><div className="mb-5 flex items-center justify-between gap-3"><House size={22} className="text-[#667085]" aria-hidden="true" />{hostaway ? <span className="rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700">Hostaway connected</span> : null}</div><p className="text-xs uppercase tracking-widest text-[#344054]">{hostaway?.city || guide.city || home.city || 'Location pending'} · Sleeps {hostaway?.personCapacity ?? guide.sleeps ?? home.max_guests}</p><h3 className="mt-3 font-serif text-2xl">{hostaway?.name || guide.home_name || home.title}</h3><dl className="my-5 space-y-3 text-sm"><div className="flex justify-between border-b border-gray-200 pb-3"><dt className="text-gray-500">Check-in</dt><dd>{hour(hostaway?.checkInTimeStart ?? null) || guide.check_in_time?.slice(0, 5) || 'Not set'}</dd></div><div className="flex justify-between"><dt className="text-gray-500">Checkout</dt><dd>{hour(hostaway?.checkOutTime ?? null) || guide.check_out_time?.slice(0, 5) || 'Not set'}</dd></div></dl><p className="mb-5 text-xs text-gray-500">{sections} guide sections · {selections.filter(item => item.area_id === guide.area_id).length} local selections</p><button type="button" className={secondary} aria-label={`Edit home & guide: ${home.title}`} onClick={() => setSelected(home)}>Edit home & guide</button></article>;
+      return <article key={home.id} className="restnest-card p-6"><div className="mb-5 flex items-center justify-between gap-3"><House size={22} className="text-[#667085]" aria-hidden="true" />{hostaway ? <span className="rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700">Hostaway connected</span> : null}</div><p className="text-xs uppercase tracking-widest text-[#344054]">{hostaway?.city || guide.city || home.city || 'Location pending'} · Sleeps {hostaway?.personCapacity ?? guide.sleeps ?? home.max_guests}</p><h3 className="mt-3 font-serif text-2xl">{hostaway?.name || guide.home_name || home.title}</h3><dl className="my-5 space-y-3 text-sm"><div className="flex justify-between border-b border-gray-200 pb-3"><dt className="text-gray-500">Check-in</dt><dd>{hour(hostaway?.checkInTimeStart ?? null) || guide.check_in_time?.slice(0, 5) || 'Not set'}</dd></div><div className="flex justify-between"><dt className="text-gray-500">Checkout</dt><dd>{hour(hostaway?.checkOutTime ?? null) || guide.check_out_time?.slice(0, 5) || 'Not set'}</dd></div></dl><p className="mb-5 text-xs text-gray-500">{sections} guide sections · {selections.filter(item => item.area_id === area?.id).length} local selections{area && !guide.area_id ? ` · ${area.name} matched from Hostaway` : ''}</p><button type="button" className={secondary} aria-label={`Edit home & guide: ${home.title}`} onClick={() => setSelected(home)}>Edit home & guide</button></article>;
     })}</div>
     {homes.length > 0 ? <div className={styles.pagination}>
       <p className={styles.paginationSummary}>Showing <strong>{pageStart + 1}–{Math.min(pageStart + pageSize, homes.length)}</strong> of <strong>{homes.length}</strong> homes</p>
@@ -194,8 +199,10 @@ function HomeGuideEditor({ home, guide, hostaway, areas, selections, preview, on
   onClose: () => void; onSave: (guide: Guide) => Promise<void>;
   onSelectionSave: (selection: Selection) => Promise<void>; onAreaAdd: (name: string) => Promise<Area>;
 }) {
-  const [draft, setDraft] = useState(guide);
-  const [saved, setSaved] = useState(guide);
+  const automaticArea = guide.area_id ? undefined : matchedArea(guide, home, hostaway, areas);
+  const initialGuide = { ...guide, area_id: guide.area_id ?? automaticArea?.id ?? null };
+  const [draft, setDraft] = useState(initialGuide);
+  const [saved, setSaved] = useState(initialGuide);
   const [localDraft, setLocalDraft] = useState<Selection | null>(null);
   const [areaName, setAreaName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -240,7 +247,7 @@ function HomeGuideEditor({ home, guide, hostaway, areas, selections, preview, on
         <label className="text-sm">City{hostaway?.city ? sourceBadge : null}<input maxLength={120} readOnly={Boolean(hostaway?.city)} className={`${field} read-only:bg-emerald-50/40`} value={hostaway?.city || draft.city} onChange={event => setDraft({ ...draft, city: event.target.value })} /></label>
         <label className="text-sm">Area<input maxLength={120} className={field} value={draft.area_label} onChange={event => setDraft({ ...draft, area_label: event.target.value })} /></label>
         <label className="text-sm">Sleeps{hostaway?.personCapacity != null ? sourceBadge : null}<input required type="number" min={1} max={1000} step={1} readOnly={hostaway?.personCapacity != null} className={`${field} read-only:bg-emerald-50/40`} value={hostaway?.personCapacity ?? draft.sleeps ?? ''} onChange={event => setDraft({ ...draft, sleeps: event.target.valueAsNumber })} /></label>
-        <label className="text-sm sm:col-span-2">Shared local guide area<select className={field} value={draft.area_id ?? ''} onChange={event => { setDraft({ ...draft, area_id: event.target.value || null }); setLocalDraft(null); }}><option value="">No area assigned</option>{areas.map(area => <option key={area.id} value={area.id}>{area.name}</option>)}</select></label>
+        <label className="text-sm sm:col-span-2">Shared local guide area{automaticArea ? sourceBadge : null}<select className={field} value={draft.area_id ?? ''} onChange={event => { setDraft({ ...draft, area_id: event.target.value || null }); setLocalDraft(null); }}><option value="">No area assigned</option>{areas.map(area => <option key={area.id} value={area.id}>{area.name}</option>)}</select>{automaticArea ? <span className="mt-2 block text-xs text-emerald-700">Automatically matched to {automaticArea.name} from the Hostaway city. You can select a different area if needed.</span> : null}</label>
         <label className="text-sm sm:col-span-2">Address{hostawayAddress ? sourceBadge : null}<input maxLength={500} readOnly={Boolean(hostawayAddress)} className={`${field} read-only:bg-emerald-50/40`} value={hostawayAddress || draft.address} onChange={event => setDraft({ ...draft, address: event.target.value })} /></label>
       </div></fieldset>
       <fieldset disabled={busy} className="border-t border-gray-200 pt-5"><legend className="font-serif text-2xl">Arrival & connection</legend><div className="mt-5 grid gap-5 sm:grid-cols-2">
