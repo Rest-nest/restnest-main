@@ -140,15 +140,24 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
       <section className="border-2 border-dark/10 bg-white p-6 rounded-none md:p-8">
         {!attempt && savedId ? <div><h2 className="text-2xl font-light text-dark">Recover existing checkout</h2><p className="mt-4 text-sm text-dark/70">Your checkout reference is preserved. Check its status before starting another attempt.</p><button className="mt-5 text-sm underline underline-offset-4" disabled={busy} onClick={startOver}>Return to the property</button></div> : !attempt ? <div aria-live="polite"><h2 className="text-2xl font-light text-dark">Preparing your review</h2><p className="mt-4 text-sm leading-relaxed text-dark/70">We’re carrying over the dates, guests, and contact details you entered on the property page.</p>{!busy && <button className="mt-6 text-sm text-dark underline underline-offset-4" onClick={startOver}>Return to the property</button>}</div> : <div aria-live="polite">
           <h2 className="text-2xl font-light text-dark">{labels[attempt.state]}</h2>
-          <div className="mt-5 border border-gold/25 bg-gold/5 px-4 py-3.5 text-sm text-dark/75" aria-label="Stay summary">
-            <p className="leading-relaxed">
-              <span className="font-medium text-dark">{displayDate(attempt.quote.checkIn)} → {displayDate(attempt.quote.checkOut)}</span>
-              <span className="mx-2 text-gold" aria-hidden="true">·</span>
-              {attempt.quote.nights} {attempt.quote.nights === 1 ? 'night' : 'nights'}
-              <span className="mx-2 text-gold" aria-hidden="true">·</span>
-              {attempt.quote.guests} {attempt.quote.guests === 1 ? 'guest' : 'guests'}
-            </p>
-          </div>
+          <dl className="mt-5 grid grid-cols-2 gap-px overflow-hidden border border-gold/25 bg-gold/20 text-sm" aria-label="Stay summary">
+            <div className="bg-[#fbfaf7] px-4 py-4">
+              <dt className="text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-dark/45">Check-in</dt>
+              <dd className="mt-1.5 font-medium text-dark">{displayDate(attempt.quote.checkIn)}</dd>
+            </div>
+            <div className="bg-[#fbfaf7] px-4 py-4">
+              <dt className="text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-dark/45">Check-out</dt>
+              <dd className="mt-1.5 font-medium text-dark">{displayDate(attempt.quote.checkOut)}</dd>
+            </div>
+            <div className="bg-white px-4 py-4">
+              <dt className="text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-dark/45">Length of stay</dt>
+              <dd className="mt-1.5 font-medium text-dark">{attempt.quote.nights} {attempt.quote.nights === 1 ? 'night' : 'nights'}</dd>
+            </div>
+            <div className="bg-white px-4 py-4">
+              <dt className="text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-dark/45">Guests</dt>
+              <dd className="mt-1.5 font-medium text-dark">{attempt.quote.guests} {attempt.quote.guests === 1 ? 'guest' : 'guests'}</dd>
+            </div>
+          </dl>
           {attempt.state === 'quoted' ? <div className="mt-6 space-y-5"><p className="text-sm leading-relaxed">A pending booking is now visible in the staging dashboard. Review the total before continuing to the test payment.</p><button className={button} disabled={busy} onClick={() => void run('setup', { id: attempt.id })}>Continue to payment</button></div> : null}
           {attempt.state === 'ready' ? <div className="mt-6 space-y-5">
             <label className="block text-sm">Staging payment scenario<select className={field} disabled={busy || Boolean(pendingConfirmation)} value={outcome} onChange={event => setOutcome(event.target.value as Outcome)}>
