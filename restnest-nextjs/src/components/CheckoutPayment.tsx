@@ -143,7 +143,15 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
       <section className="border-2 border-dark/10 bg-white p-6 rounded-none md:p-8">
         {!attempt && savedId ? <div><h2 className="text-2xl font-light text-dark">Recover existing checkout</h2><p className="mt-4 text-sm text-dark/70">Your checkout reference is preserved. Check its status before starting another attempt.</p><button className="mt-5 text-sm underline underline-offset-4" disabled={busy} onClick={startOver}>Return to the property</button></div> : !attempt ? <div aria-live="polite"><h2 className="text-2xl font-light text-dark">Preparing your review</h2><p className="mt-4 text-sm leading-relaxed text-dark/70">We’re carrying over the dates, guests, and contact details you entered on the property page.</p>{!busy && <button className="mt-6 text-sm text-dark underline underline-offset-4" onClick={startOver}>Return to the property</button>}</div> : <div aria-live="polite">
           <h2 className="text-2xl font-light text-dark">{labels[attempt.state]}</h2>
-          <p className="mt-4 text-sm text-dark/70">{attempt.quote.checkIn} → {attempt.quote.checkOut} · {attempt.quote.nights} nights · {attempt.quote.guests} guests</p>
+          <div className="mt-5 border border-gold/25 bg-gold/5 px-4 py-3.5 text-sm text-dark/75" aria-label="Stay summary">
+            <p className="leading-relaxed">
+              <span className="font-medium text-dark">{displayDate(attempt.quote.checkIn)} → {displayDate(attempt.quote.checkOut)}</span>
+              <span className="mx-2 text-gold" aria-hidden="true">·</span>
+              {attempt.quote.nights} {attempt.quote.nights === 1 ? 'night' : 'nights'}
+              <span className="mx-2 text-gold" aria-hidden="true">·</span>
+              {attempt.quote.guests} {attempt.quote.guests === 1 ? 'guest' : 'guests'}
+            </p>
+          </div>
           {attempt.state === 'quoted' ? <div className="mt-6 space-y-5"><p className="text-sm leading-relaxed">A pending booking is now visible in the staging dashboard. Review the total before continuing to the test payment.</p><button className={button} disabled={busy} onClick={() => void run('setup', { id: attempt.id })}>Continue to payment</button></div> : null}
           {attempt.state === 'ready' ? <div className="mt-6 space-y-5">
             <label className="block text-sm">Staging payment scenario<select className={field} disabled={busy || Boolean(pendingConfirmation)} value={outcome} onChange={event => setOutcome(event.target.value as Outcome)}>
@@ -188,7 +196,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
         {savedId && (error || !attempt) ? <button disabled={busy} className={`${button} mt-5`} onClick={() => void run(`status?id=${encodeURIComponent(savedId)}`)}>Retry status of existing attempt</button> : null}
         {busy ? <p role="status" className="mt-4 text-sm text-dark/60">Please wait…</p> : null}
       </section>
-      <aside className="h-fit border border-gold/30 bg-gold/5 p-6 text-dark rounded-none md:p-8">
+      <aside className="h-fit self-start border border-gold/30 bg-gold/5 p-6 text-dark rounded-none md:sticky md:top-24 md:p-8">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-dark/70">Your stay</p><h2 className="mt-3 text-2xl font-light">{attempt?.quote.title ?? propertyTitle}</h2>
         {attempt ? <><dl className="mt-8 space-y-4 text-sm">{attempt.quote.components.map(component => <div key={component.title} className="flex justify-between gap-4"><dt className="text-dark/70">{component.title}</dt><dd>{money(component.cents)}</dd></div>)}</dl><div className="mt-6 flex justify-between gap-4 border-t border-gold/30 pt-6"><span>Total CAD</span><strong className="text-xl text-dark">{money(attempt.quote.totalCents)}</strong></div></> : <p className="mt-6 text-sm leading-relaxed text-dark/70">Your selected dates and guest details will appear here before payment.</p>}
         <p className="mt-8 border-t border-gold/20 pt-6 text-xs leading-relaxed text-dark/70">Staging only. Availability and pricing are calculated for the test flow; Hostaway and Stripe are not mutated.</p>
