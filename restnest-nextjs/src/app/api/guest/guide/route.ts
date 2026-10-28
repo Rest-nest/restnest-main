@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getVerifiedReservation } from '@/lib/guest-portal/hostaway'
+import { getListingGuestGuide, getVerifiedReservation, type HostawayListingGuide } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { guestGuideStore } from '@/lib/guest-portal/store'
 import { guestAccessPolicy } from '@/lib/guest-portal/policy'
@@ -15,6 +15,34 @@ interface GuideRecord {
   home_name?: string; city?: string; area_label?: string; sleeps?: number | null;
   check_in_time?: string | null; check_out_time?: string | null;
   parking?: string; sections?: unknown;
+}
+
+const firstText = (...values: Array<string | null | undefined>) => values.find(value => value?.trim())?.trim() ?? ''
+const displayHour = (hour: number | null, fallback?: string | null) => hour == null
+  ? fallback?.slice(0, 5) ?? null
+  : `${String(hour).padStart(2, '0')}:00`
+
+function hostawaySections(listing: HostawayListingGuide, sensitive: boolean) {
+  const candidates = [
+    { id: 'hostaway-overview', title: 'About your stay', instructions: listing.description },
+    { id: 'hostaway-house-rules', title: 'House rules', instructions: listing.houseRules },
+    ...(sensitive ? [
+      { id: 'hostaway-arrival', title: 'Access & arrival', instructions: listing.accessInstructions },
+      { id: 'hostaway-house-manual', title: 'House manual', instructions: listing.houseManual },
+      { id: 'hostaway-checkout', title: 'Checkout & cleaning', instructions: listing.cleaningInstruction },
+    ] : []),
+  ]
+  return candidates.filter((section): section is { id: string; title: string; instructions: string } => Boolean(section.instructions))
+}
+
+function mergedSections(listing: HostawayListingGuide, adminSections: Array<{ id: string; title: string; instructions: string }>, sensitive: boolean) {
+  const result = hostawaySections(listing, sensitive)
+  const titles = new Set(result.map(section => section.title.trim().toLowerCase()))
+  for (const section of adminSections) {
+    const title = section.title.trim().toLowerCase()
+    if (!titles.has(title)) { result.push(section); titles.add(title) }
+  }
+  return result
 }
 
 export async function GET(request: NextRequest) {
@@ -45,8 +73,11 @@ export async function GET(request: NextRequest) {
     )
 
     const db = guestGuideStore()
-    const { data: property, error: propertyError } = await db.from('properties')
-      .select('id,title,featured_image_url').eq('hostaway_listing_id', reservation.listingMapId).maybeSingle()
+    const [propertyResult, listing] = await Promise.all([
+      db.from('properties').select('id,title,city,max_guests,featured_image_url').eq('hostaway_listing_id', reservation.listingMapId).maybeSingle(),
+      getListingGuestGuide(reservation.listingMapId),
+    ])
+    const { data: property, error: propertyError } = propertyResult
     if (propertyError) throw propertyError
     if (!property) return NextResponse.json({ error: 'Guide unavailable for this booking.' }, { status: 404, headers: noStoreHeaders() })
 
@@ -57,17 +88,18 @@ export async function GET(request: NextRequest) {
       .select(guideColumns)
       .eq('property_id', property.id).maybeSingle().returns<GuideRecord>()
     if (guideError) throw guideError
-    if (!guide) return NextResponse.json({ error: 'Guide unavailable for this booking.' }, { status: 404, headers: noStoreHeaders() })
-    const sections = extended ? parseGuideSections(guide.sections) : []
-    if (!sections) throw new Error('Invalid guide sections')
+    const adminSections = extended ? parseGuideSections(guide?.sections ?? []) : []
+    if (!adminSections) throw new Error('Invalid guide sections')
+    const sections = mergedSections(listing, adminSections, sensitiveContentVisible)
 
     let areaName: string | null = null
     let recommendations: Array<{ category: string; title: string; description: string; url: string | null }> = []
-    if (guide.area_id) {
+    const areaId = guide?.area_id
+    if (areaId) {
       const [areaResult, recommendationResult] = await Promise.all([
-        db.from('guest_guide_areas').select('name').eq('id', guide.area_id).maybeSingle(),
+        db.from('guest_guide_areas').select('name').eq('id', areaId).maybeSingle(),
         db.from('guest_guide_recommendations').select('category,title,description,url')
-          .eq('area_id', guide.area_id).order('sort_order'),
+          .eq('area_id', areaId).order('sort_order'),
       ])
       if (areaResult.error) throw areaResult.error
       if (recommendationResult.error) throw recommendationResult.error
@@ -82,26 +114,26 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       guide: {
-        propertyName: extended && guide.home_name ? guide.home_name : property.title,
+        propertyName: firstText(listing.name, extended ? guide?.home_name : null, property.title),
         heroImageUrl: property.featured_image_url && /^https:\/\//i.test(property.featured_image_url) ? property.featured_image_url : null,
-        city: extended ? guide.city : null,
-        area: extended ? guide.area_label : null,
-        sleeps: extended ? guide.sleeps : null,
-        checkInTime: extended ? guide.check_in_time : null,
-        checkOutTime: extended ? guide.check_out_time : null,
-        parking: extended && sensitiveContentVisible ? guide.parking : '',
+        city: firstText(listing.city, extended ? guide?.city : null, property.city),
+        area: extended ? guide?.area_label ?? null : null,
+        sleeps: listing.personCapacity ?? (extended ? guide?.sleeps : null) ?? property.max_guests,
+        checkInTime: displayHour(listing.checkInTimeStart, extended ? guide?.check_in_time : null),
+        checkOutTime: displayHour(listing.checkOutTime, extended ? guide?.check_out_time : null),
+        parking: extended && sensitiveContentVisible ? guide?.parking ?? '' : '',
         sections,
         guestName: reservation.guestName ?? 'Guest',
         checkIn: reservation.arrivalDate ?? null,
         checkOut: reservation.departureDate ?? null,
         areaName,
-        address: sensitiveContentVisible ? guide.address : '',
-        checkInInstructions: sensitiveContentVisible ? guide.check_in_instructions : '',
-        checkOutInstructions: guide.check_out_instructions,
-        houseRules: guide.house_rules,
-        wifiName: sensitiveContentVisible ? guide.wifi_name : '',
-        wifiPassword: sensitiveContentVisible ? guide.wifi_password : '',
-        emergencyContact: guide.emergency_contact,
+        address: sensitiveContentVisible ? firstText(listing.address, listing.publicAddress, guide?.address) : '',
+        checkInInstructions: sensitiveContentVisible ? firstText(listing.accessInstructions, guide?.check_in_instructions) : '',
+        checkOutInstructions: firstText(listing.cleaningInstruction, guide?.check_out_instructions),
+        houseRules: firstText(listing.houseRules, guide?.house_rules),
+        wifiName: sensitiveContentVisible ? firstText(listing.wifiUsername, guide?.wifi_name) : '',
+        wifiPassword: sensitiveContentVisible ? firstText(listing.wifiPassword, guide?.wifi_password) : '',
+        emergencyContact: guide?.emergency_contact ?? '',
         recommendations,
       },
     }, { headers: noStoreHeaders() })

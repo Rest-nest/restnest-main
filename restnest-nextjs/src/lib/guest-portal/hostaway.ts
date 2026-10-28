@@ -83,6 +83,24 @@ export interface ListingFeeSetting {
   isQuantitySelectable?: number | boolean | null
 }
 
+export interface HostawayListingGuide {
+  name: string | null
+  city: string | null
+  personCapacity: number | null
+  address: string | null
+  publicAddress: string | null
+  description: string | null
+  accessInstructions: string | null
+  cleaningInstruction: string | null
+  houseManual: string | null
+  houseRules: string | null
+  wifiUsername: string | null
+  wifiPassword: string | null
+  doorSecurityCode: string | null
+  checkInTimeStart: number | null
+  checkOutTime: number | null
+}
+
 const HISTORY_STATUSES = new Set(['new', 'modified', 'cancelled'])
 let tokenCache: { value: string; expiresAt: number } | null = null
 const stagingEnabled = () => process.env.GUEST_PORTAL_STAGING_BOOKINGS === 'true'
@@ -307,9 +325,44 @@ export async function getHostawayReservations(afterId?: string): Promise<{ booki
 }
 
 export async function getListingArrivalHour(listingId: number): Promise<number | null> {
-  const listing = await hostawayGet<{ checkInTimeStart?: number | null }>(`listings/${listingId}`)
-  const hour = listing.checkInTimeStart
-  return Number.isInteger(hour) && hour! >= 0 && hour! <= 23 ? hour! : null
+  return (await getListingGuestGuide(listingId)).checkInTimeStart
+}
+
+const listingText = (value: unknown, limit = 8000) => typeof value === 'string' && value.trim()
+  ? value.trim().slice(0, limit)
+  : null
+const listingInteger = (value: unknown) => {
+  const parsed = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value
+  return Number.isSafeInteger(parsed) ? Number(parsed) : null
+}
+const listingHour = (value: unknown) => {
+  const hour = typeof value === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(value.trim())
+    ? Number(value.split(':')[0])
+    : listingInteger(value)
+  return hour != null && hour >= 0 && hour <= 23 ? hour : null
+}
+
+/** Read-only Hostaway listing content used by the RestNest stay guide. */
+export async function getListingGuestGuide(listingId: number): Promise<HostawayListingGuide> {
+  if (!Number.isSafeInteger(listingId) || listingId <= 0) throw new Error('Invalid Hostaway listing')
+  const listing = await hostawayGet<Record<string, unknown>>(`listings/${listingId}`)
+  return {
+    name: listingText(listing.name, 300),
+    city: listingText(listing.city, 200),
+    personCapacity: (() => { const value = listingInteger(listing.personCapacity); return value != null && value > 0 ? value : null })(),
+    address: listingText(listing.address, 1000),
+    publicAddress: listingText(listing.publicAddress, 1000),
+    description: listingText(listing.description),
+    accessInstructions: listingText(listing.specialInstruction) || listingText(listing.airbnbAccess),
+    cleaningInstruction: listingText(listing.cleaningInstruction),
+    houseManual: listingText(listing.houseManual),
+    houseRules: listingText(listing.houseRules),
+    wifiUsername: listingText(listing.wifiUsername, 500),
+    wifiPassword: listingText(listing.wifiPassword, 500),
+    doorSecurityCode: listingText(listing.doorSecurityCode, 500),
+    checkInTimeStart: listingHour(listing.checkInTimeStart),
+    checkOutTime: listingHour(listing.checkOutTime),
+  }
 }
 
 export async function getGuestCharges(reservationId: string): Promise<GuestCharge[]> {

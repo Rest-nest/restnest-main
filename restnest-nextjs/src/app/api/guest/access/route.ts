@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { doorCodeAvailableAt, reservationUtcHourToLocal } from '@/lib/guest-portal/access-window'
-import { getVerifiedReservation, getListingArrivalHour, reservationCheckoutAt } from '@/lib/guest-portal/hostaway'
+import { getVerifiedReservation, getListingGuestGuide, reservationCheckoutAt } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { guestAccessPolicy } from '@/lib/guest-portal/policy'
 
@@ -19,14 +19,16 @@ export async function GET(request: NextRequest) {
     if (reservation.status === 'inquiry' || reservation.status === 'cancelled') {
       return NextResponse.json({ error: 'Entry details are available after your booking is confirmed.' }, { status: 403, headers: noStoreHeaders() })
     }
-    if (!reservation.doorCode) return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
+    const listingAccess = reservation.listingMapId ? await getListingGuestGuide(reservation.listingMapId) : null
+    const doorCode = reservation.doorCode || listingAccess?.doorSecurityCode
+    if (!doorCode) return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
 
     let checkInHour = reservationUtcHourToLocal(reservation.arrivalDate, reservation.checkInTime)
     if (reservation.checkInTime != null && checkInHour == null) {
       return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
     }
     if (!Number.isInteger(checkInHour) && reservation.listingMapId) {
-      checkInHour = await getListingArrivalHour(reservation.listingMapId)
+      checkInHour = listingAccess?.checkInTimeStart ?? null
     }
     const policy = await guestAccessPolicy()
     const availableAt = doorCodeAvailableAt(reservation.arrivalDate, checkInHour, undefined, policy.door_hours)
@@ -40,8 +42,8 @@ export async function GET(request: NextRequest) {
     }
     return NextResponse.json({
       status: 'available',
-      code: reservation.doorCode,
-      instruction: reservation.doorCodeInstruction ?? null,
+      code: doorCode,
+      instruction: reservation.doorCodeInstruction || listingAccess?.accessInstructions || null,
     }, { headers: noStoreHeaders() })
   } catch {
     console.error('Guest arrival access lookup failed')
