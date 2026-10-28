@@ -11,7 +11,9 @@ export async function POST(request: NextRequest) {
     if (!session) return respond({ error: 'Please sign in again.' }, 401)
     const body = await request.json()
     const id = String(body.reservationId ?? '')
-    if (!/^[1-9]\d{0,11}$/.test(id)) return respond({ error: 'Invalid booking.' }, 400)
+    const hostawayId = /^[1-9]\d{0,11}$/.test(id)
+    const stagingId = process.env.GUEST_PORTAL_STAGING_BOOKINGS === 'true' && /^RN-STG-[A-F0-9]{10}$/.test(id)
+    if (!hostawayId && !stagingId) return respond({ error: 'Invalid booking.' }, 400)
     const db = guestPortalStore()
     const { data: account, error: accountError } = await db.from('guest_accounts').select('id').eq('email', session.email).maybeSingle()
     if (accountError) throw accountError
