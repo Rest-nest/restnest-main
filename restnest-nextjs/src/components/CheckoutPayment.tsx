@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import Image from 'next/image'
 import type { publicAttempt, Outcome } from '@/lib/checkout/domain'
 import { checkoutRequest, initializeCheckout, forgetMissingAttempt, storageGet, storageSet, storageRemove } from '@/lib/checkout/client'
 
@@ -25,7 +26,7 @@ function savedConfirmation(key: string): Confirmation | null {
 }
 
 /** Fictional outcomes exercise checkout without collecting cards or calling a payment provider. */
-export default function CheckoutPayment({ propertyId, propertyTitle }: { propertyId: string; propertyTitle: string }) {
+export default function CheckoutPayment({ propertyId, propertyTitle, propertyImageUrl }: { propertyId: string; propertyTitle: string; propertyImageUrl: string | null }) {
   const [attempt, setAttempt] = useState<Attempt | null>(null)
   const [outcome, setOutcome] = useState<Outcome>('success')
   const [busy, setBusy] = useState(true)
@@ -164,6 +165,9 @@ export default function CheckoutPayment({ propertyId, propertyTitle }: { propert
               </div>
               <span className="w-fit border border-gold/40 bg-gold/10 px-3 py-1.5 text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-gold">Test mode</span>
             </div>
+            {propertyImageUrl ? <div className="relative aspect-[16/7] w-full overflow-hidden border-b border-gold/20 bg-gold/10">
+              <Image src={propertyImageUrl} alt={`${attempt.quote.title} property`} fill sizes="(min-width: 768px) 55vw, 100vw" className="object-cover" />
+            </div> : null}
             <dl className="grid gap-px bg-gold/15 sm:grid-cols-2">
               <div className="bg-white/90 px-5 py-5 md:px-7"><dt className="text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-dark/45">Property</dt><dd className="mt-2 text-sm font-medium">{attempt.quote.title}</dd></div>
               <div className="bg-white/90 px-5 py-5 md:px-7"><dt className="text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-dark/45">Guests</dt><dd className="mt-2 text-sm font-medium">{attempt.quote.guests} {attempt.quote.guests === 1 ? 'guest' : 'guests'}</dd></div>
@@ -175,7 +179,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle }: { propert
               <div className="sm:text-right"><p className="text-xs text-dark/55">Balance remaining</p><p className="mt-1 text-xl font-semibold">{money(attempt.remainingCents)}</p></div>
             </div>
             <div className="border-t border-gold/20 bg-gold/5 px-5 py-4 text-xs leading-relaxed text-dark/65 md:px-7"><strong className="text-dark">Staging flow completed successfully.</strong> The booking is confirmed and paid in the staging dashboard. No live Hostaway reservation or Stripe charge was created.</div>
-            <div className="border-t border-gold/20 px-5 py-5 md:px-7"><Link className={`${button} inline-flex items-center justify-center`} href={`/guest?email=${encodeURIComponent(attempt.guest.email)}&reservation=${encodeURIComponent(testReference(attempt.reservationId))}`}>Open guest portal</Link></div>
+            <div className="border-t border-gold/20 px-5 py-5 md:px-7"><Link className={`${button} inline-flex items-center justify-center`} href={`/guest?email=${encodeURIComponent(attempt.guest.email)}&reservation=${encodeURIComponent(testReference(attempt.reservationId))}`}>View booking</Link></div>
           </div> : null}
           {attempt.state !== 'paid' ? <p className="mt-5 text-xs text-dark/50">Quote expires: {new Date(attempt.expiresAt).toLocaleTimeString()}</p> : null}
           <button className="mt-6 text-sm text-dark underline underline-offset-4" disabled={busy} onClick={startOver}>{attempt.state === 'paid' ? 'Create another test booking' : 'Edit stay details'}</button>

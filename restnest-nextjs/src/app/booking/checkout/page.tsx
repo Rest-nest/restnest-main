@@ -14,5 +14,5 @@ export default async function CheckoutPage({ searchParams }: { searchParams: Pro
   const { property: propertyId = 'mock-coastal-retreat' } = await searchParams
   const property = await checkoutProperty(propertyId).catch(() => null)
   if (!property) notFound()
-  return <main className="min-h-screen bg-white"><CheckoutPayment key={property.id} propertyId={property.id} propertyTitle={property.title} /></main>
+  return <main className="min-h-screen bg-white"><CheckoutPayment key={property.id} propertyId={property.id} propertyTitle={property.title} propertyImageUrl={property.coverImageUrl ?? null} /></main>
 }

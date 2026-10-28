@@ -7,10 +7,10 @@ export async function checkoutProperty(id: string): Promise<MockProperty> {
   if (id === DEMO_PROPERTY.id) return DEMO_PROPERTY
   if (!/^[a-f0-9-]{36}$/i.test(id)) throw new CheckoutError('Property unavailable.', 404)
   const { data, error } = await createServerClient().from('properties')
-    .select('id,title,price_per_night,max_guests,status,hidden,hostaway_connected,hostaway_listing_id,price_type')
+    .select('id,title,price_per_night,max_guests,status,hidden,hostaway_connected,hostaway_listing_id,price_type,featured_image_url')
     .eq('id', id).eq('status', 'Published').eq('hidden', false).eq('hostaway_connected', true).maybeSingle()
   if (error || !data || !data.hostaway_listing_id || data.price_type === 'inquire'
     || !Number.isFinite(data.price_per_night) || data.price_per_night <= 0) throw new CheckoutError('Property unavailable for this preview.', 404)
   return { id: data.id, title: data.title, nightlyRate: data.price_per_night, maxGuests: data.max_guests,
-    hostawayListingId: Number(data.hostaway_listing_id) }
+    hostawayListingId: Number(data.hostaway_listing_id), coverImageUrl: data.featured_image_url || null }
 }

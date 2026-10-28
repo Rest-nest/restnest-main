@@ -6,13 +6,13 @@ export class CheckoutError extends Error {
 }
 export type Selection = { propertyId: string; checkIn: string; checkOut: string; guests: number }
 export type GuestContact = { name: string; email: string; phone: string }
-export type MockProperty = { id: string; title: string; nightlyRate: number; maxGuests: number; hostawayListingId?: number | null }
+export type MockProperty = { id: string; title: string; nightlyRate: number; maxGuests: number; hostawayListingId?: number | null; coverImageUrl?: string | null }
 export type Quote = Selection & { title: string; nights: number; currency: 'CAD'; totalCents: number; components: { title: string; cents: number }[] }
 export type Outcome = 'success' | 'decline' | 'authentication' | 'timeout' | 'unavailable' | 'price-change'
 export type State = 'quoted' | 'ready' | 'requires_action' | 'pending' | 'paid' | 'failed'
 export type Attempt = { id: string; owner: string; fingerprint: string; quote: Quote; guest: GuestContact; property: MockProperty; createdAt: number; expiresAt: number; state: State; operationKey?: string; outcome?: Outcome; mockReservationId?: string; message?: string }
 
-export const DEMO_PROPERTY: MockProperty = { id: 'mock-coastal-retreat', title: 'Coastal Retreat · fictional test property', nightlyRate: 400, maxGuests: 8 }
+export const DEMO_PROPERTY: MockProperty = { id: 'mock-coastal-retreat', title: 'Coastal Retreat · fictional test property', nightlyRate: 400, maxGuests: 8, coverImageUrl: '/hero.avif' }
 export const RETENTION_MS = 24 * 60 * 60000
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const day = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value
