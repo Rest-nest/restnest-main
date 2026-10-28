@@ -127,9 +127,6 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
 
   return <div className="mx-auto max-w-6xl px-4 py-12 md:px-8 md:py-16">
     <Link href="/properties" className="text-sm text-dark/70 underline underline-offset-4 transition-colors hover:text-dark focus-visible:outline-dark focus-visible:outline-2 focus-visible:outline-offset-2">← Back to properties</Link>
-    <div className="mt-8 border border-gold/20 bg-gold/5 p-4 text-sm leading-relaxed text-dark md:p-6" role="note">
-      <strong>Staging checkout.</strong> This creates a test booking in the staging dashboard and updates its payment state. No live Hostaway reservation or Stripe charge is created.
-    </div>
     <p className="mt-10 text-xs uppercase tracking-[0.25em] text-gold">RestNest · staging checkout</p>
     <h1 className="mt-3 text-3xl font-light text-dark md:text-5xl">Your next stay, all in one place.</h1>
     <p className="mt-4 text-dark/70">{propertyTitle}</p>
