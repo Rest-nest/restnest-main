@@ -252,6 +252,7 @@ export default function PropertyBookingForm({
           name,
           email,
           phone,
+          returnUrl: window.location.pathname,
         }))
         trackBookingRedirect(propertyTitle, propertyId)
         window.location.assign(`/booking/checkout?property=${encodeURIComponent(propertyId)}`)
