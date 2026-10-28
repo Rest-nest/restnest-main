@@ -140,7 +140,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
       <section className="border-2 border-dark/10 bg-white p-6 rounded-none md:p-8">
         {!attempt && savedId ? <div><h2 className="text-2xl font-light text-dark">Recover existing checkout</h2><p className="mt-4 text-sm text-dark/70">Your checkout reference is preserved. Check its status before starting another attempt.</p><button className="mt-5 text-sm underline underline-offset-4" disabled={busy} onClick={startOver}>Return to the property</button></div> : !attempt ? <div aria-live="polite"><h2 className="text-2xl font-light text-dark">Preparing your review</h2><p className="mt-4 text-sm leading-relaxed text-dark/70">We’re carrying over the dates, guests, and contact details you entered on the property page.</p>{!busy && <button className="mt-6 text-sm text-dark underline underline-offset-4" onClick={startOver}>Return to the property</button>}</div> : <div aria-live="polite">
           <h2 className="text-2xl font-light text-dark">{labels[attempt.state]}</h2>
-          <dl className="mt-5 grid grid-cols-2 gap-px overflow-hidden border border-gold/25 bg-gold/20 text-sm" aria-label="Stay summary">
+          {attempt.state !== 'paid' ? <dl className="mt-5 grid grid-cols-2 gap-px overflow-hidden border border-gold/25 bg-gold/20 text-sm" aria-label="Stay summary">
             <div className="bg-[#fbfaf7] px-4 py-4">
               <dt className="text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-dark/45">Check-in</dt>
               <dd className="mt-1.5 font-medium text-dark">{displayDate(attempt.quote.checkIn)}</dd>
@@ -157,7 +157,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
               <dt className="text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-dark/45">Guests</dt>
               <dd className="mt-1.5 font-medium text-dark">{attempt.quote.guests} {attempt.quote.guests === 1 ? 'guest' : 'guests'}</dd>
             </div>
-          </dl>
+          </dl> : null}
           {attempt.state === 'quoted' ? <div className="mt-6 space-y-5"><p className="text-sm leading-relaxed">A pending booking is now visible in the staging dashboard. Review the total before continuing to the test payment.</p><button className={button} disabled={busy} onClick={() => void run('setup', { id: attempt.id })}>Continue to payment</button></div> : null}
           {attempt.state === 'ready' ? <div className="mt-6 space-y-5">
             <label className="block text-sm">Staging payment scenario<select className={field} disabled={busy || Boolean(pendingConfirmation)} value={outcome} onChange={event => setOutcome(event.target.value as Outcome)}>
@@ -183,10 +183,11 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
               <Image src={propertyImageUrl} alt={`${attempt.quote.title} property`} fill sizes="(min-width: 768px) 55vw, 100vw" className="object-cover" />
             </div> : null}
             <dl className="grid gap-px bg-gold/15 sm:grid-cols-2">
-              <div className="bg-white/90 px-5 py-5 md:px-7"><dt className="text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-dark/45">Property</dt><dd className="mt-2 text-sm font-medium">{attempt.quote.title}</dd></div>
-              <div className="bg-white/90 px-5 py-5 md:px-7"><dt className="text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-dark/45">Guests</dt><dd className="mt-2 text-sm font-medium">{attempt.quote.guests} {attempt.quote.guests === 1 ? 'guest' : 'guests'}</dd></div>
+              <div className="bg-white/90 px-5 py-5 sm:col-span-2 md:px-7"><dt className="text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-dark/45">Property</dt><dd className="mt-2 text-sm font-medium">{attempt.quote.title}</dd></div>
               <div className="bg-white/90 px-5 py-5 md:px-7"><dt className="text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-dark/45">Check-in</dt><dd className="mt-2 text-sm font-medium">{displayDate(attempt.quote.checkIn)}</dd></div>
               <div className="bg-white/90 px-5 py-5 md:px-7"><dt className="text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-dark/45">Check-out</dt><dd className="mt-2 text-sm font-medium">{displayDate(attempt.quote.checkOut)}</dd></div>
+              <div className="bg-white/90 px-5 py-5 md:px-7"><dt className="text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-dark/45">Length of stay</dt><dd className="mt-2 text-sm font-medium">{attempt.quote.nights} {attempt.quote.nights === 1 ? 'night' : 'nights'}</dd></div>
+              <div className="bg-white/90 px-5 py-5 md:px-7"><dt className="text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-dark/45">Guests</dt><dd className="mt-2 text-sm font-medium">{attempt.quote.guests} {attempt.quote.guests === 1 ? 'guest' : 'guests'}</dd></div>
             </dl>
             <div className="grid gap-4 border-t border-gold/20 px-5 py-6 sm:grid-cols-2 md:px-7">
               <div><p className="text-xs text-dark/55">Amount paid</p><p className="mt-1 text-xl font-semibold">{money(attempt.paidCents)}</p></div>

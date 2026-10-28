@@ -178,6 +178,23 @@
 .invoiceRow:last-child { border-bottom: 0; }
 .invoiceRow p:not(.eyebrow) { font-size: .75rem; color: var(--muted); margin: .5rem 0 0; }
 .invoiceRow h3 { font-size: 1.8rem; margin-bottom: .5rem; }
+.invoiceSummary { max-width: 900px; border: 1px solid var(--line); background: #fff; }
+.invoiceSummaryHeader { display: flex; align-items: start; justify-content: space-between; gap: 2rem; padding: 2rem; border-bottom: 1px solid var(--line); }
+.invoiceSummaryHeader h3 { margin: .65rem 0 0; font: 400 2rem/1.1 'Cormorant Garamond', serif; }
+.invoiceSummaryHeader > span { padding: .5rem .75rem; border: 1px solid var(--line); color: #806a4d; font-size: .66rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.invoiceStayDetails { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.invoiceStayDetails > div { display: grid; gap: .55rem; padding: 1.5rem 2rem; }
+.invoiceStayDetails > div + div { border-left: 1px solid var(--line); }
+.invoiceStayDetails span, .invoiceMoney span { color: var(--muted); font-size: .68rem; letter-spacing: .12em; text-transform: uppercase; }
+.invoiceStayDetails strong { font: 500 1.1rem/1.3 'Cormorant Garamond', serif; }
+.invoiceMoney { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.invoiceMoney > div { display: grid; gap: .65rem; padding: 1.5rem 2rem; }
+.invoiceMoney > div + div { border-left: 1px solid var(--line); }
+.invoiceMoney strong { font-size: 1.15rem; }
+.invoiceStatus { margin: 0; padding: 1.25rem 2rem; border-bottom: 1px solid var(--line); color: var(--muted); }
+.invoiceDocuments { display: flex; align-items: center; justify-content: space-between; gap: 2rem; padding: 2rem; }
+.invoiceDocuments p:not(.eyebrow) { max-width: 540px; margin: .6rem 0 0; color: var(--muted); font-size: .8rem; line-height: 1.7; }
+.invoiceActions { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
 .requestCard { border: 1px solid var(--line); padding: 1.5rem; margin: 1rem 0; font-size: .8rem; }
 .requestCard > div { display: flex; justify-content: space-between; gap: 1rem; }
 .requestCard > p { white-space: pre-line; overflow-wrap: anywhere; color: var(--muted); line-height: 1.8; }
@@ -203,6 +220,7 @@
   .offerGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .helpGrid { grid-template-columns: 1fr; }
   .invoiceRow { flex-wrap: wrap; gap: 1rem; }
+  .invoiceDocuments { align-items: start; flex-direction: column; }
 }
 @media (max-width: 480px) {
   .portalSection, .homeRewards, .demoStayGroups { margin-left: 1.5rem; margin-right: 1.5rem; }
@@ -210,6 +228,11 @@
   .homeRewards { flex-direction: column; align-items: start; padding: 1.5rem; gap: .8rem; }
   .invoiceList { padding: 0 1rem; }
   .invoiceRow { flex-direction: column; align-items: start; }
+  .invoiceSummaryHeader { align-items: start; flex-direction: column; padding: 1.5rem; }
+  .invoiceStayDetails, .invoiceMoney { grid-template-columns: 1fr; }
+  .invoiceStayDetails > div, .invoiceMoney > div { padding: 1.25rem 1.5rem; }
+  .invoiceStayDetails > div + div, .invoiceMoney > div + div { border-left: 0; border-top: 1px solid var(--line); }
+  .invoiceDocuments { padding: 1.5rem; }
 }
 @media print {
   :global(body):has(.printInvoice[open]) * { visibility: hidden; }

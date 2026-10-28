@@ -6,8 +6,26 @@ import styles from './guest.module.css'
 
 export type ExtraView = 'experiences' | 'help' | 'invoices'
 const money = (value: number, currency = 'CAD') => new Intl.NumberFormat('en-CA', { style: 'currency', currency }).format(value)
+const invoiceDate = (value: string | null | undefined) => value
+  ? new Intl.DateTimeFormat('en-CA', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value.slice(0, 10)}T12:00:00Z`))
+  : 'To be confirmed'
 
-export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPayments }: { view: ExtraView; demo: boolean; supportEnabled: boolean; paymentsEnabled: boolean; onPayments: () => void }) {
+interface InvoiceStay {
+  number: string
+  listingName: string
+  checkIn: string | null
+  checkOut: string | null
+}
+
+interface InvoicePayment {
+  currency: string
+  total: number | null
+  balance: number | null
+  paid?: number | null
+  paymentUrl?: string | null
+}
+
+export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, stay, payment, paymentLoading, paymentError, onPayments }: { view: ExtraView; demo: boolean; supportEnabled: boolean; paymentsEnabled: boolean; stay?: InvoiceStay | null; payment?: InvoicePayment | null; paymentLoading?: boolean; paymentError?: string; onPayments: () => void }) {
   const [offers, setOffers] = useState<PortalOffer[]>(demo ? demoOffers : [])
   const [requests, setRequests] = useState<PortalRequest[]>([])
   const [loading, setLoading] = useState(false)
@@ -72,6 +90,9 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPa
     finally { if (mounted.current) setLoading(false) }
   }
 
+  const stagingBooking = Boolean(stay?.number.startsWith('RN-STG-'))
+  const paidAmount = payment?.paid ?? (payment?.total != null && payment.balance != null ? payment.total - payment.balance : null)
+
   return <section className={styles.portalSection}>
     <p className={styles.eyebrow}>{view === 'experiences' ? 'Make more of your stay' : view === 'invoices' ? 'Your RestNest stays' : 'Your RestNest host'}</p>
     <h2>{view === 'experiences' ? 'A stay, made yours.' : view === 'invoices' ? 'Your invoices.' : 'We’re here for you.'}</h2>
@@ -116,7 +137,24 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPa
       <div><p className={styles.eyebrow}>{booking.number}</p><h3>{booking.listingName}</h3><p>{booking.checkIn} — {booking.checkOut}</p></div>
       <div><strong>{money(booking.total)}</strong><p>{booking.balance ? `${money(booking.balance)} remaining` : 'Paid in full'}</p></div>
       <button type="button" className={styles.signOut} onClick={() => setInvoice(booking)}>View booking summary</button>
-    </article>)}</div> : <div className={styles.information}><p>Your booking invoices, receipts and Hostaway add-ons are available with the payment details for the selected reservation.</p>{paymentsEnabled ? <button type="button" className={styles.signOut} onClick={onPayments}>Open payments & documents</button> : <p>Contact your host for your official documents.</p>}</div> : null}
+    </article>)}</div> : <article className={styles.invoiceSummary}>
+      <div className={styles.invoiceSummaryHeader}><div><p className={styles.eyebrow}>Reservation #{stay?.number ?? 'Unavailable'}</p><h3>{stay?.listingName ?? 'Your RestNest stay'}</h3></div><span>{stagingBooking ? 'Test booking' : 'Booking documents'}</span></div>
+      <div className={styles.invoiceStayDetails}>
+        <div><span>Check-in</span><strong>{invoiceDate(stay?.checkIn)}</strong></div>
+        <div><span>Check-out</span><strong>{invoiceDate(stay?.checkOut)}</strong></div>
+      </div>
+      {paymentLoading ? <p role="status" className={styles.invoiceStatus}>Loading payment details…</p> : null}
+      {paymentError ? <p role="alert" className={styles.error}>{paymentError}</p> : null}
+      {payment ? <div className={styles.invoiceMoney}>
+        <div><span>Total</span><strong>{payment.total == null ? 'Unavailable' : money(payment.total, payment.currency)}</strong></div>
+        <div><span>Paid</span><strong>{paidAmount == null ? 'Unavailable' : money(paidAmount, payment.currency)}</strong></div>
+        <div><span>Remaining</span><strong>{payment.balance == null ? 'Unavailable' : money(payment.balance, payment.currency)}</strong></div>
+      </div> : null}
+      <div className={styles.invoiceDocuments}>
+        <div><p className={styles.eyebrow}>Official documents</p><p>{stagingBooking ? 'Test booking — no official invoice or receipt is available.' : payment?.paymentUrl ? 'Your official Hostaway invoice, receipt and booking documents are available.' : 'No official invoice or receipt has been published for this reservation yet.'}</p></div>
+        <div className={styles.invoiceActions}>{paymentsEnabled ? <button type="button" className={styles.primaryAction} onClick={onPayments}>View payment details</button> : null}{!stagingBooking && payment?.paymentUrl ? <a className={styles.signOut} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">Open Hostaway documents <span aria-hidden="true">↗</span></a> : null}</div>
+      </div>
+    </article> : null}
 
     <dialog ref={requestDialog} className={styles.portalDialog} onCancel={() => setRequestOpen(false)} onClose={() => setRequestOpen(false)} aria-labelledby="request-title">
       <div className={styles.dialogHeader}><h3 id="request-title">{selectedOffer ? selectedOffer.title : 'A little help from your host'}</h3><button type="button" className={styles.signOut} disabled={loading} onClick={() => setRequestOpen(false)} aria-label="Close request">×</button></div>

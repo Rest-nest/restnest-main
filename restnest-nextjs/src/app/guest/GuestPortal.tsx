@@ -326,9 +326,9 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
     } finally { setGuideLoading(false) }
   }
 
-  async function openSection(view: 'payments' | 'history', cursor?: string, force = false) {
+  async function openSection(view: 'payments' | 'history', cursor?: string, force = false, destination: 'payments' | 'history' | 'invoices' = view) {
     const version = sessionVersion.current
-    setActiveView(view)
+    setActiveView(destination)
     setSectionError('')
     if (view === 'payments' && !paymentsAvailable) return
     if (step === 'demo') {
@@ -399,7 +399,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
 
   return (
     <main ref={pageStart} className={`${styles.page} ${step === 'stay' || step === 'demo' || step === 'account' ? styles.dashboard : ''}`}>
-      {step === 'stay' || step === 'demo' || step === 'account' ? <GuestAccountMenu name={stay?.guestName ?? accountName} busy={busy} onSignOut={signOut} onInvoices={step === 'stay' || step === 'demo' ? () => setActiveView('invoices') : undefined} onHistory={() => { void openSection('history') }} /> : null}
+      {step === 'stay' || step === 'demo' || step === 'account' ? <GuestAccountMenu name={stay?.guestName ?? accountName} busy={busy} onSignOut={signOut} onInvoices={step === 'stay' || step === 'demo' ? () => { void openSection('payments', undefined, false, 'invoices') } : undefined} onHistory={() => { void openSection('history') }} /> : null}
       <div className={styles.shell}>
         {step === 'account' ? <>
           <div className={styles.stayHeader}>
@@ -435,7 +435,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
               <button type="button" className={activeView === 'help' ? styles.activeNav : ''} onClick={() => setActiveView('help')} aria-current={activeView === 'help' ? 'page' : undefined}>Help</button>
             </nav>
             <div className={styles.workspaceContent}>
-            {activeView === 'invoices' || (activeView === 'experiences' && servicesAvailable) || activeView === 'help' ? <PortalExtras key={`${stay.number}-${step}`} view={activeView} demo={step === 'demo'} supportEnabled={process.env.NEXT_PUBLIC_GUEST_SUPPORT_ENABLED === 'true'} paymentsEnabled={step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true'} onPayments={() => { void openSection('payments') }} /> : null}
+            {activeView === 'invoices' || (activeView === 'experiences' && servicesAvailable) || activeView === 'help' ? <PortalExtras key={`${stay.number}-${step}`} view={activeView} demo={step === 'demo'} supportEnabled={process.env.NEXT_PUBLIC_GUEST_SUPPORT_ENABLED === 'true'} paymentsEnabled={step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true'} stay={stay} payment={payment} paymentLoading={sectionLoading} paymentError={activeView === 'invoices' ? sectionError : ''} onPayments={() => { void openSection('payments') }} /> : null}
             {activeView === 'stay' ? <section className={styles.stayCard} aria-label="Your reservation">
               <div className={styles.stayTop}>
                 {stay.listingImageUrl ? <img src={stay.listingImageUrl} alt="" aria-hidden="true" className={styles.stayImage} /> : null}
