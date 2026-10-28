@@ -17,14 +17,14 @@ type StaffRequest = PortalRequest & { guest_email: string; reservation_id: strin
 const field = 'w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#667085]';
 const secondary = 'rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm text-gray-800 shadow-sm hover:bg-gray-50 disabled:opacity-50';
 const sectionDescriptions: Record<GuestOperationsSection, string> = {
-  Today: 'An overview of stays and guest requests.',
-  Bookings: 'Review reservations, dates, and payment status.',
-  Homes: 'Manage property details, house guides, and shared local knowledge.',
-  Guests: 'View guests and their linked stays.',
-  Rewards: 'Manage the guest rewards workspace.',
-  Services: 'Manage experiences and stay extras.',
-  Support: 'Review and respond to guest requests.',
-  Settings: 'Set when guests can access stay details.',
+  Today: 'Hostaway-synchronized stays together with RestNest guest requests.',
+  Bookings: 'Review Hostaway-synchronized reservations, dates, and payment status.',
+  Homes: 'Review Hostaway listing details and manage RestNest guide fallbacks and local knowledge.',
+  Guests: 'Review guests imported from Hostaway reservations and their linked stays.',
+  Rewards: 'Manage RestNest rewards calculated from synchronized booking and payment status.',
+  Services: 'Manage RestNest experiences and stay extras.',
+  Support: 'Review requests submitted through the RestNest Guest Portal.',
+  Settings: 'Set RestNest Guest Portal access and content rules.',
 };
 const money = (value: number, currency = 'CAD') => new Intl.NumberFormat('en-CA', { style: 'currency', currency }).format(value);
 const additionalPreviewBookings: PortalBookingRow[] = [

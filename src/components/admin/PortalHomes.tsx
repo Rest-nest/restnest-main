@@ -6,6 +6,13 @@ import styles from './GuestPortalOperations.module.css';
 
 interface Home { id: string; title: string; city: string | null; max_guests: number }
 interface Area { id: string; name: string }
+interface HostawayHome {
+  propertyId: string; listingId: number; name: string | null; city: string | null; personCapacity: number | null;
+  address: string | null; publicAddress: string | null; description: string | null; accessInstructions: string | null;
+  cleaningInstruction: string | null; houseManual: string | null; houseRules: string | null;
+  wifiUsername: string | null; wifiPassword: string | null; checkInTimeStart: number | null; checkOutTime: number | null;
+  doorCodeConfigured: boolean;
+}
 interface Guide {
   property_id: string; area_id: string | null; home_name: string; city: string; area_label: string; sleeps: number | null;
   address: string; check_in_time: string | null; check_out_time: string | null; parking: string;
@@ -36,20 +43,52 @@ const previewSelections: Selection[] = [
 ];
 const field = 'mt-2 w-full rounded-lg border border-gray-300 bg-white p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#667085]';
 const secondary = 'rounded-lg border border-[#d0d5dd] px-4 py-2 text-sm hover:bg-[#f3f4f6] disabled:opacity-50';
+const hostawayApiOrigin = () => {
+  const configured = import.meta.env.VITE_GUEST_PORTAL_API_ORIGIN?.trim().replace(/\/$/, '');
+  if (configured) return configured;
+  if (window.location.hostname.startsWith('admin-staging.')) {
+    return `${window.location.protocol}//${window.location.hostname.replace(/^admin-staging\./, 'guest-staging.')}`;
+  }
+  if (['localhost', '127.0.0.1'].includes(window.location.hostname)) return 'http://localhost:3000';
+  return 'https://restnest.ca';
+};
+
+async function loadHostawayHomes(): Promise<HostawayHome[]> {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) throw new Error('Admin authentication required');
+  const response = await fetch(`${hostawayApiOrigin()}/api/admin/hostaway/homes`, {
+    headers: { Authorization: `Bearer ${session.access_token}` },
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('Hostaway homes unavailable');
+  const payload = await response.json() as { homes?: HostawayHome[] };
+  return payload.homes ?? [];
+}
+
+const hour = (value: number | null) => value == null ? null : `${String(value).padStart(2, '0')}:00`;
+const hostawaySections = (home?: HostawayHome): Array<[string, string]> => home ? [
+  ['About your stay', home.description],
+  ['Access & arrival', home.accessInstructions],
+  ['House manual', home.houseManual],
+  ['House rules', home.houseRules],
+  ['Checkout & cleaning', home.cleaningInstruction],
+].flatMap(([title, instructions]) => instructions ? [[title, instructions] as [string, string]] : []) : [];
 
 export function PortalHomes({ preview }: { preview: boolean }) {
   const collectionTop = useRef<HTMLDivElement>(null);
   const [homes, setHomes] = useState<Home[]>([]);
   const [guides, setGuides] = useState<Guide[]>([]);
+  const [hostawayHomes, setHostawayHomes] = useState<Record<string, HostawayHome>>({});
   const [areas, setAreas] = useState<Area[]>([]);
   const [selections, setSelections] = useState<Selection[]>([]);
   const [selected, setSelected] = useState<Home | null>(null);
   const [page, setPage] = useState(1);
   const [error, setError] = useState('');
+  const [hostawayError, setHostawayError] = useState('');
   const [loading, setLoading] = useState(false);
   const enabled = import.meta.env.VITE_ENABLE_GUEST_HOME_DETAILS === 'true';
   useEffect(() => {
-    setError(''); setSelected(null); setPage(1);
+    setError(''); setHostawayError(''); setSelected(null); setPage(1);
     if (preview) {
       setHomes(previewHomes); setAreas([{ id: 'kelowna', name: 'Kelowna' }, { id: 'whistler', name: 'Whistler' }]);
       setGuides(previewHomes.map(home => ({
@@ -64,7 +103,7 @@ export function PortalHomes({ preview }: { preview: boolean }) {
       })));
       setSelections(previewSelections); return;
     }
-    setHomes([]); setGuides([]); setAreas([]); setSelections([]);
+    setHomes([]); setGuides([]); setAreas([]); setSelections([]); setHostawayHomes({});
     if (!enabled) return;
     let cancelled = false;
     setLoading(true);
@@ -73,11 +112,13 @@ export function PortalHomes({ preview }: { preview: boolean }) {
       supabase.from('guest_property_guides').select(columns),
       supabase.from('guest_guide_areas').select('id,name').order('name'),
       supabase.from('guest_guide_recommendations').select('id,area_id,title,description,category,url,sort_order').order('sort_order'),
-    ]).then(([propertyResult, guideResult, areaResult, selectionResult]) => {
+      loadHostawayHomes().catch(() => { if (!cancelled) setHostawayError('Hostaway details could not be loaded. Local fallback values are shown.'); return []; }),
+    ]).then(([propertyResult, guideResult, areaResult, selectionResult, hostawayResult]) => {
       if (cancelled) return;
-      if ([propertyResult, guideResult, areaResult, selectionResult].some(result => result.error)) throw new Error('Load failed');
+      if (propertyResult.error || guideResult.error || areaResult.error || selectionResult.error) throw new Error('Load failed');
       setHomes(propertyResult.data ?? []); setAreas(areaResult.data ?? []); setSelections(selectionResult.data as Selection[] ?? []);
       setGuides((guideResult.data ?? []).map(item => ({ ...item, sections: parseGuideSections(item.sections) ?? [] })) as Guide[]);
+      setHostawayHomes(Object.fromEntries((hostawayResult as HostawayHome[]).map(item => [item.propertyId, item])));
     }).catch(() => { if (!cancelled) setError('Homes could not be loaded. Please refresh and try again.'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
@@ -127,10 +168,13 @@ export function PortalHomes({ preview }: { preview: boolean }) {
   return <section ref={collectionTop} className="scroll-mt-6 space-y-6">
     {loading ? <p role="status">Loading homes…</p> : null}
     {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+    {hostawayError ? <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{hostawayError}</p> : null}
     {!preview && !enabled ? <p className="restnest-card p-6 text-sm text-gray-500">Home editing is currently unavailable.</p> : null}
     <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">{visibleHomes.map(home => {
       const guide = guides.find(item => item.property_id === home.id) ?? emptyGuide(home);
-      return <article key={home.id} className="restnest-card p-6"><House size={22} className="mb-5 text-[#667085]" aria-hidden="true" /><p className="text-xs uppercase tracking-widest text-[#344054]">{guide.city || home.city || 'Location pending'} · Sleeps {guide.sleeps ?? home.max_guests}</p><h3 className="mt-3 font-serif text-2xl">{guide.home_name || home.title}</h3><dl className="my-5 space-y-3 text-sm"><div className="flex justify-between border-b border-gray-200 pb-3"><dt className="text-gray-500">Check-in</dt><dd>{guide.check_in_time?.slice(0, 5) || 'Not set'}</dd></div><div className="flex justify-between"><dt className="text-gray-500">Checkout</dt><dd>{guide.check_out_time?.slice(0, 5) || 'Not set'}</dd></div></dl><p className="mb-5 text-xs text-gray-500">{guide.sections.length} guide sections · {selections.filter(item => item.area_id === guide.area_id).length} local selections</p><button type="button" className={secondary} aria-label={`Edit home & guide: ${home.title}`} onClick={() => setSelected(home)}>Edit home & guide</button></article>;
+      const hostaway = hostawayHomes[home.id];
+      const sections = hostawaySections(hostaway).length + guide.sections.length;
+      return <article key={home.id} className="restnest-card p-6"><div className="mb-5 flex items-center justify-between gap-3"><House size={22} className="text-[#667085]" aria-hidden="true" />{hostaway ? <span className="rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700">Hostaway connected</span> : null}</div><p className="text-xs uppercase tracking-widest text-[#344054]">{hostaway?.city || guide.city || home.city || 'Location pending'} · Sleeps {hostaway?.personCapacity ?? guide.sleeps ?? home.max_guests}</p><h3 className="mt-3 font-serif text-2xl">{hostaway?.name || guide.home_name || home.title}</h3><dl className="my-5 space-y-3 text-sm"><div className="flex justify-between border-b border-gray-200 pb-3"><dt className="text-gray-500">Check-in</dt><dd>{hour(hostaway?.checkInTimeStart ?? null) || guide.check_in_time?.slice(0, 5) || 'Not set'}</dd></div><div className="flex justify-between"><dt className="text-gray-500">Checkout</dt><dd>{hour(hostaway?.checkOutTime ?? null) || guide.check_out_time?.slice(0, 5) || 'Not set'}</dd></div></dl><p className="mb-5 text-xs text-gray-500">{sections} guide sections · {selections.filter(item => item.area_id === guide.area_id).length} local selections</p><button type="button" className={secondary} aria-label={`Edit home & guide: ${home.title}`} onClick={() => setSelected(home)}>Edit home & guide</button></article>;
     })}</div>
     {homes.length > 0 ? <div className={styles.pagination}>
       <p className={styles.paginationSummary}>Showing <strong>{pageStart + 1}–{Math.min(pageStart + pageSize, homes.length)}</strong> of <strong>{homes.length}</strong> homes</p>
@@ -140,12 +184,12 @@ export function PortalHomes({ preview }: { preview: boolean }) {
         <button type="button" disabled={currentPage === pageCount} onClick={() => goToPage(currentPage + 1)}>Next</button>
       </nav>
     </div> : null}
-    {selected ? <HomeGuideEditor key={selected.id} home={selected} guide={guides.find(item => item.property_id === selected.id) ?? emptyGuide(selected)} areas={areas} selections={selections} preview={preview} onClose={() => setSelected(null)} onSave={saveGuide} onSelectionSave={saveSelection} onAreaAdd={addArea} /> : null}
+    {selected ? <HomeGuideEditor key={selected.id} home={selected} guide={guides.find(item => item.property_id === selected.id) ?? emptyGuide(selected)} hostaway={hostawayHomes[selected.id]} areas={areas} selections={selections} preview={preview} onClose={() => setSelected(null)} onSave={saveGuide} onSelectionSave={saveSelection} onAreaAdd={addArea} /> : null}
   </section>;
 }
 
-function HomeGuideEditor({ home, guide, areas, selections, preview, onClose, onSave, onSelectionSave, onAreaAdd }: {
-  home: Home; guide: Guide; areas: Area[]; selections: Selection[]; preview: boolean;
+function HomeGuideEditor({ home, guide, hostaway, areas, selections, preview, onClose, onSave, onSelectionSave, onAreaAdd }: {
+  home: Home; guide: Guide; hostaway?: HostawayHome; areas: Area[]; selections: Selection[]; preview: boolean;
   onClose: () => void; onSave: (guide: Guide) => Promise<void>;
   onSelectionSave: (selection: Selection) => Promise<void>; onAreaAdd: (name: string) => Promise<Area>;
 }) {
@@ -185,8 +229,9 @@ function HomeGuideEditor({ home, guide, areas, selections, preview, onClose, onS
   }
   return <dialog ref={dialog} className={styles.bookingDialog} aria-labelledby="home-guide-title" onCancel={event => { if (busy) event.preventDefault(); else onClose(); }}>
     <header className="mb-6 flex justify-between gap-4"><div><p className="text-xs uppercase tracking-widest text-[#344054]">{home.title}</p><h2 id="home-guide-title" className="mt-2 font-serif text-3xl">Edit home & guide</h2></div><button type="button" className={secondary} disabled={busy} aria-label="Close home editor" onClick={onClose}><X size={18} /></button></header>
+    {hostaway ? <section className="mb-7 rounded-xl border border-emerald-200 bg-emerald-50/40 p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-emerald-700">Hostaway source</p><h3 className="mt-2 font-serif text-2xl">{hostaway.name || home.title}</h3></div><span className="text-xs text-emerald-700">Listing #{hostaway.listingId}</span></div><p className="mt-3 text-sm leading-6 text-gray-600">These values are read directly from Hostaway. Edit them in Hostaway; the local fields below are used only when a Hostaway value is empty.</p><dl className="mt-5 grid gap-4 text-sm sm:grid-cols-2"><div><dt className="text-gray-500">Location</dt><dd>{hostaway.city || 'Not set in Hostaway'}</dd></div><div><dt className="text-gray-500">Sleeps</dt><dd>{hostaway.personCapacity ?? 'Not set in Hostaway'}</dd></div><div><dt className="text-gray-500">Check-in</dt><dd>{hour(hostaway.checkInTimeStart) || 'Not set in Hostaway'}</dd></div><div><dt className="text-gray-500">Checkout</dt><dd>{hour(hostaway.checkOutTime) || 'Not set in Hostaway'}</dd></div><div className="sm:col-span-2"><dt className="text-gray-500">Address</dt><dd>{hostaway.address || hostaway.publicAddress || 'Not set in Hostaway'}</dd></div><div><dt className="text-gray-500">Wi-Fi network</dt><dd>{hostaway.wifiUsername || 'Not set in Hostaway'}</dd></div><div><dt className="text-gray-500">Wi-Fi password</dt><dd>{hostaway.wifiPassword ? 'Configured in Hostaway' : 'Not set in Hostaway'}</dd></div><div><dt className="text-gray-500">Door access</dt><dd>{hostaway.doorCodeConfigured ? 'Configured in Hostaway' : 'Not set in Hostaway'}</dd></div></dl>{hostawaySections(hostaway).length ? <div className="mt-5 space-y-3">{hostawaySections(hostaway).map(([title, instructions]) => <details key={title} className="rounded-lg border border-emerald-100 bg-white p-3"><summary className="cursor-pointer text-sm font-medium">{title}</summary><p className="mt-3 whitespace-pre-line text-sm leading-6 text-gray-600">{instructions}</p></details>)}</div> : <p className="mt-5 text-sm text-gray-500">No guide instructions are set in Hostaway.</p>}</section> : <p className="mb-7 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">This property is not currently returning listing details from Hostaway.</p>}
     <form id="home-form" onSubmit={saveHome} className="space-y-7">
-      <fieldset disabled={busy} className="space-y-5"><legend className="mb-4 font-serif text-2xl">Home details</legend><div className="grid gap-5 sm:grid-cols-2">
+      <fieldset disabled={busy} className="space-y-5"><legend className="mb-4 font-serif text-2xl">Local fallback details</legend><p className="text-sm leading-6 text-gray-500">Use these fields only for information that is missing from Hostaway.</p><div className="grid gap-5 sm:grid-cols-2">
         <label className="text-sm">Home name<input required maxLength={120} className={field} value={draft.home_name} onChange={event => setDraft({ ...draft, home_name: event.target.value })} /></label>
         <label className="text-sm">City<input maxLength={120} className={field} value={draft.city} onChange={event => setDraft({ ...draft, city: event.target.value })} /></label>
         <label className="text-sm">Area<input maxLength={120} className={field} value={draft.area_label} onChange={event => setDraft({ ...draft, area_label: event.target.value })} /></label>
