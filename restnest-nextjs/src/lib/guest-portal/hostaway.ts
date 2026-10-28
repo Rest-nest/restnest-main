@@ -101,6 +101,21 @@ export interface HostawayListingGuide {
   checkOutTime: number | null
 }
 
+export interface HostawayAdminListing {
+  id: number
+  name: string
+  address: string | null
+  city: string | null
+  state: string | null
+  countryCode: string | null
+  zipcode: string | null
+  bedrooms: number | null
+  bathrooms: number | null
+  maxGuests: number | null
+  propertyTypeId: number | null
+  status: string | null
+}
+
 const HISTORY_STATUSES = new Set(['new', 'modified', 'cancelled'])
 let tokenCache: { value: string; expiresAt: number } | null = null
 const stagingEnabled = () => process.env.GUEST_PORTAL_STAGING_BOOKINGS === 'true'
@@ -340,6 +355,34 @@ const listingHour = (value: unknown) => {
     ? Number(value.split(':')[0])
     : listingInteger(value)
   return hour != null && hour >= 0 && hour <= 23 ? hour : null
+}
+
+/**
+ * Read-only listing inventory for the Admin Dashboard.
+ * Hostaway credentials remain in this server runtime and are never returned.
+ */
+export async function getHostawayAdminListings(): Promise<HostawayAdminListing[]> {
+  const listings = await hostawayGet<Array<Record<string, unknown>>>('listings?limit=100&offset=0')
+  return listings.flatMap(listing => {
+    const id = listingInteger(listing.id)
+    const name = listingText(listing.name, 300)
+    if (id == null || id <= 0 || !name) return []
+
+    return [{
+      id,
+      name,
+      address: listingText(listing.address, 1000),
+      city: listingText(listing.city, 200),
+      state: listingText(listing.state, 200),
+      countryCode: listingText(listing.countryCode, 20),
+      zipcode: listingText(listing.zipcode, 40),
+      bedrooms: listingInteger(listing.bedroomsNumber ?? listing.bedrooms),
+      bathrooms: listingInteger(listing.bathroomsNumber ?? listing.bathrooms),
+      maxGuests: listingInteger(listing.personCapacity ?? listing.maxGuests),
+      propertyTypeId: listingInteger(listing.propertyTypeId),
+      status: listingText(listing.status, 100),
+    }]
+  })
 }
 
 /** Read-only Hostaway listing content used by the RestNest stay guide. */
