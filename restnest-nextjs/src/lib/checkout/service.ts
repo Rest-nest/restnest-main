@@ -27,7 +27,7 @@ export class CheckoutService {
     const id = hash(`${owner}:quote:${key}`)
     const restored = this.lifecycle ? await this.lifecycle.load(id, owner) : null
     return this.store.transaction(async data => {
-      if (!data.attempts[id] && restored) data.attempts[id] = restored
+      if (restored) data.attempts[id] = restored
       if (data.attempts[id]) {
         const previous = owned(data.attempts[id], owner, this.clock())
         if (previous.fingerprint !== fingerprint) throw new CheckoutError('Use a new operation key for a different selection.', 409)

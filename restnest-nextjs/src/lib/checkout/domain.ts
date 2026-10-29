@@ -10,7 +10,7 @@ export type MockProperty = { id: string; title: string; nightlyRate: number; max
 export type Quote = Selection & { title: string; nights: number; currency: 'CAD'; totalCents: number; components: { title: string; cents: number }[] }
 export type Outcome = 'success' | 'decline' | 'authentication' | 'timeout' | 'unavailable' | 'price-change'
 export type State = 'quoted' | 'ready' | 'requires_action' | 'pending' | 'paid' | 'failed'
-export type Attempt = { id: string; owner: string; fingerprint: string; quote: Quote; guest: GuestContact; property: MockProperty; createdAt: number; expiresAt: number; state: State; operationKey?: string; outcome?: Outcome; mockReservationId?: string; message?: string }
+export type Attempt = { id: string; owner: string; fingerprint: string; quote: Quote; guest: GuestContact; property: MockProperty; createdAt: number; expiresAt: number; state: State; operationKey?: string; outcome?: Outcome; mockReservationId?: string; message?: string; paymentProvider?: 'simulation' | 'stripe_test'; stripePaymentIntentId?: string; stripePaymentStatus?: string; stripeLastEventId?: string }
 
 export const DEMO_PROPERTY: MockProperty = { id: 'mock-coastal-retreat', title: 'Coastal Retreat · fictional test property', nightlyRate: 400, maxGuests: 8, coverImageUrl: '/hero.avif' }
 export const RETENTION_MS = 24 * 60 * 60000
@@ -106,7 +106,8 @@ export function authenticate(attempt: Attempt, action: 'complete' | 'cancel') {
 
 export function publicAttempt(attempt: Attempt) {
   return { id: attempt.id, quote: attempt.quote, state: attempt.state, expiresAt: attempt.expiresAt,
-    simulation: true as const, reservationId: attempt.mockReservationId, message: attempt.message,
+    simulation: attempt.paymentProvider !== 'stripe_test', paymentProvider: attempt.paymentProvider,
+    reservationId: attempt.mockReservationId, message: attempt.message,
     guest: attempt.guest,
     paidCents: attempt.state === 'paid' ? attempt.quote.totalCents : 0,
     remainingCents: attempt.state === 'paid' ? 0 : attempt.quote.totalCents }

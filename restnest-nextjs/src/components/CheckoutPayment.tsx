@@ -3,40 +3,27 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
-import type { publicAttempt, Outcome } from '@/lib/checkout/domain'
+import type { publicAttempt } from '@/lib/checkout/domain'
 import { checkoutRequest, initializeCheckout, forgetMissingAttempt, storageGet, storageSet, storageRemove } from '@/lib/checkout/client'
+import StripeTestPayment from '@/components/StripeTestPayment'
 
 type Attempt = ReturnType<typeof publicAttempt>
 const money = (cents: number) => new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(cents / 100)
-const field = 'mt-2 min-h-12 w-full border-2 border-dark/20 bg-white px-4 py-3 text-sm text-dark transition-colors hover:border-gold/50 focus:border-gold focus:outline-none focus:ring-2 focus:ring-dark rounded-none'
 const button = 'min-h-12 border border-gold bg-gold px-6 py-4 text-sm font-semibold uppercase tracking-wide text-white transition-colors hover:bg-gold/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-50 rounded-none'
-const labels = { quoted: 'Review your quote', ready: 'Ready for test payment', requires_action: 'Bank verification', pending: 'Confirming payment', paid: 'Booking confirmed', failed: 'Payment not completed' }
+const labels = { quoted: 'Review your quote', ready: 'Secure test payment', requires_action: 'Verify test payment', pending: 'Confirming test payment', paid: 'Booking confirmed', failed: 'Payment not completed' }
 
 const displayDate = (value: string) => new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`))
 const testReference = (value?: string) => value ?? 'RN-STG-PENDING'
 
-type Confirmation = { id: string; operationKey: string; outcome: Outcome; acceptedCents: number }
 const api = (action: string, body?: Record<string, unknown>) => checkoutRequest<Attempt>(action, body)
 
-function savedConfirmation(key: string): Confirmation | null {
-  try {
-    const value = JSON.parse(storageGet(key) ?? 'null')
-    return value && typeof value.id === 'string' && typeof value.operationKey === 'string' && typeof value.outcome === 'string' && Number.isInteger(value.acceptedCents) ? value : null
-  } catch { return null }
-}
-
-/** Fictional outcomes exercise checkout without collecting cards or calling a payment provider. */
 export default function CheckoutPayment({ propertyId, propertyTitle, propertyImageUrl }: { propertyId: string; propertyTitle: string; propertyImageUrl: string | null }) {
   const [attempt, setAttempt] = useState<Attempt | null>(null)
-  const [outcome, setOutcome] = useState<Outcome>('success')
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
-  const [operation, setOperation] = useState('')
   const [savedId, setSavedId] = useState<string | null>(null)
-  const [pendingConfirmation, setPendingConfirmation] = useState<Confirmation | null>(null)
   const [returnUrl, setReturnUrl] = useState('/properties')
   const referenceKey = `checkout-preview:${propertyId}`
-  const confirmationKey = `${referenceKey}:confirmation`
   const quoteOperationKey = `${referenceKey}:quote-operation`
   const prefillKey = `restnest-staging-checkout-prefill:${propertyId}`
   const activeStep = !attempt || attempt.state === 'quoted' ? 0 : 1
@@ -46,19 +33,14 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
     let prefill: { checkIn?: string; checkOut?: string; guests?: number; name?: string; email?: string; phone?: string; returnUrl?: string } = {}
     try { prefill = JSON.parse(sessionStorage.getItem(prefillKey) || '{}') } catch { /* Missing prefill is handled below. */ }
     if (prefill.returnUrl?.startsWith('/properties/')) setReturnUrl(prefill.returnUrl)
-    setOperation(crypto.randomUUID())
     const saved = storageGet(referenceKey)
-    const storedConfirmation = savedConfirmation(confirmationKey)
-    const pending = storedConfirmation?.id === saved ? storedConfirmation : null
-    setPendingConfirmation(pending)
-    if (pending) { setOperation(pending.operationKey); setOutcome(pending.outcome) }
     if (saved) {
       setSavedId(saved)
       setBusy(true)
       api(`status?id=${encodeURIComponent(saved)}`).then(value => { if (active) setAttempt(value) }).catch(reason => {
         if (!active) return
         setError(reason instanceof Error ? reason.message : 'Could not restore checkout.')
-        if (forgetMissingAttempt(reason)) { storageRemove(referenceKey); storageRemove(confirmationKey); setSavedId(null); setPendingConfirmation(null) }
+        if (forgetMissingAttempt(reason)) { storageRemove(referenceKey); setSavedId(null) }
       }).finally(() => { if (active) setBusy(false) })
     } else {
       const validPrefill = Boolean(prefill.checkIn && prefill.checkOut && Number.isInteger(prefill.guests) && prefill.name && prefill.email && prefill.phone)
@@ -94,7 +76,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
       }
     }
     return () => { active = false }
-  }, [propertyId, prefillKey, referenceKey, confirmationKey, quoteOperationKey])
+  }, [propertyId, prefillKey, referenceKey, quoteOperationKey])
 
   async function run(action: string, body?: Record<string, unknown>) {
     if (busy) return
@@ -102,25 +84,19 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
     setError('')
     try {
       if (action === 'quote') await initializeCheckout()
-      if (action === 'confirm' && body?.operationKey) {
-        const pending = body as Confirmation
-        setPendingConfirmation(pending)
-        storageSet(confirmationKey, JSON.stringify(pending))
-      }
       const next = await api(action, body)
       setAttempt(next)
       setSavedId(next.id)
       storageSet(referenceKey, next.id)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Something went wrong. Check the existing attempt before retrying.')
-      if (forgetMissingAttempt(reason)) { storageRemove(referenceKey); storageRemove(confirmationKey); setSavedId(null); setAttempt(null); setPendingConfirmation(null) }
+      if (forgetMissingAttempt(reason)) { storageRemove(referenceKey); setSavedId(null); setAttempt(null) }
     }
     finally { setBusy(false) }
   }
 
   function startOver() {
     storageRemove(referenceKey)
-    storageRemove(confirmationKey)
     storageRemove(quoteOperationKey)
     window.location.assign(returnUrl)
   }
@@ -159,16 +135,11 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
             </div>
           </dl> : null}
           {attempt.state === 'quoted' ? <div className="mt-6 space-y-5"><p className="text-sm leading-relaxed">A pending booking is now visible in the staging dashboard. Review the total before continuing to the test payment.</p><button className={button} disabled={busy} onClick={() => void run('setup', { id: attempt.id })}>Continue to payment</button></div> : null}
-          {attempt.state === 'ready' ? <div className="mt-6 space-y-5">
-            <label className="block text-sm">Staging payment scenario<select className={field} disabled={busy || Boolean(pendingConfirmation)} value={outcome} onChange={event => setOutcome(event.target.value as Outcome)}>
-              <option value="success">Payment succeeds</option><option value="decline">Card declined</option><option value="authentication">Bank verification required</option><option value="timeout">Response timeout, then reconcile</option><option value="unavailable">Dates became unavailable</option><option value="price-change">Price changed before confirmation</option>
-            </select></label>
-            <p className="text-sm leading-relaxed text-dark/70">This staging step reproduces the final states without collecting card details. The live adapter will later use Hostaway and its connected Stripe account.</p>
-            <button className={button} disabled={busy} onClick={() => void run('confirm', pendingConfirmation ?? { id: attempt.id, operationKey: operation, outcome, acceptedCents: attempt.quote.totalCents })}>{pendingConfirmation ? 'Retry same payment' : 'Complete test payment'} · {money(attempt.quote.totalCents)}</button>
+          {['ready', 'requires_action', 'pending'].includes(attempt.state) ? <div className="mt-6 space-y-5">
+            <p className="text-sm leading-relaxed text-dark/70">Complete this payment securely with Stripe Sandbox. Test card details are handled by Stripe and are never stored by RestNest.</p>
+            <StripeTestPayment attempt={attempt} onAttempt={setAttempt} />
           </div> : null}
-          {attempt.state === 'requires_action' ? <div className="mt-6 space-y-4"><p className="text-sm">This is a fictional bank verification step. No bank or Stripe request is made.</p><div className="flex flex-wrap gap-3"><button disabled={busy} className={button} onClick={() => void run('confirm', { id: attempt.id, authentication: 'complete' })}>Complete test verification</button><button disabled={busy} className="min-h-12 border border-gold px-6 py-4 text-sm font-medium text-dark transition-colors hover:bg-gold/10 focus-visible:outline-dark focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50 rounded-none" onClick={() => void run('confirm', { id: attempt.id, authentication: 'cancel' })}>Cancel verification</button></div></div> : null}
           {attempt.message ? <p className="mt-6 border border-gold/20 bg-gold/5 p-4 text-sm leading-relaxed">{attempt.message}</p> : null}
-          {attempt.state === 'pending' ? <button disabled={busy} className={`${button} mt-5`} onClick={() => void run(`status?id=${attempt.id}`)}>Check existing attempt</button> : null}
           {attempt.state === 'paid' ? <div className="mt-7 overflow-hidden border border-gold/30 bg-[#fbfaf7] text-dark">
             <div className="flex flex-col gap-5 border-b border-gold/20 px-5 py-6 sm:flex-row sm:items-center sm:justify-between md:px-7">
               <div className="flex items-center gap-4">
@@ -193,7 +164,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
               <div><p className="text-xs text-dark/55">Amount paid</p><p className="mt-1 text-xl font-semibold">{money(attempt.paidCents)}</p></div>
               <div className="sm:text-right"><p className="text-xs text-dark/55">Balance remaining</p><p className="mt-1 text-xl font-semibold">{money(attempt.remainingCents)}</p></div>
             </div>
-            <div className="border-t border-gold/20 bg-gold/5 px-5 py-4 text-xs leading-relaxed text-dark/65 md:px-7"><strong className="text-dark">Staging flow completed successfully.</strong> The booking is confirmed and paid in the staging dashboard. No live Hostaway reservation or Stripe charge was created.</div>
+            <div className="border-t border-gold/20 bg-gold/5 px-5 py-4 text-xs leading-relaxed text-dark/65 md:px-7"><strong className="text-dark">Stripe Sandbox payment completed.</strong> The booking is confirmed and paid in the staging dashboard. No live Hostaway reservation was created.</div>
             <div className="border-t border-gold/20 px-5 py-5 md:px-7"><Link className={`${button} inline-flex items-center justify-center`} href={`/guest?email=${encodeURIComponent(attempt.guest.email)}&reservation=${encodeURIComponent(testReference(attempt.reservationId))}`}>View booking</Link></div>
           </div> : null}
           {attempt.state !== 'paid' ? <p className="mt-5 text-xs text-dark/50">Quote expires: {new Date(attempt.expiresAt).toLocaleTimeString()}</p> : null}
@@ -206,7 +177,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
       <aside className="h-fit self-start border border-gold/30 bg-gold/5 p-6 text-dark rounded-none md:sticky md:top-6 md:p-8">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-dark/70">Your stay</p><h2 className="mt-3 text-2xl font-light">{attempt?.quote.title ?? propertyTitle}</h2>
         {attempt ? <><dl className="mt-8 space-y-4 text-sm">{attempt.quote.components.map(component => <div key={component.title} className="flex justify-between gap-4"><dt className="text-dark/70">{component.title}</dt><dd>{money(component.cents)}</dd></div>)}</dl><div className="mt-6 flex justify-between gap-4 border-t border-gold/30 pt-6"><span>Total CAD</span><strong className="text-xl text-dark">{money(attempt.quote.totalCents)}</strong></div></> : <p className="mt-6 text-sm leading-relaxed text-dark/70">Your selected dates and guest details will appear here before payment.</p>}
-        <p className="mt-8 border-t border-gold/20 pt-6 text-xs leading-relaxed text-dark/70">Staging only. Availability and pricing are calculated for the test flow; Hostaway and Stripe are not mutated.</p>
+        <p className="mt-8 border-t border-gold/20 pt-6 text-xs leading-relaxed text-dark/70">Staging only. Stripe runs in test mode and Hostaway remains read-only.</p>
       </aside>
     </div>
   </div>

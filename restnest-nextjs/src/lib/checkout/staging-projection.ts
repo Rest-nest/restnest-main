@@ -39,8 +39,10 @@ async function ensureBooking(attempt: Attempt) {
   const taxes = attempt.quote.components[2]?.cents ?? 0
   const paid = attempt.state === 'paid'
   const failed = attempt.state === 'failed'
+  const stripeTest = attempt.paymentProvider === 'stripe_test'
   const details = failed ? `Staging checkout stopped: ${attempt.message || attempt.outcome || 'payment failed'}`
-    : paid ? 'Staging checkout completed. No live Hostaway reservation or Stripe charge was created.'
+    : paid && stripeTest ? 'Stripe sandbox payment completed. No live Hostaway reservation was created.'
+      : paid ? 'Staging checkout completed. No live Hostaway reservation or Stripe charge was created.'
       : 'Staging checkout created. Payment simulation is pending.'
   const booking = {
     guest_id: guestResult.data.id,
@@ -58,7 +60,7 @@ async function ensureBooking(attempt: Attempt) {
     total_price: attempt.quote.totalCents / 100,
     currency: attempt.quote.currency,
     payment_status: paid ? 'paid' : 'pending',
-    payment_method: paid ? 'staging_simulation' : null,
+    payment_method: paid ? (stripeTest ? 'stripe_test' : 'staging_simulation') : null,
     payment_date: paid ? new Date().toISOString() : null,
     deposit_amount: paid ? attempt.quote.totalCents / 100 : 0,
     deposit_paid: paid,
@@ -83,6 +85,13 @@ export class StagingCheckoutProjection {
     return (data?.attempt as Attempt | undefined) ?? null
   }
 
+  async loadById(id: string): Promise<Attempt | null> {
+    const { data, error } = await guestGuideStore().from('staging_checkout_attempts')
+      .select('attempt').eq('id', id).maybeSingle()
+    if (error) throw error
+    return (data?.attempt as Attempt | undefined) ?? null
+  }
+
   async save(attempt: Attempt) {
     const bookingId = await ensureBooking(attempt)
     const reference = attempt.mockReservationId || referenceFor(attempt.id)
@@ -94,6 +103,9 @@ export class StagingCheckoutProjection {
       booking_id: bookingId,
       guest_email: attempt.guest.email,
       state: attempt.state,
+      stripe_payment_intent_id: attempt.stripePaymentIntentId ?? null,
+      stripe_payment_status: attempt.stripePaymentStatus ?? null,
+      stripe_last_event_id: attempt.stripeLastEventId ?? null,
       expires_at: new Date(attempt.expiresAt).toISOString(),
       attempt,
       updated_at: new Date().toISOString(),

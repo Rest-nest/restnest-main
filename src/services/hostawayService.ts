@@ -21,13 +21,17 @@ interface ListingsResponse {
 }
 
 function guestApiOrigin() {
+  if (
+    typeof window !== 'undefined'
+    && window.location.hostname === 'admin-staging.95.217.57.161.sslip.io'
+  ) {
+    return '/guest-api'
+  }
+
   const configured = import.meta.env.VITE_GUEST_PORTAL_API_ORIGIN?.trim().replace(/\/$/, '')
   if (configured) return configured
 
   if (typeof window !== 'undefined') {
-    if (window.location.hostname === 'admin-staging.95.217.57.161.sslip.io') {
-      return 'https://guest-staging.95.217.57.161.sslip.io'
-    }
     if (['localhost', '127.0.0.1'].includes(window.location.hostname)) {
       return 'http://localhost:3000'
     }
@@ -46,12 +50,17 @@ export async function getListings(): Promise<HostawayListing[]> {
     throw new Error('Please sign in as an administrator to load Hostaway listings.')
   }
 
-  const response = await fetch(`${guestApiOrigin()}/api/admin/hostaway/listings`, {
-    headers: {
-      Authorization: `Bearer ${session.access_token}`,
-    },
-    cache: 'no-store',
-  })
+  let response: Response
+  try {
+    response = await fetch(`${guestApiOrigin()}/api/admin/hostaway/listings`, {
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Error('Unable to reach the secure Hostaway service. Please refresh and try again.')
+  }
   const payload = await response.json().catch(() => ({})) as ListingsResponse
   if (!response.ok) {
     throw new Error(payload.error || 'Failed to load Hostaway listings.')
