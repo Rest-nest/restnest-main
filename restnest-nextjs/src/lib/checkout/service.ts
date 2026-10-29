@@ -1,14 +1,16 @@
-import { hash, selection, guestContact, mockQuote, owned, prepare, confirm, reconcile, authenticate, publicAttempt, CheckoutError, type Attempt, type MockProperty, type Outcome } from './domain.ts'
+import { hash, selection, guestContact, mockQuote, owned, prepare, confirm, reconcile, authenticate, publicAttempt, CheckoutError, type Attempt, type MockProperty, type Outcome, type Quote, type Selection } from './domain.ts'
 import { MockCheckoutStore, limit } from './store.ts'
 
 type CheckoutLifecycle = { load(id: string, owner: string): Promise<Attempt | null>; save(attempt: Attempt): Promise<void> }
+type CheckoutPricing = (input: Selection, property: MockProperty) => Quote | Promise<Quote>
 
 export class CheckoutService {
   private store: MockCheckoutStore
   private property: (id: string) => Promise<MockProperty>
   private lifecycle?: CheckoutLifecycle
+  private pricing: CheckoutPricing
   private clock: () => number
-  constructor(store: MockCheckoutStore, property: (id: string) => Promise<MockProperty>, clock = Date.now, lifecycle?: CheckoutLifecycle) { this.store = store; this.property = property; this.clock = clock; this.lifecycle = lifecycle }
+  constructor(store: MockCheckoutStore, property: (id: string) => Promise<MockProperty>, clock = Date.now, lifecycle?: CheckoutLifecycle, pricing: CheckoutPricing = mockQuote) { this.store = store; this.property = property; this.clock = clock; this.lifecycle = lifecycle; this.pricing = pricing }
 
   private async consume(owner: string, action: 'quote' | 'updates', maximum: number) {
     // Commit accounting separately so a later validation error cannot roll it back.
@@ -22,7 +24,7 @@ export class CheckoutService {
     const key = String(body.operationKey ?? '')
     if (!/^[a-zA-Z0-9-]{16,80}$/.test(key)) throw new CheckoutError('Invalid operation key.')
     const property = await this.property(input.propertyId)
-    const quote = mockQuote(input, property)
+    const quote = await this.pricing(input, property)
     const fingerprint = hash(JSON.stringify({ input, guest }))
     const id = hash(`${owner}:quote:${key}`)
     const restored = this.lifecycle ? await this.lifecycle.load(id, owner) : null

@@ -12,7 +12,16 @@ import { normalizeFinancials } from './financials.ts'
 // Keep calendar, quote age and durable cleanup tests independent of the execution date.
 test.mock.method(Date, 'now', () => Date.parse('2027-03-01T12:00:00Z'))
 
-const input = { propertyId: DEMO_PROPERTY.id, checkIn: '2027-04-01', checkOut: '2027-04-04', guests: 2, operationKey: 'quote-operation-0001' }
+const input = {
+  propertyId: DEMO_PROPERTY.id,
+  checkIn: '2027-04-01',
+  checkOut: '2027-04-04',
+  guests: 2,
+  operationKey: 'quote-operation-0001',
+  name: 'Test Guest',
+  email: 'guest@example.com',
+  phone: '+15555550123',
+}
 const attempt = () => ({ id: 'a'.repeat(64), owner: 'owner', fingerprint: 'fingerprint', quote: mockQuote(input, DEMO_PROPERTY), createdAt: Date.now(), expiresAt: Date.now() + 60000, state: 'quoted' })
 
 test('only explicit staging mode with the write switch and a safe origin is enabled', () => {
@@ -27,10 +36,11 @@ test('calendar validity, past dates, excessive length and occupancy are rejected
   assert.throws(() => mockQuote({ ...input, guests: 9 }, DEMO_PROPERTY))
 })
 
-test('server calculation ignores client amounts and includes all simulated components in cents', () => {
+test('server calculation ignores client amounts and does not invent fees or taxes', () => {
   const valid = selection({ ...input, totalCents: 1, nightlyRate: 1 })
   const quote = mockQuote(valid, DEMO_PROPERTY)
-  assert.equal(quote.totalCents, 156600)
+  assert.equal(quote.totalCents, 120000)
+  assert.deepEqual(quote.components.map(({ kind }) => kind), ['accommodation'])
   assert.equal(quote.totalCents, quote.components.reduce((sum, c) => sum + c.cents, 0))
 })
 

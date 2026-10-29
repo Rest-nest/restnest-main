@@ -7,7 +7,9 @@ export class CheckoutError extends Error {
 export type Selection = { propertyId: string; checkIn: string; checkOut: string; guests: number }
 export type GuestContact = { name: string; email: string; phone: string }
 export type MockProperty = { id: string; title: string; nightlyRate: number; maxGuests: number; hostawayListingId?: number | null; coverImageUrl?: string | null }
-export type Quote = Selection & { title: string; nights: number; currency: 'CAD'; totalCents: number; components: { title: string; cents: number }[] }
+export type QuoteComponentKind = 'accommodation' | 'cleaning' | 'tax' | 'fee' | 'discount' | 'other'
+export type QuoteComponent = { title: string; cents: number; kind: QuoteComponentKind; name?: string }
+export type Quote = Selection & { title: string; nights: number; currency: 'CAD'; totalCents: number; components: QuoteComponent[] }
 export type Outcome = 'success' | 'decline' | 'authentication' | 'timeout' | 'unavailable' | 'price-change'
 export type State = 'quoted' | 'ready' | 'requires_action' | 'pending' | 'paid' | 'failed'
 export type Attempt = { id: string; owner: string; fingerprint: string; quote: Quote; guest: GuestContact; property: MockProperty; createdAt: number; expiresAt: number; state: State; operationKey?: string; outcome?: Outcome; mockReservationId?: string; message?: string; paymentProvider?: 'simulation' | 'stripe_test'; stripePaymentIntentId?: string; stripePaymentStatus?: string; stripeLastEventId?: string }
@@ -44,10 +46,8 @@ export function mockQuote(input: Selection, property: MockProperty): Quote {
   if (input.propertyId !== property.id || input.guests > property.maxGuests) throw new CheckoutError('This property cannot accommodate this selection.')
   const nights = (Date.parse(input.checkOut) - Date.parse(input.checkIn)) / 86400000
   const accommodation = Math.round(property.nightlyRate * 100) * nights
-  const cleaning = 15000
-  const tax = Math.round((accommodation + cleaning) * 0.16)
-  return { ...input, title: property.title, nights, currency: 'CAD', totalCents: accommodation + cleaning + tax,
-    components: [{ title: 'Accommodation', cents: accommodation }, { title: 'Cleaning fee', cents: cleaning }, { title: 'Taxes (16%)', cents: tax }] }
+  return { ...input, title: property.title, nights, currency: 'CAD', totalCents: accommodation,
+    components: [{ title: 'Accommodation', cents: accommodation, kind: 'accommodation' }] }
 }
 
 export function owned(attempt: Attempt | undefined, owner: string, now = Date.now()): Attempt {

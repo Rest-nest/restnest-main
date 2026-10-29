@@ -7,6 +7,7 @@ import { CheckoutService } from './service.ts'
 import { MockCheckoutStore } from './store.ts'
 import { checkoutProperty } from './property.ts'
 import { StagingCheckoutProjection } from './staging-projection'
+import { hostawayQuote } from './hostaway'
 
 const cookie = 'restnest_mock_checkout'
 const headers = { 'Cache-Control': 'no-store', Pragma: 'no-cache' }
@@ -28,7 +29,7 @@ export async function bootstrapCheckout(request: NextRequest) {
   return response
 }
 
-/** No external provider mutations exist in this handler, regardless of environment settings. */
+/** Hostaway is read only here; the only external mutation is Stripe test mode after explicit payment. */
 export async function checkoutHandler(request: NextRequest, action: 'quote' | 'setup' | 'confirm' | 'status') {
   const session = request.cookies.get(cookie)?.value
   try {
@@ -44,7 +45,7 @@ export async function checkoutHandler(request: NextRequest, action: 'quote' | 's
       try { body = JSON.parse(text) as Record<string, unknown> } catch { throw new CheckoutError('Invalid request.') }
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new CheckoutError('Invalid request.')
     }
-    const service = new CheckoutService(new MockCheckoutStore(), checkoutProperty, Date.now, new StagingCheckoutProjection())
+    const service = new CheckoutService(new MockCheckoutStore(), checkoutProperty, Date.now, new StagingCheckoutProjection(), hostawayQuote)
     const result = action === 'quote' ? await service.quote(hash(session), body)
       : await service.update(hash(session), String(action === 'status' ? request.nextUrl.searchParams.get('id') ?? '' : body.id ?? ''), action, body)
     const response = NextResponse.json(result, { headers })

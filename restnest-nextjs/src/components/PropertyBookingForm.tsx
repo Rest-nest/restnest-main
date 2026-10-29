@@ -30,7 +30,6 @@ export default function PropertyBookingForm({
   maxGuests,
   priceType,
 }: PropertyBookingFormProps) {
-  if (priceType === 'inquire') return null
   const [mobileBookingOpen, setMobileBookingOpen] = useState(false)
   const [bookingStep, setBookingStep] = useState(1)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
@@ -46,6 +45,7 @@ export default function PropertyBookingForm({
   const [guestPhone, setGuestPhone] = useState('')
   const [hostawayPricePerNight, setHostawayPricePerNight] = useState(defaultPrice || 0)
   const [priceBreakdown, setPriceBreakdown] = useState<PriceBreakdown | null>(null)
+  const [pricingError, setPricingError] = useState<string | null>(null)
   const [isDesktopViewport, setIsDesktopViewport] = useState(false)
   const [stagingCheckoutEnabled, setStagingCheckoutEnabled] = useState(false)
   const bookingFormRef = useRef<HTMLFormElement | null>(null)
@@ -74,7 +74,7 @@ export default function PropertyBookingForm({
     return diffDays > 0 ? diffDays : 0
   }, [checkInDate, checkOutDate])
 
-  const fallbackTotalPrice = nights > 0 && defaultPrice ? defaultPrice * nights : 0
+  const fallbackTotalPrice = !isHostawayBooking && nights > 0 && defaultPrice ? defaultPrice * nights : 0
   const displayPrice = priceBreakdown?.totalPrice ?? fallbackTotalPrice
   const displayCurrency = priceBreakdown?.currency || 'CAD'
 
@@ -105,6 +105,7 @@ export default function PropertyBookingForm({
   useEffect(() => {
     if (!isHostawayBooking || !hostawayListingNumber || !checkInDate || !checkOutDate || nights <= 0) {
       setPriceBreakdown(null)
+      setPricingError(null)
       setPriceLoading(false)
       return
     }
@@ -114,12 +115,13 @@ export default function PropertyBookingForm({
     const fetchPricing = async () => {
       try {
         setPriceLoading(true)
+        setPriceBreakdown(null)
+        setPricingError(null)
         const pricing = await getPriceCalculation(
           hostawayListingNumber,
           formatDateLocal(checkInDate),
           formatDateLocal(checkOutDate),
-          guests,
-          hostawayPricePerNight || defaultPrice || 0
+          guests
         )
 
         if (!cancelled) {
@@ -129,6 +131,11 @@ export default function PropertyBookingForm({
         if (!cancelled) {
           console.error('Error fetching Hostaway pricing:', error)
           setPriceBreakdown(null)
+          setPricingError(
+            error instanceof Error
+              ? error.message
+              : 'Hostaway could not calculate this stay. Please choose different dates or try again.'
+          )
         }
       } finally {
         if (!cancelled) {
@@ -142,7 +149,7 @@ export default function PropertyBookingForm({
     return () => {
       cancelled = true
     }
-  }, [checkInDate, checkOutDate, defaultPrice, guests, hostawayListingNumber, hostawayPricePerNight, isHostawayBooking, nights])
+  }, [checkInDate, checkOutDate, guests, hostawayListingNumber, isHostawayBooking, nights])
 
   const getMinCheckOutDate = () => {
     if (!checkInDate) return today
@@ -153,7 +160,12 @@ export default function PropertyBookingForm({
 
   const canProceedToNextStep = () => {
     if (bookingStep === 1) {
-      return Boolean(checkInDate && checkOutDate && nights > 0 && (!isHostawayBooking || (!priceLoading && !calendarRefreshing)))
+      return Boolean(
+        checkInDate
+        && checkOutDate
+        && nights > 0
+        && (!isHostawayBooking || (!priceLoading && !calendarRefreshing && priceBreakdown && !pricingError))
+      )
     }
     return true
   }
@@ -168,6 +180,7 @@ export default function PropertyBookingForm({
     setGuestPhone('')
     setBookingStep(1)
     setPriceBreakdown(null)
+    setPricingError(null)
     setHostawayPricePerNight(defaultPrice || 0)
     setErrorMessage(null)
   }
@@ -240,6 +253,10 @@ export default function PropertyBookingForm({
       }
 
       if (isHostawayBooking && hostawayListingNumber) {
+        if (!priceBreakdown || pricingError) {
+          throw new Error('A valid Hostaway price is required before continuing to payment.')
+        }
+
         if (!phone) {
           throw new Error('Please enter your phone number to continue to checkout.')
         }
@@ -443,22 +460,21 @@ export default function PropertyBookingForm({
 
                 {priceBreakdown && (
                   <div className="mt-3 space-y-2 border-t border-gold/20 pt-3 text-sm text-dark/75">
-                    <div className="flex justify-between">
-                      <span>{displayCurrency === 'CAD' ? 'CA$' : '$'}{(priceBreakdown.pricePerNight || defaultPrice || 0).toLocaleString('en-US')} × {nights} night{nights > 1 ? 's' : ''}</span>
-                      <span>{displayCurrency === 'CAD' ? 'CA$' : '$'}{priceBreakdown.basePrice.toLocaleString('en-US')}</span>
-                    </div>
-                    {priceBreakdown.cleaningFee > 0 && (
-                      <div className="flex justify-between">
-                        <span>Cleaning fee</span>
-                        <span>{displayCurrency === 'CAD' ? 'CA$' : '$'}{priceBreakdown.cleaningFee.toLocaleString('en-US')}</span>
+                    {priceBreakdown.components.map((component, index) => (
+                      <div key={`${component.name || component.title}-${index}`} className="flex justify-between gap-4">
+                        <span>{component.title}</span>
+                        <span className="shrink-0">
+                          {displayCurrency === 'CAD' ? 'CA$' : '$'}
+                          {component.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
                       </div>
-                    )}
-                    {priceBreakdown.taxAmount > 0 && (
-                      <div className="flex justify-between">
-                        <span>Taxes</span>
-                        <span>{displayCurrency === 'CAD' ? 'CA$' : '$'}{priceBreakdown.taxAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                      </div>
-                    )}
+                    ))}
+                  </div>
+                )}
+
+                {pricingError && (
+                  <div className="mt-3 border border-red-200 bg-red-50 px-4 py-3 text-sm leading-relaxed text-red-700" role="alert">
+                    {pricingError}
                   </div>
                 )}
               </div>
@@ -539,7 +555,7 @@ export default function PropertyBookingForm({
                   </span>
                 </div>
                 {isHostawayBooking && (
-                  <p className="text-xs text-dark/50 text-right mt-1">Taxes and fees reflect Hostaway pricing when available.</p>
+                  <p className="text-xs text-dark/50 text-right mt-1">Total calculated directly by Hostaway.</p>
                 )}
               </div>
 
@@ -659,6 +675,8 @@ export default function PropertyBookingForm({
       </div>
     </div>
   )
+
+  if (priceType === 'inquire') return null
 
   return (
     <>

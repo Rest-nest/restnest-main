@@ -1,5 +1,5 @@
 import 'server-only'
-import { CheckoutError, type Attempt } from './domain'
+import { CheckoutError, type Attempt, type QuoteComponentKind } from './domain'
 import { guestGuideStore, guestPortalStore } from '@/lib/guest-portal/store'
 
 const referenceFor = (id: string) => `RN-STG-${id.slice(0, 10).toUpperCase()}`
@@ -34,9 +34,12 @@ async function ensureBooking(attempt: Attempt) {
   if (guestResult.error || !guestResult.data?.id) throw guestResult.error || new Error('Staging guest could not be saved')
 
   const mappedPropertyId = await propertyIdFor(attempt)
-  const accommodation = attempt.quote.components[0]?.cents ?? 0
-  const cleaning = attempt.quote.components[1]?.cents ?? 0
-  const taxes = attempt.quote.components[2]?.cents ?? 0
+  const componentTotal = (...kinds: QuoteComponentKind[]) => attempt.quote.components
+    .filter((component) => kinds.includes(component.kind))
+    .reduce((total, component) => total + component.cents, 0)
+  const accommodation = componentTotal('accommodation')
+  const cleaning = componentTotal('cleaning')
+  const taxes = componentTotal('tax')
   const paid = attempt.state === 'paid'
   const failed = attempt.state === 'failed'
   const stripeTest = attempt.paymentProvider === 'stripe_test'
