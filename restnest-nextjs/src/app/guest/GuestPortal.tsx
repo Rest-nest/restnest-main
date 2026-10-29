@@ -412,9 +412,9 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
             {sectionLoading ? <p role="status">Loading booking history…</p> : null}
             {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
             {bookings?.length === 0 ? <p>No bookings found for this email.</p> : null}
-            {bookings?.map((booking) => <article key={booking.number} className={styles.historyItem}>
-              <div><p className={styles.eyebrow}>{booking.current ? 'Verified booking' : 'RestNest stay'}</p><h3>{booking.listingName}</h3><p>{formatDate(booking.checkIn)} – {formatDate(booking.checkOut)}</p></div>
-              <span>#{booking.number}{booking.status === 'cancelled' ? ' · Cancelled' : ''}</span>{booking.status !== 'cancelled' ? <button type="button" className={styles.signOut} disabled={busy} onClick={() => { void selectBooking(booking.number) }}>Open stay</button> : null}
+            {bookings?.map((booking) => <article key={booking.number} className={styles.bookingRow}>
+              <div className={styles.bookingSummary}><span className={styles.bookingBadge}>{booking.status === 'cancelled' ? 'Cancelled' : booking.current ? 'Verified booking' : 'RestNest stay'}</span><h3>{booking.listingName}</h3><p>{formatDate(booking.checkIn)} – {formatDate(booking.checkOut)}</p></div>
+              <div className={styles.bookingReference}><span>Reservation number</span><strong>#{booking.number}</strong></div>{booking.status !== 'cancelled' ? <button type="button" className={`${styles.signOut} ${styles.bookingAction}`} disabled={busy} onClick={() => { void selectBooking(booking.number) }} aria-label={`Open stay at ${booking.listingName}, reservation ${booking.number}`}>Open stay <span aria-hidden="true">→</span></button> : null}
             </article>)}
             {historyCursor ? <button type="button" className={styles.signOut} disabled={sectionLoading} onClick={() => openSection('history', historyCursor)}>Load more stays</button> : null}
           </section>
@@ -494,9 +494,9 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
               {sectionLoading ? <p role="status">Loading booking history…</p> : null}
               {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
               {bookings?.length === 0 ? <p>No bookings found for this email.</p> : null}
-              {bookings?.map((booking) => <article key={booking.number} className={styles.historyItem}>
-                <div><p className={styles.eyebrow}>{booking.current ? 'Verified booking' : 'Previous or upcoming stay'}</p><h3>{booking.listingName}</h3><p>{formatDate(booking.checkIn)} – {formatDate(booking.checkOut)}</p></div>
-                <span>#{booking.number}{booking.status === 'cancelled' ? ' · Cancelled' : ''}</span>{booking.status !== 'cancelled' ? <button type="button" className={styles.signOut} disabled={busy} onClick={() => { void selectBooking(booking.number) }}>Open stay</button> : null}
+              {bookings?.map((booking) => <article key={booking.number} className={styles.bookingRow}>
+                <div className={styles.bookingSummary}><span className={styles.bookingBadge}>{booking.status === 'cancelled' ? 'Cancelled' : booking.current ? 'Verified booking' : 'RestNest stay'}</span><h3>{booking.listingName}</h3><p>{formatDate(booking.checkIn)} – {formatDate(booking.checkOut)}</p></div>
+                <div className={styles.bookingReference}><span>Reservation number</span><strong>#{booking.number}</strong></div>{booking.status !== 'cancelled' ? <button type="button" className={`${styles.signOut} ${styles.bookingAction}`} disabled={busy} onClick={() => { void selectBooking(booking.number) }} aria-label={`Open stay at ${booking.listingName}, reservation ${booking.number}`}>Open stay <span aria-hidden="true">→</span></button> : null}
               </article>)}
               {historyCursor ? <button type="button" className={styles.signOut} disabled={sectionLoading} onClick={() => openSection('history', historyCursor)}>Load more stays</button> : null}
             </section> : null}
