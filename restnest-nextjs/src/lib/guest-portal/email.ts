@@ -17,7 +17,7 @@ export function guestCodeEmail(code: string): { text: string; html: string } {
 <div style="display:none!important;visibility:hidden;opacity:0;height:0;width:0;overflow:hidden;color:transparent;">Your private RestNest sign-in code expires in 10 minutes.</div>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f7f6f3;"><tr><td align="center" style="padding:32px 16px 40px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;">
-<tr><td style="padding:0 0 22px;text-align:center;"><span style="display:inline-block;vertical-align:middle;border:1px solid #a88f6c;width:34px;height:34px;line-height:34px;text-align:center;color:#927959;font-family:Georgia,serif;font-size:21px;">R</span><span style="display:inline-block;vertical-align:middle;padding-left:11px;color:#273039;font-family:Georgia,serif;font-size:23px;letter-spacing:.02em;">RestNest</span></td></tr>
+<tr><td style="padding:0 0 22px;text-align:center;"><img src="https://guest-staging.95.217.57.161.sslip.io/assets/Restnest-gold.svg" alt="RestNest logo" width="49" height="49" style="display:inline-block;vertical-align:middle;width:49px;height:49px;border:0;"><span style="display:inline-block;vertical-align:middle;padding-left:11px;color:#273039;font-family:Georgia,serif;font-size:23px;letter-spacing:.02em;">RestNest</span></td></tr>
 <tr><td style="background:#ffffff;border:1px solid #e7e2da;border-top:3px solid #a88f6c;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr><td style="padding:42px 44px 36px;">
 <p style="margin:0 0 13px;color:#927959;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">Private guest access</p>

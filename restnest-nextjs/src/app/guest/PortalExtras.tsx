@@ -1,6 +1,7 @@
 'use client'
 
 import { FormEvent, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { demoBookings, demoOffers, PortalOffer, PortalRequest, supportTopics } from '@/lib/guest-portal/catalog'
 import styles from './guest.module.css'
 
@@ -94,13 +95,14 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, stay
 
   const stagingBooking = Boolean(stay?.number.startsWith('RN-STG-'))
   const paidAmount = payment?.paid ?? (payment?.total != null && payment.balance != null ? payment.total - payment.balance : null)
+  const stayEnded = view === 'experiences' && error === 'Stay access has ended.'
 
   return <section className={styles.portalSection}>
     <p className={styles.eyebrow}>{view === 'experiences' ? 'Make more of your stay' : view === 'invoices' ? 'Your RestNest stays' : 'Your RestNest host'}</p>
     <h2>{view === 'experiences' ? 'A stay, made yours.' : view === 'invoices' ? 'Your invoices.' : 'We’re here for you.'}</h2>
     <p className={styles.sectionLead}>{view === 'experiences' ? 'A private chef, a quiet moment, a day out. Make the stay your own.' : view === 'invoices' ? 'Your booking documents, together in one place.' : 'A comfortable stay starts with a little support.'}</p>
     {loading && !requestOpen ? <p role="status">Loading…</p> : null}
-    {error && !requestOpen ? <p role="alert" className={styles.error}>{error}</p> : null}
+    {error && !requestOpen && !stayEnded ? <p role="alert" className={styles.error}>{error}</p> : null}
     {notice ? <div role="status" aria-live="polite" className={styles.supportNotice}>
       <span className={styles.supportNoticeIcon} aria-hidden="true">✓</span>
       <div><strong>Request sent</strong><p>{notice}</p></div>
@@ -108,15 +110,28 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, stay
     </div> : null}
 
     {view === 'experiences' ? <>
-      <p className={styles.information}>Chef, driver and concierge services are requests to RestNest. Your host confirms availability, timing and the final price before anything is booked. Reservation fees and Hostaway add-ons are managed from Payments.</p>
-      <div className={styles.offerGrid}>{offers.map(offer => <article key={offer.id} className={styles.offerCard}>
-        <p className={styles.eyebrow}>{offer.category}</p><h3>{offer.title}</h3><p>{offer.description}</p>
-        <strong>{offer.priceCents == null ? 'On request' : `From ${money(offer.priceCents / 100, offer.currency)}`}</strong>
-        <small>Final pricing, taxes and fees confirmed by your host.</small>
-        {demo || supportEnabled ? <button type="button" className={styles.primaryAction} onClick={() => openRequest(offer)}>Request this service <span aria-hidden="true">↗</span></button> : <p>Contact your host to arrange this service.</p>}
+      {stayEnded ? <div className={styles.conciergeEnded} role="status">
+        <span className={styles.conciergeEndedIcon} aria-hidden="true">✓</span>
+        <div><p className={styles.eyebrow}>Thank you for staying with us</p><h3>Your stay has ended.</h3>
+          <p>{stay?.checkOut ? `Your check-out was ${invoiceDate(stay.checkOut)}. ` : ''}Concierge requests are available for upcoming and current stays. To arrange a service for another visit, select that booking from your booking history.</p>
+          <a href="mailto:info@restnest.ca" className={styles.inlineLink}>Contact RestNest for assistance ↗</a>
+        </div>
+      </div> : <>
+      <div className={styles.conciergeIntro}><strong>Thoughtfully arranged, just for you.</strong><p>Choose a service and share your preferences. Your host will confirm availability and the final quote before booking.</p><span>Reservation add-ons are available in Payments.</span></div>
+      <div className={styles.conciergeServices}>{!error && offers.map(offer => <article key={offer.id} className={styles.conciergeService}>
+        <div className={styles.conciergeServiceCopy}>
+          <p className={styles.eyebrow}>{offer.category}</p><h3>{offer.title}</h3>
+          {offer.description.length > 220 ? <details className={styles.conciergeDescription}><summary><span className={styles.conciergePreview}>{offer.description.slice(0, 220).replace(/\s+\S*$/, '')}…</span><span className={styles.conciergeReadMore}>View service details <span aria-hidden="true">+</span></span></summary><p>{offer.description}</p></details> : <p>{offer.description}</p>}
+        </div>
+        <div className={styles.conciergeServiceAction}><span className={styles.eyebrow}>{offer.priceCents == null ? 'Personalized quote' : 'Starting from'}</span>
+          <strong>{offer.priceCents == null ? 'On request' : money(offer.priceCents / 100, offer.currency)}</strong>
+          <small>{offer.priceCents == null ? 'Share your preferences for a tailored quote.' : `${offer.currency} · Final pricing, taxes and fees confirmed by your host.`}</small>
+          {demo || supportEnabled ? <button type="button" className={styles.primaryAction} onClick={() => openRequest(offer)}>Request this service <span aria-hidden="true">↗</span></button> : <p>Contact your host to arrange this service.</p>}
+        </div>
       </article>)}</div>
       {!loading && !error && offers.length === 0 ? <p className={styles.information}>Your host has not published services for this property yet.</p> : null}
-      <details className={styles.accordion}><summary>Explore your next RestNest stay</summary><p>Find your next RestNest home.</p><a href="/properties" className={styles.inlineLink}>Explore the collection ↗</a></details>
+      </>}
+      <details className={styles.accordion}><summary>Explore your next RestNest stay</summary><p>Find your next RestNest home.</p><Link href="/properties" className={styles.inlineLink}>Explore the collection ↗</Link></details>
     </> : null}
 
     {view === 'help' ? <>

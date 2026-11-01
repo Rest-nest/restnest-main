@@ -87,6 +87,12 @@
 }
 
 .content { min-width: 0; }
+.guideSection { scroll-margin-top: 120px; outline: none; }
+.guideSection + .guideSection { margin-top: 64px; padding-top: 48px; border-top: 1px solid var(--line); }
+@media (max-width: 1000px) {
+  .guideSection { scroll-margin-top: 100px; }
+  .guideSection + .guideSection { margin-top: 42px; padding-top: 32px; }
+}
 .content h1, .content h2, .content h3 { color: var(--ink); font-family: var(--guest-display); font-weight: 500; }
 .content h1 { max-width: 760px; margin: 10px 0 16px; font-size: var(--guest-title); line-height: 1.08; letter-spacing: -.02em; }
 .content h2 { margin: 46px 0 20px; font-size: clamp(1.875rem, 3vw, 2.5rem); line-height: 1.15; letter-spacing: -.015em; }

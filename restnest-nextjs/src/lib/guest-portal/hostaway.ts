@@ -128,6 +128,7 @@ type StagingBookingRow = {
   guests_adults: number | null
   guests_children: number | null
   total_price: number | null
+  base_price: number | null
   currency: string | null
   payment_status: string | null
   status: string | null
@@ -154,11 +155,11 @@ function stagingReservation(row: StagingBookingRow): GuestReservation {
     paymentStatus: row.payment_status, channelId: 2000, channelName: 'RestNest Staging',
     numberOfGuests: (row.guests_adults ?? 0) + (row.guests_children ?? 0),
     adults: row.guests_adults ?? 0, children: row.guests_children ?? 0,
-    financeField: [{ name: 'baseRate', total: row.total_price ?? 0 }],
+    financeField: [{ name: 'baseRate', total: row.base_price }],
   }
 }
 
-const stagingSelect = `confirmation_code,check_in_date,check_out_date,guests_adults,guests_children,total_price,currency,payment_status,status,booking_property_title,
+const stagingSelect = `confirmation_code,check_in_date,check_out_date,guests_adults,guests_children,total_price,base_price,currency,payment_status,status,booking_property_title,
   guest:guest_id(first_name,last_name,email,phone),property:property_id(title,hostaway_listing_id)`
 
 async function getStagingReservation(email: string, reference: string): Promise<GuestReservation | null> {
