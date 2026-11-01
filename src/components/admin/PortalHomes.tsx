@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase';
 import { parseGuideSections, type GuideSection } from '../../../restnest-nextjs/src/lib/guest-portal/guide-sections';
 import styles from './GuestPortalOperations.module.css';
 import { HomeGuideSectionEditor } from './HomeGuideSectionEditor';
+import { GuidePhotoField } from './GuidePhotoField';
 
 interface Home { id: string; title: string; city: string | null; max_guests: number }
 interface Area { id: string; name: string }
@@ -207,6 +208,7 @@ function HomeGuideEditor({ home, guide, hostaway, areas, selections, preview, on
   const [localDraft, setLocalDraft] = useState<Selection | null>(null);
   const [areaName, setAreaName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -265,7 +267,7 @@ function HomeGuideEditor({ home, guide, hostaway, areas, selections, preview, on
         {hostawayGuideSections.map(([title, instructions]) => <div key={`hostaway-${title}`} className="rounded-xl border border-emerald-100 bg-emerald-50/30 p-4"><p className="text-sm font-medium">{title}{sourceBadge}</p><p className="mt-3 whitespace-pre-line text-sm leading-6 text-gray-600">{instructions}</p></div>)}
         {hostawayGuideSections.length ? <p className="text-xs text-gray-500">Additional RestNest sections</p> : null}
         <p className="text-sm text-gray-500">Create a guide card for equipment, coffee, BBQ or parking. Use House essentials for topics such as garbage and recycling. Select Arrival or Departure for their popups; departure steps become a guest checklist. Add only instructions verified for this home.</p>
-        {draft.sections.map((section, index) => <HomeGuideSectionEditor key={section.id} section={section} index={index} onChange={updated => setDraft({ ...draft, sections: draft.sections.map(item => item.id === section.id ? updated : item) })} onRemove={() => setDraft({ ...draft, sections: draft.sections.filter(item => item.id !== section.id) })} />)}
+        {draft.sections.map((section, index) => <HomeGuideSectionEditor key={section.id} section={section} index={index} onUploadingChange={setPhotoUploading} onChange={updated => setDraft(current => ({ ...current, sections: current.sections.map(item => item.id === section.id ? updated : item) }))} onRemove={() => setDraft({ ...draft, sections: draft.sections.filter(item => item.id !== section.id) })} />)}
         <button type="button" disabled={draft.sections.length >= 20} className={secondary} onClick={() => setDraft({ ...draft, sections: [...draft.sections, { id: crypto.randomUUID(), title: '', instructions: '' }] })}><Plus size={15} className="mr-2 inline" />Add section</button>
       </fieldset>
     </form>
@@ -277,14 +279,14 @@ function HomeGuideEditor({ home, guide, hostaway, areas, selections, preview, on
         <label className="block text-sm">Category<select className={field} value={localDraft.category} onChange={event => setLocalDraft({ ...localDraft, category: event.target.value as Selection['category'] })}>{['restaurants','activities','essentials'].map(value => <option key={value}>{value}</option>)}</select></label>
         <label className="block text-sm">Description<textarea maxLength={1000} rows={3} className={field} value={localDraft.description} onChange={event => setLocalDraft({ ...localDraft, description: event.target.value })} /></label>
         <label className="block text-sm">Website<input type="url" className={field} value={localDraft.url ?? ''} onChange={event => setLocalDraft({ ...localDraft, url: event.target.value })} /></label>
-        <label className="block text-sm">Photo URL (optional)<input type="url" placeholder="https://" className={field} value={localDraft.image_url ?? ''} onChange={event => setLocalDraft({ ...localDraft, image_url: event.target.value })} /><span className="mt-1 block text-xs text-gray-500">Use a photo of this place that you have permission to display.</span></label>
+        <GuidePhotoField value={localDraft.image_url ?? ''} onChange={image_url => setLocalDraft(current => current ? { ...current, image_url } : null)} onBusyChange={setPhotoUploading} />
         <label className="block text-sm">Photo description<input maxLength={240} className={field} value={localDraft.image_alt ?? ''} onChange={event => setLocalDraft({ ...localDraft, image_alt: event.target.value })} /></label>
         {localDraft.image_url && /^https:\/\//i.test(localDraft.image_url) ? <img src={localDraft.image_url} alt={localDraft.image_alt || localDraft.title || 'Recommendation photo preview'} className="aspect-[2/1] w-full object-cover" /> : null}
-        <div className="flex gap-3"><button type="button" className={secondary} onClick={() => setLocalDraft(null)}>Cancel selection</button><button disabled={busy || dirty} className="rounded-lg bg-[#344054] px-4 py-2 text-sm text-white">Save selection</button></div>
+        <div className="flex gap-3"><button type="button" className={secondary} disabled={photoUploading} onClick={() => setLocalDraft(null)}>Cancel selection</button><button disabled={busy || dirty || photoUploading} className="rounded-lg bg-[#344054] px-4 py-2 text-sm text-white">Save selection</button></div>
       </form> : null}
       <form className="mt-5 flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); if (!areaName.trim() || dirty) return; void run(async () => { const area = await onAreaAdd(areaName); setDraft({ ...draft, area_id: area.id }); setAreaName(''); }, 'Area created. Save the home to assign it.'); }}><label className="flex-1 text-sm">New shared area<input required maxLength={80} className={field} value={areaName} onChange={event => setAreaName(event.target.value)} /></label><button className={secondary} disabled={busy || dirty}>Add area</button></form>
     </section>
     {error ? <p role="alert" className="mt-4 text-sm text-red-700">{error}</p> : null}{notice ? <p role="status" className="mt-4 text-sm text-gray-600">{notice}</p> : null}
-    <div className="mt-6 flex justify-end gap-3 border-t border-gray-200 pt-5"><button type="button" className={secondary} disabled={busy} onClick={onClose}>{dirty ? 'Cancel' : 'Close'}</button><button type="submit" form="home-form" disabled={busy} className="rounded-lg bg-[#344054] px-5 py-3 text-sm font-semibold text-white">Save home</button></div>
+    <div className="mt-6 flex justify-end gap-3 border-t border-gray-200 pt-5"><button type="button" className={secondary} disabled={busy || photoUploading} onClick={onClose}>{dirty ? 'Cancel' : 'Close'}</button><button type="submit" form="home-form" disabled={busy || photoUploading} className="rounded-lg bg-[#344054] px-5 py-3 text-sm font-semibold text-white">Save home</button></div>
   </dialog>;
 }

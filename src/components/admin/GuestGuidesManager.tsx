@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { GuidePhotoField } from './GuidePhotoField';
 
 interface Area { id: string; name: string }
 interface Recommendation {
@@ -47,6 +48,7 @@ export function GuestGuidesManager() {
   const [imageUrl, setImageUrl] = useState('');
   const [imageAlt, setImageAlt] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -179,10 +181,10 @@ export function GuestGuidesManager() {
             <div><label className={labelClass} htmlFor="recommendation-title">Name</label><input id="recommendation-title" className={fieldClass} value={title} onChange={event => setTitle(event.target.value)} maxLength={120} required /></div>
             <div><label className={labelClass} htmlFor="recommendation-description">Description</label><textarea id="recommendation-description" className={fieldClass} rows={3} value={description} onChange={event => setDescription(event.target.value)} maxLength={1000} /></div>
             <div><label className={labelClass} htmlFor="recommendation-url">Website (optional)</label><input id="recommendation-url" className={fieldClass} type="url" value={url} onChange={event => setUrl(event.target.value)} placeholder="https://" /></div>
-            <div><label className={labelClass} htmlFor="recommendation-photo">Photo URL (optional)</label><input id="recommendation-photo" className={fieldClass} type="url" value={imageUrl} onChange={event => setImageUrl(event.target.value)} placeholder="https://" /><p className="mt-1 text-xs text-gray-500">Use a photo of this place that you have permission to display.</p></div>
+            <GuidePhotoField value={imageUrl} onChange={setImageUrl} onBusyChange={setPhotoUploading} />
             <div><label className={labelClass} htmlFor="recommendation-photo-alt">Photo description</label><input id="recommendation-photo-alt" className={fieldClass} value={imageAlt} onChange={event => setImageAlt(event.target.value)} maxLength={240} /></div>
             {/^https:\/\//i.test(imageUrl) ? <img src={imageUrl} alt={imageAlt || title || 'Recommendation photo preview'} className="aspect-[2/1] w-full object-cover" /> : null}
-            <button type="submit" disabled={saving || !areaId} className="restnest-button px-4 py-2">{editingId ? 'Save recommendation' : 'Add recommendation'}</button>
+            <button type="submit" disabled={saving || photoUploading || !areaId} className="restnest-button px-4 py-2">{editingId ? 'Save recommendation' : 'Add recommendation'}</button>
             {editingId ? <button type="button" className="ml-3 text-sm" onClick={() => { setEditingId(null); setTitle(''); setDescription(''); setUrl(''); setImageUrl(''); setImageAlt(''); }}>Cancel</button> : null}
           </form>
         </section>

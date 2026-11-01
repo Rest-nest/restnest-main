@@ -6,8 +6,7 @@
   --surface-warm: #f6f2ec;
   --guide-accent: var(--gold);
   display: grid;
-  grid-template-columns: minmax(210px, 248px) minmax(0, 1fr);
-  gap: clamp(28px, 4vw, 56px);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   color: var(--ink);
   font-family: var(--guest-body);

@@ -586,7 +586,7 @@
 .paymentCost dl>div{display:flex;justify-content:space-between;gap:24px;padding:16px 0;border-bottom:1px solid var(--line);font-size:13px;line-height:1.7}
 .paymentCost dt{color:var(--muted)}
 .paymentCost dd{margin:0;white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums}
-.paymentCost dl>.paymentTotal{border-top:2px solid var(--line);margin-top:8px}
+.paymentCost dl>.paymentTotal{border-top:0;margin-top:0}
 .paymentCost .paymentTotal dt{font-weight:600;color:var(--ink)}
 @media(max-width:900px){.paymentsLayout{grid-template-columns:1fr}.paymentPanel{padding:22px}}
 .serviceRequestDialog .dialogHeader{align-items:flex-start;margin-bottom:14px}

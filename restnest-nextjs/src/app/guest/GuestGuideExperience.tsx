@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import styles from './guest-guide.module.css'
 import GuestHomeGuides from './GuestHomeGuides'
 import GuestArrivalDeparture from './GuestArrivalDeparture'
@@ -31,12 +31,6 @@ export interface GuestGuideData {
 
 type Access = { status: 'locked'; availableAt: string } | { status: 'available'; code: string; instruction: string | null } | { status: 'unavailable' } | null
 type Section = 'welcome' | 'arrival' | 'home' | 'area'
-const tabs: Array<{ id: Section; label: string }> = [
-  { id: 'welcome', label: 'Welcome' },
-  { id: 'arrival', label: 'Arrival & departure' },
-  { id: 'home', label: 'Your home' },
-  { id: 'area', label: 'Explore the area' },
-]
 
 function dateLabel(date: string | null, time?: string | null) {
   if (!date) return 'To be confirmed'
@@ -58,9 +52,7 @@ export default function GuestGuideExperience({ guide, access, demo, servicesEnab
   onExperiences: () => void
   onHelp: () => void
 }) {
-  const [section, setSection] = useState<Section>('welcome')
   const guideStart = useRef<HTMLDivElement>(null)
-  const navRef = useRef<HTMLElement>(null)
   const [filter, setFilter] = useState('All')
   const [copyMessage, setCopyMessage] = useState('')
   const firstName = guide.guestName.trim().split(/\s+/)[0] || 'Guest'
@@ -70,43 +62,14 @@ export default function GuestGuideExperience({ guide, access, demo, servicesEnab
   const go = (next: Section) => {
     const target = guideStart.current?.querySelector<HTMLElement>(`[data-guide-section="${next}"]`)
     if (!target) return
-    setSection(next)
     target.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
     target.focus({ preventScroll: true })
   }
-  useEffect(() => {
-    let frame = 0
-    const updateSection = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        const sections = guideStart.current?.querySelectorAll<HTMLElement>('[data-guide-section]')
-        if (!sections?.length) return
-        const mobile = window.matchMedia('(max-width: 1000px)').matches
-        const threshold = mobile ? (navRef.current?.getBoundingClientRect().height ?? 70) + 30 : 130
-        let current: Section = 'welcome'
-        sections.forEach(node => {
-          if (node.getBoundingClientRect().top <= threshold) current = node.dataset.guideSection as Section
-        })
-        setSection(current)
-      })
-    }
-    updateSection()
-    window.addEventListener('scroll', updateSection, { passive: true })
-    window.addEventListener('resize', updateSection)
-    return () => {
-      cancelAnimationFrame(frame)
-      window.removeEventListener('scroll', updateSection)
-      window.removeEventListener('resize', updateSection)
-    }
-  }, [])
   async function copyValue(value: string, label: string) {
     try { await navigator.clipboard.writeText(value); setCopyMessage(`${label} copied`) }
     catch { setCopyMessage(`Could not copy ${label.toLowerCase()}. Please copy it manually.`) }
   }
   return <div ref={guideStart} className={styles.layout}>
-    <nav ref={navRef} className={styles.nav} aria-label="Stay guide sections">
-      {tabs.map((tab, index) => <button key={tab.id} type="button" className={section === tab.id ? styles.current : ''} onClick={() => go(tab.id)} aria-current={section === tab.id ? 'location' : undefined} aria-controls={`stay-guide-${tab.id}`}><span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>{tab.label}</button>)}
-    </nav>
     <div className={styles.content}>
       <section id="stay-guide-welcome" data-guide-section="welcome" tabIndex={-1} aria-label="Welcome" className={styles.guideSection}>
         <div className={styles.hero}>{guide.heroImageUrl ? <img className={styles.heroImage} src={guide.heroImageUrl} alt="" aria-hidden="true" /> : null}<span className={styles.heroPill}>Your stay</span><p className={styles.heroEyebrow}>{[guide.areaName, guide.city].filter(Boolean).join(' · ') || 'RestNest hospitality'}</p><h2>Your stay, made simple.</h2><p>{guide.propertyName} / Prepared for {firstName}</p></div>

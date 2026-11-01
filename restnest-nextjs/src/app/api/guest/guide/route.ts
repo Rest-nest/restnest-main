@@ -5,6 +5,7 @@ import { guestGuideStore } from '@/lib/guest-portal/store'
 import { guestAccessPolicy } from '@/lib/guest-portal/policy'
 import { bookingContentAvailableAt, bookingSensitiveContentIsAvailable } from '@/lib/guest-portal/content-window'
 import { parseGuideSections, type GuideSection } from '@/lib/guest-portal/guide-sections'
+import { guestGuideCopy } from '@/lib/guest-portal/guide-copy'
 
 export const runtime = 'nodejs'
 
@@ -17,7 +18,7 @@ interface GuideRecord {
   parking?: string; sections?: unknown;
 }
 
-const firstText = (...values: Array<string | null | undefined>) => values.find(value => value?.trim())?.trim() ?? ''
+const firstText = (...values: Array<string | null | undefined>) => values.map(guestGuideCopy).find(Boolean) ?? ''
 const areaKey = (value: string | null | undefined) => value?.trim().toLocaleLowerCase('en-CA').replace(/[^a-z0-9]+/g, ' ').trim() ?? ''
 const displayHour = (hour: number | null, fallback?: string | null) => hour == null
   ? fallback?.slice(0, 5) ?? null
@@ -93,7 +94,11 @@ export async function GET(request: NextRequest) {
     if (guideError) throw guideError
     const adminSections = extended ? parseGuideSections(guide?.sections ?? []) : []
     if (!adminSections) throw new Error('Invalid guide sections')
-    const sections = mergedSections(listing, adminSections, sensitiveContentVisible)
+    const sections = mergedSections(listing, adminSections, sensitiveContentVisible).map(section => ({
+      ...section,
+      instructions: guestGuideCopy(section.instructions),
+      steps: section.steps?.map(guestGuideCopy).filter(Boolean),
+    })).filter(section => section.instructions || section.steps?.length || section.imageUrl || section.videoUrl)
 
     let areaName: string | null = null
     let recommendations: Array<{ category: string; title: string; description: string; url: string | null; imageUrl?: string; imageAlt?: string }> = []
