@@ -196,7 +196,10 @@
 .code { color: var(--ink) !important; font-family: ui-monospace, monospace; font-size: 1.65rem !important; letter-spacing: .14em; }
 .copyMessage { padding: 13px 16px; border: 1px solid #e2d7c8; background: var(--surface-warm); color: var(--ink); font-size: var(--guest-caption); line-height: 1.7; }
 
-.quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 42px 0 14px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.timeZone { display: block; margin-top: 5px; color: var(--muted); font-size: var(--guest-caption); }
+.lockedLabel { display: inline-block; padding: 5px 10px; background: var(--surface-warm); color: #806748; font-size: var(--guest-caption); }
+.content details { scroll-margin-top: 120px; }
+.quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; margin: 42px 0 14px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .quick button {
   display: grid;
   grid-template-columns: 32px 1fr;

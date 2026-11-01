@@ -610,7 +610,7 @@
 .requestReassurance strong{font-weight:600;color:var(--ink)}
 .requestReassurance p{margin:6px 0 0;color:var(--muted);line-height:1.8}
 .requestFooter{display:flex;align-items:center;justify-content:space-between;gap:20px;padding-top:20px;border-top:1px solid var(--line)}
-.requestFooter .primaryAction{width:auto;min-width:180px;display:inline-flex;align-items:center;justify-content:space-between;gap:24px}
+.requestFooter .primaryAction{width:auto;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:10px}
 .requestCancel{padding:10px 0;min-height:44px;background:transparent;border:0;color:var(--muted);font:inherit;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
 .requestCancel:focus-visible{outline:2px solid #ac9576;outline-offset:4px}
 @media(max-width:480px){.requestContext{grid-template-columns:1fr;gap:16px}.requestFooter{gap:16px}.requestFooter .primaryAction{min-width:0;flex:1}.serviceRequestDialog{padding:24px}}

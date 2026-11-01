@@ -6,6 +6,7 @@ import { guestAccessPolicy } from '@/lib/guest-portal/policy'
 import { bookingContentAvailableAt, bookingSensitiveContentIsAvailable } from '@/lib/guest-portal/content-window'
 import { parseGuideSections, type GuideSection } from '@/lib/guest-portal/guide-sections'
 import { guestGuideCopy } from '@/lib/guest-portal/guide-copy'
+import { GUEST_PROPERTY_TIME_ZONE } from '@/lib/guest-portal/access-window'
 
 export const runtime = 'nodejs'
 
@@ -75,6 +76,7 @@ export async function GET(request: NextRequest) {
       reservation,
       policy.address_hours ?? 24,
     )
+    const addressAvailableAt = await bookingContentAvailableAt(reservation, policy.address_hours ?? 24)
 
     const db = guestGuideStore()
     const [propertyResult, listing] = await Promise.all([
@@ -132,6 +134,10 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       guide: {
+        timeZone: GUEST_PROPERTY_TIME_ZONE,
+        addressReleaseHours: policy.address_hours ?? 24,
+        addressAvailableAt: addressAvailableAt?.toISOString() ?? null,
+        doorReleaseHours: policy.door_hours,
         propertyName: firstText(listing.name, extended ? guide?.home_name : null, property.title),
         heroImageUrl: property.featured_image_url && /^https:\/\//i.test(property.featured_image_url) ? property.featured_image_url : null,
         city: firstText(listing.city, extended ? guide?.city : null, property.city),
