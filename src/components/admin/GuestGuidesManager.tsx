@@ -9,6 +9,8 @@ interface Recommendation {
   title: string;
   description: string;
   url: string | null;
+  image_url: string | null;
+  image_alt: string | null;
   sort_order: number;
 }
 interface PropertyOption { id: string; title: string }
@@ -42,6 +44,9 @@ export function GuestGuidesManager() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [url, setUrl] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [imageAlt, setImageAlt] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -51,7 +56,7 @@ export function GuestGuidesManager() {
     setError('');
     const [areaResult, recommendationResult, propertyResult, guideResult] = await Promise.all([
       supabase.from('guest_guide_areas').select('id,name').order('name'),
-      supabase.from('guest_guide_recommendations').select('id,area_id,category,title,description,url,sort_order').order('sort_order'),
+      supabase.from('guest_guide_recommendations').select('id,area_id,category,title,description,url,image_url,image_alt,sort_order').order('sort_order'),
       supabase.from('properties').select('id,title').order('title'),
       supabase.from('guest_property_guides').select('property_id,area_id,address,check_in_instructions,check_out_instructions,house_rules,wifi_name,wifi_password,emergency_contact'),
     ]);
@@ -101,15 +106,21 @@ export function GuestGuidesManager() {
     event.preventDefault();
     if (!areaId || !title.trim()) return;
     const link = url.trim();
+    const photo = imageUrl.trim();
+    if (photo && !/^https:\/\//i.test(photo)) { setError('Photo links must begin with https://.'); return; }
     if (link && !/^https?:\/\//i.test(link)) { setError('Recommendation links must begin with https:// or http://.'); return; }
     runSave(async () => {
-      const { error: saveError } = await supabase.from('guest_guide_recommendations').insert({
+      const values = {
         area_id: areaId, category, title: title.trim(), description: description.trim(),
-        url: link || null, sort_order: recommendations.filter(item => item.area_id === areaId).length,
-      });
+        url: link || null, image_url: photo || null, image_alt: imageAlt.trim() || null,
+        sort_order: editingId ? recommendations.find(item => item.id === editingId)?.sort_order ?? 0 : recommendations.filter(item => item.area_id === areaId).length,
+      };
+      const { error: saveError } = editingId
+        ? await supabase.from('guest_guide_recommendations').update(values).eq('id', editingId)
+        : await supabase.from('guest_guide_recommendations').insert(values);
       if (saveError) throw saveError;
-      setTitle(''); setDescription(''); setUrl('');
-    }, 'Area recommendation added.');
+      setTitle(''); setDescription(''); setUrl(''); setImageUrl(''); setImageAlt(''); setEditingId(null);
+    }, 'Area recommendation saved.');
   }
 
   function saveGuide(event: FormEvent<HTMLFormElement>) {
@@ -150,24 +161,29 @@ export function GuestGuidesManager() {
             <button type="submit" disabled={saving} className="restnest-button px-4 whitespace-nowrap">Add area</button>
           </form>
           <label className={labelClass} htmlFor="guide-area">Edit area</label>
-          <select id="guide-area" className={fieldClass} value={areaId} onChange={event => setAreaId(event.target.value)}>
+          <select id="guide-area" className={fieldClass} value={areaId} onChange={event => { setAreaId(event.target.value); setEditingId(null); setTitle(''); setDescription(''); setUrl(''); setImageUrl(''); setImageAlt(''); }}>
             {areas.length === 0 ? <option value="">Create an area first</option> : null}
             {areas.map(area => <option key={area.id} value={area.id}>{area.name}</option>)}
           </select>
           <div className="mt-5 space-y-3">
             {visibleRecommendations.map(item => <div key={item.id} className="border border-gray-200 p-3 flex justify-between gap-4">
-              <div><p className="text-xs uppercase tracking-wide text-[#806a4d]">{item.category}</p><h3 className="font-medium">{item.title}</h3><p className="text-sm text-gray-600">{item.description}</p></div>
+              <div>{item.image_url ? <img src={item.image_url} alt={item.image_alt || item.title} loading="lazy" className="mb-3 h-28 w-48 object-cover" /> : null}<p className="text-xs uppercase tracking-wide text-[#806a4d]">{item.category}</p><h3 className="font-medium">{item.title}</h3><p className="text-sm text-gray-600">{item.description}</p></div>
+              <button type="button" onClick={() => { setEditingId(item.id); setCategory(item.category); setTitle(item.title); setDescription(item.description); setUrl(item.url || ''); setImageUrl(item.image_url || ''); setImageAlt(item.image_alt || ''); }} className="text-sm text-[#806a4d] hover:underline">Edit</button>
               <button type="button" onClick={() => removeRecommendation(item.id)} className="text-sm text-red-700 hover:underline">Remove</button>
             </div>)}
             {areaId && visibleRecommendations.length === 0 ? <p className="text-sm text-gray-500">No recommendations for this area yet.</p> : null}
           </div>
           <form onSubmit={addRecommendation} className="mt-6 border-t border-gray-200 pt-5 space-y-3">
-            <h3 className="font-medium">Add a recommendation</h3>
+            <h3 className="font-medium">{editingId ? 'Edit recommendation' : 'Add a recommendation'}</h3>
             <div><label className={labelClass} htmlFor="recommendation-category">Category</label><select id="recommendation-category" className={fieldClass} value={category} onChange={event => setCategory(event.target.value as Recommendation['category'])}><option value="restaurants">Restaurants</option><option value="activities">Activities</option><option value="essentials">Essentials</option></select></div>
             <div><label className={labelClass} htmlFor="recommendation-title">Name</label><input id="recommendation-title" className={fieldClass} value={title} onChange={event => setTitle(event.target.value)} maxLength={120} required /></div>
             <div><label className={labelClass} htmlFor="recommendation-description">Description</label><textarea id="recommendation-description" className={fieldClass} rows={3} value={description} onChange={event => setDescription(event.target.value)} maxLength={1000} /></div>
             <div><label className={labelClass} htmlFor="recommendation-url">Website (optional)</label><input id="recommendation-url" className={fieldClass} type="url" value={url} onChange={event => setUrl(event.target.value)} placeholder="https://" /></div>
-            <button type="submit" disabled={saving || !areaId} className="restnest-button px-4 py-2">Add recommendation</button>
+            <div><label className={labelClass} htmlFor="recommendation-photo">Photo URL (optional)</label><input id="recommendation-photo" className={fieldClass} type="url" value={imageUrl} onChange={event => setImageUrl(event.target.value)} placeholder="https://" /><p className="mt-1 text-xs text-gray-500">Use a photo of this place that you have permission to display.</p></div>
+            <div><label className={labelClass} htmlFor="recommendation-photo-alt">Photo description</label><input id="recommendation-photo-alt" className={fieldClass} value={imageAlt} onChange={event => setImageAlt(event.target.value)} maxLength={240} /></div>
+            {/^https:\/\//i.test(imageUrl) ? <img src={imageUrl} alt={imageAlt || title || 'Recommendation photo preview'} className="aspect-[2/1] w-full object-cover" /> : null}
+            <button type="submit" disabled={saving || !areaId} className="restnest-button px-4 py-2">{editingId ? 'Save recommendation' : 'Add recommendation'}</button>
+            {editingId ? <button type="button" className="ml-3 text-sm" onClick={() => { setEditingId(null); setTitle(''); setDescription(''); setUrl(''); setImageUrl(''); setImageAlt(''); }}>Cancel</button> : null}
           </form>
         </section>
         <section className="restnest-card p-6" aria-labelledby="property-guide-heading">

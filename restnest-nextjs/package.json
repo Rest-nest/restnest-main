@@ -26,6 +26,7 @@
     "react-facebook-pixel": "^1.0.4",
     "react-helmet-async": "^2.0.5",
     "react-lazy-load-image-component": "^1.6.3",
+    "sharp": "^0.35.5",
     "split-type": "^0.3.4",
     "stripe": "^23.0.1",
     "swiper": "^11.1.0"

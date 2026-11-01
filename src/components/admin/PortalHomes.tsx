@@ -3,6 +3,7 @@ import { X, House, Plus, MapPin } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { parseGuideSections, type GuideSection } from '../../../restnest-nextjs/src/lib/guest-portal/guide-sections';
 import styles from './GuestPortalOperations.module.css';
+import { HomeGuideSectionEditor } from './HomeGuideSectionEditor';
 
 interface Home { id: string; title: string; city: string | null; max_guests: number }
 interface Area { id: string; name: string }
@@ -18,7 +19,7 @@ interface Guide {
   address: string; check_in_time: string | null; check_out_time: string | null; parking: string;
   wifi_name: string; wifi_password: string; sections: GuideSection[];
 }
-interface Selection { id: string; area_id: string; title: string; description: string; category: 'restaurants' | 'activities' | 'essentials'; url: string | null; sort_order: number }
+interface Selection { id: string; area_id: string; title: string; description: string; category: 'restaurants' | 'activities' | 'essentials'; url: string | null; image_url?: string | null; image_alt?: string | null; sort_order: number }
 const columns = 'property_id,area_id,home_name,city,area_label,sleeps,address,check_in_time,check_out_time,parking,wifi_name,wifi_password,sections';
 const emptyGuide = (home: Home): Guide => ({ property_id: home.id, area_id: null, home_name: home.title, city: home.city ?? '', area_label: '', sleeps: home.max_guests, address: '', check_in_time: null, check_out_time: null, parking: '', wifi_name: '', wifi_password: '', sections: [] });
 const previewHomes: Home[] = [
@@ -116,7 +117,7 @@ export function PortalHomes({ preview }: { preview: boolean }) {
       supabase.from('properties').select('id,title,city,max_guests').order('title'),
       supabase.from('guest_property_guides').select(columns),
       supabase.from('guest_guide_areas').select('id,name').order('name'),
-      supabase.from('guest_guide_recommendations').select('id,area_id,title,description,category,url,sort_order').order('sort_order'),
+      supabase.from('guest_guide_recommendations').select('id,area_id,title,description,category,url,image_url,image_alt,sort_order').order('sort_order'),
       loadHostawayHomes().catch(() => { if (!cancelled) setHostawayError('Hostaway details could not be loaded. Local fallback values are shown.'); return []; }),
     ]).then(([propertyResult, guideResult, areaResult, selectionResult, hostawayResult]) => {
       if (cancelled) return;
@@ -155,7 +156,7 @@ export function PortalHomes({ preview }: { preview: boolean }) {
   async function saveSelection(draft: Selection) {
     let saved = draft;
     if (!preview) {
-      const { data, error: failure } = await supabase.from('guest_guide_recommendations').upsert(draft).select('id,area_id,title,description,category,url,sort_order').single();
+      const { data, error: failure } = await supabase.from('guest_guide_recommendations').upsert(draft).select('id,area_id,title,description,category,url,image_url,image_alt,sort_order').single();
       if (failure) throw failure;
       saved = data as Selection;
     }
@@ -224,16 +225,18 @@ function HomeGuideEditor({ home, guide, hostaway, areas, selections, preview, on
     const sections = parseGuideSections(draft.sections);
     const effectiveName = hostaway?.name?.trim() || draft.home_name.trim();
     const effectiveSleeps = hostaway?.personCapacity ?? draft.sleeps;
-    if (!sections || !effectiveName || !Number.isInteger(effectiveSleeps) || effectiveSleeps! < 1 || effectiveSleeps! > 1000) { setError('Check the home name, capacity and guide sections.'); return; }
+    if (!sections || !effectiveName || !Number.isInteger(effectiveSleeps) || effectiveSleeps! < 1 || effectiveSleeps! > 1000) { setError('Check the home name, capacity and guide sections. Photos and videos need HTTPS links; use up to 20 steps of 500 characters each.'); return; }
     const normalized = { ...draft, home_name: draft.home_name.trim(), sections };
     void run(async () => { await onSave(normalized); setDraft(normalized); setSaved(normalized); }, preview ? 'Home saved in the local preview.' : 'Home guide saved.');
   }
   function saveLocal(event: FormEvent) {
     event.preventDefault(); if (!localDraft || dirty || !saved.area_id) return;
     const url = localDraft.url?.trim() || null;
+    const imageUrl = localDraft.image_url?.trim() || null;
+    if (imageUrl && !/^https:\/\//i.test(imageUrl)) { setError('Use an https photo URL.'); return; }
     try { if (url && !['http:', 'https:'].includes(new URL(url).protocol)) throw new Error(); }
     catch { setError('Use an http or https website URL.'); return; }
-    const selection = { ...localDraft, area_id: saved.area_id, title: localDraft.title.trim(), description: localDraft.description.trim(), url };
+    const selection = { ...localDraft, area_id: saved.area_id, title: localDraft.title.trim(), description: localDraft.description.trim(), url, image_url: imageUrl, image_alt: localDraft.image_alt?.trim() || null };
     if (!selection.title) { setError('Enter a selection name.'); return; }
     void run(async () => { await onSelectionSave(selection); setLocalDraft(null); }, preview ? 'Local selection saved in the preview.' : 'Shared area selection saved for all assigned homes.');
   }
@@ -261,14 +264,24 @@ function HomeGuideEditor({ home, guide, hostaway, areas, selections, preview, on
       <fieldset disabled={busy} className="space-y-5 border-t border-gray-200 pt-5"><legend className="font-serif text-2xl">House guide</legend>
         {hostawayGuideSections.map(([title, instructions]) => <div key={`hostaway-${title}`} className="rounded-xl border border-emerald-100 bg-emerald-50/30 p-4"><p className="text-sm font-medium">{title}{sourceBadge}</p><p className="mt-3 whitespace-pre-line text-sm leading-6 text-gray-600">{instructions}</p></div>)}
         {hostawayGuideSections.length ? <p className="text-xs text-gray-500">Additional RestNest sections</p> : null}
-        {draft.sections.map((section, index) => <div key={section.id} className="space-y-3 rounded-xl border border-gray-200 p-4"><label className="block text-sm">Section title {index + 1}<input required maxLength={120} className={field} value={section.title} onChange={event => setDraft({ ...draft, sections: draft.sections.map(item => item.id === section.id ? { ...item, title: event.target.value } : item) })} /></label><label className="block text-sm">Instructions {index + 1}<textarea rows={3} maxLength={4000} className={field} value={section.instructions} onChange={event => setDraft({ ...draft, sections: draft.sections.map(item => item.id === section.id ? { ...item, instructions: event.target.value } : item) })} /></label><button type="button" className={secondary} aria-label={`Remove section ${index + 1}`} onClick={() => setDraft({ ...draft, sections: draft.sections.filter(item => item.id !== section.id) })}>Remove section</button></div>)}
+        <p className="text-sm text-gray-500">Create a guide card for equipment, coffee, BBQ or parking. Use House essentials for topics such as garbage and recycling. Select Arrival or Departure for their popups; departure steps become a guest checklist. Add only instructions verified for this home.</p>
+        {draft.sections.map((section, index) => <HomeGuideSectionEditor key={section.id} section={section} index={index} onChange={updated => setDraft({ ...draft, sections: draft.sections.map(item => item.id === section.id ? updated : item) })} onRemove={() => setDraft({ ...draft, sections: draft.sections.filter(item => item.id !== section.id) })} />)}
         <button type="button" disabled={draft.sections.length >= 20} className={secondary} onClick={() => setDraft({ ...draft, sections: [...draft.sections, { id: crypto.randomUUID(), title: '', instructions: '' }] })}><Plus size={15} className="mr-2 inline" />Add section</button>
       </fieldset>
     </form>
     <section className="mt-7 border-t border-gray-200 pt-6"><h3 className="font-serif text-2xl"><MapPin size={18} className="mr-2 inline text-[#344054]" />Local guide</h3><p className="mt-3 text-sm leading-6 text-gray-500">{dirty ? 'Save changes to this home before editing local selections.' : 'Selections are shared by all homes assigned to this area.'}</p>
       <div className="my-4 space-y-2">{selections.filter(item => item.area_id === saved.area_id).map(item => <div key={item.id} className="flex items-center justify-between gap-3 border-b border-gray-200 py-3"><span className="text-sm">{item.title}</span><button type="button" className={secondary} disabled={busy || dirty} aria-label={`Edit selection: ${item.title}`} onClick={() => setLocalDraft(item)}>Edit</button></div>)}</div>
       <button type="button" className={secondary} disabled={busy || dirty || !saved.area_id} onClick={() => setLocalDraft({ id: crypto.randomUUID(), area_id: saved.area_id!, title: '', description: '', category: 'restaurants', url: null, sort_order: selections.filter(item => item.area_id === saved.area_id).length })}>Add local selection</button>
-      {localDraft ? <form onSubmit={saveLocal} className="mt-5 space-y-4 rounded-xl bg-[#f3f4f6] p-4"><label className="block text-sm">Selection name<input required maxLength={120} className={field} value={localDraft.title} onChange={event => setLocalDraft({ ...localDraft, title: event.target.value })} /></label><label className="block text-sm">Category<select className={field} value={localDraft.category} onChange={event => setLocalDraft({ ...localDraft, category: event.target.value as Selection['category'] })}>{['restaurants','activities','essentials'].map(value => <option key={value}>{value}</option>)}</select></label><label className="block text-sm">Description<textarea maxLength={1000} rows={3} className={field} value={localDraft.description} onChange={event => setLocalDraft({ ...localDraft, description: event.target.value })} /></label><label className="block text-sm">Website<input type="url" className={field} value={localDraft.url ?? ''} onChange={event => setLocalDraft({ ...localDraft, url: event.target.value })} /></label><div className="flex gap-3"><button type="button" className={secondary} onClick={() => setLocalDraft(null)}>Cancel selection</button><button disabled={busy || dirty} className="rounded-lg bg-[#344054] px-4 py-2 text-sm text-white">Save selection</button></div></form> : null}
+      {localDraft ? <form onSubmit={saveLocal} className="mt-5 space-y-4 rounded-xl bg-[#f3f4f6] p-4">
+        <label className="block text-sm">Selection name<input required maxLength={120} className={field} value={localDraft.title} onChange={event => setLocalDraft({ ...localDraft, title: event.target.value })} /></label>
+        <label className="block text-sm">Category<select className={field} value={localDraft.category} onChange={event => setLocalDraft({ ...localDraft, category: event.target.value as Selection['category'] })}>{['restaurants','activities','essentials'].map(value => <option key={value}>{value}</option>)}</select></label>
+        <label className="block text-sm">Description<textarea maxLength={1000} rows={3} className={field} value={localDraft.description} onChange={event => setLocalDraft({ ...localDraft, description: event.target.value })} /></label>
+        <label className="block text-sm">Website<input type="url" className={field} value={localDraft.url ?? ''} onChange={event => setLocalDraft({ ...localDraft, url: event.target.value })} /></label>
+        <label className="block text-sm">Photo URL (optional)<input type="url" placeholder="https://" className={field} value={localDraft.image_url ?? ''} onChange={event => setLocalDraft({ ...localDraft, image_url: event.target.value })} /><span className="mt-1 block text-xs text-gray-500">Use a photo of this place that you have permission to display.</span></label>
+        <label className="block text-sm">Photo description<input maxLength={240} className={field} value={localDraft.image_alt ?? ''} onChange={event => setLocalDraft({ ...localDraft, image_alt: event.target.value })} /></label>
+        {localDraft.image_url && /^https:\/\//i.test(localDraft.image_url) ? <img src={localDraft.image_url} alt={localDraft.image_alt || localDraft.title || 'Recommendation photo preview'} className="aspect-[2/1] w-full object-cover" /> : null}
+        <div className="flex gap-3"><button type="button" className={secondary} onClick={() => setLocalDraft(null)}>Cancel selection</button><button disabled={busy || dirty} className="rounded-lg bg-[#344054] px-4 py-2 text-sm text-white">Save selection</button></div>
+      </form> : null}
       <form className="mt-5 flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); if (!areaName.trim() || dirty) return; void run(async () => { const area = await onAreaAdd(areaName); setDraft({ ...draft, area_id: area.id }); setAreaName(''); }, 'Area created. Save the home to assign it.'); }}><label className="flex-1 text-sm">New shared area<input required maxLength={80} className={field} value={areaName} onChange={event => setAreaName(event.target.value)} /></label><button className={secondary} disabled={busy || dirty}>Add area</button></form>
     </section>
     {error ? <p role="alert" className="mt-4 text-sm text-red-700">{error}</p> : null}{notice ? <p role="status" className="mt-4 text-sm text-gray-600">{notice}</p> : null}

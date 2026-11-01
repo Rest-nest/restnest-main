@@ -4,7 +4,7 @@ import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { guestGuideStore } from '@/lib/guest-portal/store'
 import { guestAccessPolicy } from '@/lib/guest-portal/policy'
 import { bookingContentAvailableAt, bookingSensitiveContentIsAvailable } from '@/lib/guest-portal/content-window'
-import { parseGuideSections } from '@/lib/guest-portal/guide-sections'
+import { parseGuideSections, type GuideSection } from '@/lib/guest-portal/guide-sections'
 
 export const runtime = 'nodejs'
 
@@ -36,10 +36,12 @@ function hostawaySections(listing: HostawayListingGuide, sensitive: boolean) {
   return candidates.filter((section): section is { id: string; title: string; instructions: string } => Boolean(section.instructions))
 }
 
-function mergedSections(listing: HostawayListingGuide, adminSections: Array<{ id: string; title: string; instructions: string }>, sensitive: boolean) {
-  const result = hostawaySections(listing, sensitive)
+function mergedSections(listing: HostawayListingGuide, adminSections: GuideSection[], sensitive: boolean) {
+  const result: GuideSection[] = hostawaySections(listing, sensitive)
   const titles = new Set(result.map(section => section.title.trim().toLowerCase()))
   for (const section of adminSections) {
+    if (section.kind === 'arrival' && !sensitive) continue
+    if (section.kind === 'arrival' || section.kind === 'departure') { result.push(section); continue }
     const title = section.title.trim().toLowerCase()
     if (!titles.has(title)) { result.push(section); titles.add(title) }
   }
@@ -94,7 +96,7 @@ export async function GET(request: NextRequest) {
     const sections = mergedSections(listing, adminSections, sensitiveContentVisible)
 
     let areaName: string | null = null
-    let recommendations: Array<{ category: string; title: string; description: string; url: string | null }> = []
+    let recommendations: Array<{ category: string; title: string; description: string; url: string | null; imageUrl?: string; imageAlt?: string }> = []
     let areaId = guide?.area_id ?? null
     if (!areaId) {
       const city = firstText(listing.city, extended ? guide?.city : null, property.city)
@@ -107,7 +109,7 @@ export async function GET(request: NextRequest) {
     if (areaId) {
       const [areaResult, recommendationResult] = await Promise.all([
         db.from('guest_guide_areas').select('name').eq('id', areaId).maybeSingle(),
-        db.from('guest_guide_recommendations').select('category,title,description,url')
+        db.from('guest_guide_recommendations').select('category,title,description,url,image_url,image_alt')
           .eq('area_id', areaId).order('sort_order'),
       ])
       if (areaResult.error) throw areaResult.error
@@ -118,6 +120,8 @@ export async function GET(request: NextRequest) {
         title: item.title,
         description: item.description,
         url: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
+        imageUrl: item.image_url && /^https:\/\//i.test(item.image_url) ? item.image_url : undefined,
+        imageAlt: item.image_alt || item.title,
       }))
     }
 

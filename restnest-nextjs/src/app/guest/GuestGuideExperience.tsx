@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react'
 import styles from './guest-guide.module.css'
+import GuestHomeGuides from './GuestHomeGuides'
+import GuestArrivalDeparture from './GuestArrivalDeparture'
+import type { GuideSection } from '@/lib/guest-portal/guide-sections'
 
 export interface GuestGuideData {
   heroImageUrl?: string | null
@@ -10,7 +13,7 @@ export interface GuestGuideData {
   checkInTime?: string | null
   checkOutTime?: string | null
   parking?: string
-  sections?: Array<{ id: string; title: string; instructions: string }>
+  sections?: GuideSection[]
   propertyName: string
   guestName: string
   checkIn: string | null
@@ -118,8 +121,14 @@ export default function GuestGuideExperience({ guide, access, demo, servicesEnab
         <h2>Everything for an easy arrival</h2><div className={styles.grid}><Card label="YOUR HOME" title="The little details, covered."><p>Find the available instructions for this home.</p><button onClick={() => go('home')}>Explore your home ↗</button></Card><Card label="THE NEIGHBOURHOOD" title={`A local guide${guide.areaName ? ` to ${guide.areaName}` : ''}.`}><p>Explore recommendations selected for your destination.</p><button onClick={() => go('area')}>Explore the area ↗</button></Card></div>
         {servicesEnabled ? <div className={styles.banner}><div><span className={styles.tag}>THOUGHTFULLY ARRANGED</span><h3>Let us take care of the details.</h3><p>Experiences and thoughtful extras for your stay.</p></div><button onClick={() => onExperiences()}>Meet your concierge ↗</button></div> : null}
       </section>
-      <section id="stay-guide-arrival" data-guide-section="arrival" tabIndex={-1} aria-label="Arrival and departure" className={styles.guideSection}><span className={styles.tag}>THE ESSENTIALS</span><h1>Arrive with ease.</h1><p className={styles.muted}>Your arrival and departure details, in one place.</p><div className={styles.grid}><Card label="ARRIVAL" title={`Check-in${guide.checkInTime ? ` · ${guide.checkInTime.slice(0, 5)}` : ''}`}><p>{guide.checkInInstructions || 'Arrival instructions have not been published yet.'}</p></Card><Card label="DEPARTURE" title={`Check-out${guide.checkOutTime ? ` · ${guide.checkOutTime.slice(0, 5)}` : ''}`}><p>{guide.checkOutInstructions || 'Departure instructions have not been published yet.'}</p></Card></div><h2>Before you travel</h2><details open><summary>Address & directions</summary><p>{guide.address || 'Your address and directions are not yet available.'}</p></details><details><summary>Parking & vehicle access</summary><p>{guide.parking || 'Parking instructions have not been published yet.'}</p></details><details><summary>Entry instructions</summary><p>{access?.status === 'available' ? access.instruction || 'Your door code is shown on the Welcome section.' : 'Your door code will appear on the Welcome page when released for this reservation.'}</p></details></section>
-      <section id="stay-guide-home" data-guide-section="home" tabIndex={-1} aria-label="Your home" className={styles.guideSection}><span className={styles.tag}>SETTLE IN</span><h1>Your home, explained.</h1><p className={styles.muted}>Guides for a comfortable stay.</p>{guide.sections?.length ? <div className={styles.grid}>{guide.sections.map(item => <Card key={item.id} label="HOME GUIDE" title={item.title}><p>{item.instructions}</p></Card>)}</div> : <p className={styles.empty}>Property instructions have not been published yet.</p>}<h2>House essentials</h2><details><summary>Wi-Fi & connection</summary><p>{guide.wifiName ? <>Network: {guide.wifiName}{guide.wifiPassword ? <> · Password: {guide.wifiPassword}</> : null}</> : 'Wi-Fi details have not been published yet.'}</p></details><details><summary>House rules & quiet hours</summary><p>{guide.houseRules || 'Please follow the rules shared with your booking.'}</p></details></section>
+      <section id="stay-guide-arrival" data-guide-section="arrival" tabIndex={-1} aria-label="Arrival and departure" className={styles.guideSection}><span className={styles.tag}>THE ESSENTIALS</span><h1>Arrive with ease.</h1><p className={styles.muted}>Your arrival and departure details, in one place.</p><GuestArrivalDeparture key={`${guide.propertyName}-${guide.checkIn}-${guide.checkOut}`} guide={guide} onHelp={onHelp} /><h2>Before you travel</h2><details open><summary>Address & directions</summary><p>{guide.address || 'Your address and directions are not yet available.'}</p></details><details><summary>Parking & vehicle access</summary><p>{guide.parking || 'Parking instructions have not been published yet.'}</p></details><details><summary>Entry instructions</summary><p>{access?.status === 'available' ? access.instruction || 'Your door code is shown on the Welcome section.' : 'Your door code will appear on the Welcome page when released for this reservation.'}</p></details></section>
+      <section id="stay-guide-home" data-guide-section="home" tabIndex={-1} aria-label="Your home" className={styles.guideSection}>
+        <span className={styles.tag}>SETTLE IN</span><h1>Your home, explained.</h1><p className={styles.muted}>Quick guides for a comfortable stay.</p>
+        <GuestHomeGuides sections={(guide.sections ?? []).filter(item => (!item.kind || item.kind === 'guide') && !['hostaway-house-rules', 'hostaway-arrival', 'hostaway-checkout'].includes(item.id))} onHelp={onHelp} />
+        <h2>House essentials</h2><details><summary>Wi-Fi & connection</summary><p>{guide.wifiName ? <>Network: {guide.wifiName}{guide.wifiPassword ? <> · Password: {guide.wifiPassword}</> : null}</> : 'Wi-Fi details have not been published yet.'}</p>{guide.wifiPassword ? <button type="button" className={styles.openGuide} onClick={() => { void copyValue(guide.wifiPassword, 'Wi-Fi password') }}>Copy password</button> : null}{copyMessage ? <p role="status">{copyMessage}</p> : null}</details>
+        <details><summary>House rules & quiet hours</summary><p>{guide.houseRules || 'Please follow the rules shared with your booking.'}</p></details>
+        {(guide.sections ?? []).filter(item => item.kind === 'essential').map(item => <details key={item.id}><summary>{item.title}</summary>{item.imageUrl ? <img className={styles.homeDialogImage} src={item.imageUrl} alt={item.imageAlt || item.title} loading="lazy" /> : null}<p className={styles.homeInstructions}>{item.instructions}</p>{item.steps?.length ? <ol className={styles.homeSteps}>{item.steps.map((step, index) => <li key={index}>{step}</li>)}</ol> : null}{item.videoUrl ? <a href={item.videoUrl} target="_blank" rel="noopener noreferrer">Video walkthrough ↗</a> : null}</details>)}
+      </section>
       <section id="stay-guide-area" data-guide-section="area" tabIndex={-1} aria-label="Explore the area" className={styles.guideSection}>
         <span className={styles.tag}>A LITTLE LOCAL KNOWLEDGE</span>
         <h1>{guide.areaName ? `Discover ${guide.areaName}.` : 'Explore the area.'}</h1>

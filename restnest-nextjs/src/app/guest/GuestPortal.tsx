@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import styles from './guest.module.css'
 import GuestRewards from './GuestRewards'
+import GuestPaymentsOverview from './GuestPaymentsOverview'
 import { PortalExtras } from './PortalExtras'
 import { demoBookings } from '@/lib/guest-portal/catalog'
 import GuestAccountMenu from './GuestAccountMenu'
@@ -49,7 +50,8 @@ type ArrivalAccess =
   | { status: 'available'; code: string; instruction: string | null }
   | { status: 'unavailable' }
 
-interface PaymentSummary {
+export interface PaymentSummary {
+  priceBreakdown?: Array<{ title: string; amount: number; currency: string }>
   currency: string
   total: number | null
   balance: number | null
@@ -468,26 +470,13 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
             </section> : null}
             {activeView === 'payments' && !paymentsAvailable ? <section className={styles.detailSection} aria-label="Payments"><p className={styles.eyebrow}>Your reservation</p><h2>Payments</h2><p>Online payment details are not available yet. Contact RestNest to confirm your balance and payment options.</p><button type="button" className={styles.primaryAction} onClick={() => setActiveView('help')}>Contact RestNest</button></section> : null}
             {activeView === 'payments' && paymentsAvailable ? <section className={styles.detailSection} aria-label="Payments">
-              <p className={styles.eyebrow}>Your reservation</p><h2>Payments</h2>
+              <p className={styles.eyebrow}>Your reservation</p><h2>Payments & invoices</h2>
+              <p className={styles.sectionLead}>Review your balance, payment activity and booking documents.</p>
               {sectionLoading ? <p role="status">Loading payment details…</p> : null}
               {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
-              {payment ? <div className={styles.moneyGrid}>
-                <div><span>Total stay</span><strong>{formatMoney(payment.total, payment.currency)}</strong></div>
-                <div><span>Paid to date</span><strong>{formatMoney(payment.paid ?? (payment.total != null && payment.balance != null ? Math.max(0, payment.total - payment.balance) : null), payment.currency)}</strong></div>
-                <div><span>Remaining balance</span><strong>{formatMoney(payment.balance, payment.currency)}</strong></div>
-              </div> : null}
-              {payment?.bookingFees?.length ? <div className={styles.historyList}><h3>Booking fees</h3>{payment.bookingFees.map(fee => <article key={fee.id} className={styles.historyItem}><div><strong>{fee.title}</strong></div><span>{formatMoney(fee.amount, fee.currency)}</span></article>)}</div> : null}
+              {payment ? <GuestPaymentsOverview payment={payment} demo={step === 'demo'} onHelp={() => setActiveView('help')} /> : null}
               {payment?.addOns?.length ? <div className={styles.addOnSection}><div><h3>Available booking add-ons</h3><p>These options are configured for the Hostaway Guest Portal. Availability and final pricing are confirmed there.</p></div><div className={styles.addOnGrid}>{payment.addOns.map(addOn => <article key={addOn.id} className={styles.addOnCard}><div><strong>{addOn.title}</strong>{addOn.description ? <p>{addOn.description}</p> : null}</div><span>{addOn.amountType?.toLowerCase().includes('percent') ? `${addOn.amount}%` : formatMoney(addOn.amount, addOn.currency)}{addOn.appliedPer ? ` · ${addOn.appliedPer}` : ''}</span></article>)}</div></div> : null}
               {payment && payment.addOnsAvailable === false ? <p className={styles.stayNote}>Booking add-ons could not be loaded from Hostaway. Open the secure Hostaway portal or contact your host to confirm availability.</p> : null}
-              <div className={styles.externalActions}>
-                {payment && step !== 'demo' ? <a className={styles.signOut} href="/api/guest/payments/summary" download>Download invoice summary <span aria-hidden="true">↓</span></a> : null}
-                {payment?.paymentUrl && payment.balance != null && payment.balance > 0 ? <a className={styles.primaryAction} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">Continue to secure payment <span aria-hidden="true">↗</span></a> : null}
-                {payment?.paymentUrl ? <a className={styles.signOut} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">Open official documents & add-ons <span aria-hidden="true">↗</span></a> : null}
-              </div>
-              <p className={styles.stayNote}>{payment?.paymentUrl ? 'Secure payments, official Hostaway invoices and receipts, and final add-on purchases open in a new tab. Your RestNest session stays open here.' : 'For payment assistance, official documents or booking add-ons, contact your host.'}</p>
-              {payment?.charges?.length ? <div className={styles.historyList}><h3>Payment activity</h3>{payment.charges.map(charge => <article key={charge.id} className={styles.historyItem}><div><strong>{charge.title}</strong><p>{charge.paymentMethod.replaceAll('_', ' ')} · {charge.status}{charge.date ? ` · ${new Date(charge.date).toLocaleDateString('en-CA')}` : ''}</p></div><span>{formatMoney(charge.amount, charge.currency)}</span></article>)}</div> : null}
-              {payment?.chargesAvailable && payment.charges?.length === 0 ? <p className={styles.information}>No payment activity has been recorded for this reservation yet.</p> : null}
-              {payment && payment.chargesAvailable === false ? <p className={styles.stayNote}>Payment activity could not be loaded from Hostaway. The balance shown above is still current.</p> : null}
               {payment?.rentalAgreementUrl ? <a className={styles.signOut} href={payment.rentalAgreementUrl} target="_blank" rel="noopener noreferrer">Download signed rental agreement</a> : payment?.rentalAgreementStatus === 'not_signed' ? <p className={styles.stayNote}>Your rental agreement is awaiting signature. Contact RestNest for the signing link.</p> : null}
             </section> : null}
             {activeView === 'history' ? <section className={styles.detailSection} aria-label="Booking history">

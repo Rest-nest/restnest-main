@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getGuestCharges, getListingFeeSettings, getVerifiedReservation } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { normalizeFinancials } from '@/lib/checkout/financials'
+import { guestGuideStore } from '@/lib/guest-portal/store'
+import type { Attempt } from '@/lib/checkout/domain'
 
 export const runtime = 'nodejs'
 
@@ -91,6 +93,22 @@ export async function GET(request: NextRequest) {
     }) : []
     if (feeResult.status === 'rejected') console.error('Hostaway listing fee settings could not be loaded')
     const financials = normalizeFinancials(reservation, chargeResult.status === 'fulfilled' ? chargeResult.value : null)
+    let priceBreakdown = (reservation.financeField ?? []).flatMap(field => {
+      const amount = field.total ?? field.value
+      const title = field.name?.trim()
+      if (!title || /^(total|totalPrice|remainingBalance|paid|balance)$/i.test(title) || typeof amount !== 'number' || !Number.isFinite(amount)) return []
+      return [{ title: labelFromCode(title), amount, currency }]
+    })
+    if (String(reservation.id).startsWith('RN-STG-')) {
+      // Saved quote components retain the actual test accommodation, taxes and fees.
+      priceBreakdown = []
+      const { data, error } = await guestGuideStore().from('staging_checkout_attempts').select('attempt')
+        .eq('reservation_number', String(reservation.id)).eq('guest_email', session.email).maybeSingle()
+      if (!error) {
+        const attempt = data?.attempt as Attempt | undefined
+        priceBreakdown = attempt?.quote?.components.map(item => ({ title: item.title, amount: item.cents / 100, currency })) ?? []
+      }
+    }
     return NextResponse.json({
       payment: {
         ...financials,
@@ -99,6 +117,7 @@ export async function GET(request: NextRequest) {
         charges,
         chargesAvailable,
         bookingFees,
+        priceBreakdown,
         addOns,
         addOnsAvailable,
         rentalAgreementStatus: reservation.reservationAgreement ?? null,
