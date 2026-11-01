@@ -52,6 +52,8 @@ export interface GuestReservation {
     isMandatory?: number | boolean | null
   }>
   paymentStatus?: string | null
+  cancellationPolicy?: string | null
+  cancellationPolicyDetails?: { name?: string | null } | null
   accessExpiresAt?: string
 }
 
@@ -84,6 +86,9 @@ export interface ListingFeeSetting {
 }
 
 export interface HostawayListingGuide {
+  contactName?: string | null
+  contactPhone?: string | null
+  contactEmail?: string | null
   name: string | null
   city: string | null
   personCapacity: number | null
@@ -391,6 +396,9 @@ export async function getListingGuestGuide(listingId: number): Promise<HostawayL
   if (!Number.isSafeInteger(listingId) || listingId <= 0) throw new Error('Invalid Hostaway listing')
   const listing = await hostawayGet<Record<string, unknown>>(`listings/${listingId}`)
   return {
+    contactName: [listingText(listing.contactName, 150), listingText(listing.contactSurName, 150)].filter(Boolean).join(' ') || null,
+    contactPhone: listingText(listing.contactPhone1, 100),
+    contactEmail: listingText(listing.contactEmail, 300),
     name: listingText(listing.name, 300),
     city: listingText(listing.city, 200),
     personCapacity: (() => { const value = listingInteger(listing.personCapacity); return value != null && value > 0 ? value : null })(),

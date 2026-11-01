@@ -41,7 +41,6 @@
 .visual { position: relative; min-height: 620px; overflow: hidden; background: #d8c7ad url('/guest-access-lakeside.webp') center / cover no-repeat; }
 .visual::after { position: absolute; inset: 45% 0 0; background: linear-gradient(transparent, rgba(18, 22, 26, .62)); content: ''; }
 .visualCaption { position: absolute; z-index: 1; right: 3rem; bottom: 2.75rem; left: 3rem; max-width: 350px; color: #fff; font-family: 'Cormorant Garamond', serif; font-size: clamp(2rem, 3vw, 3rem); font-weight: 400; line-height: 1.05; }
-.visualCaption::before { display: block; width: 48px; height: 2px; margin-bottom: 1.2rem; background: var(--accent); content: ''; }
 .formPanel { display: flex; flex-direction: column; justify-content: center; padding: clamp(2.5rem, 5.5vw, 5.5rem); }
 .formPanel h1 { max-width: 450px; margin: 1.3rem 0 .8rem; font-family: 'Cormorant Garamond', serif; font-size: clamp(3.25rem, 5vw, 4.5rem); font-weight: 400; line-height: .97; letter-spacing: -.025em; }
 .description { max-width: 390px; margin: 0; color: var(--muted); font-size: .84rem; line-height: 1.8; }
@@ -273,7 +272,6 @@
   .page { padding: 1rem 0 4rem; }
   .visual { min-height: 190px; }
   .visualCaption { font-size: 1.7rem; }
-  .visualCaption::before { margin-bottom: .7rem; }
   .formPanel { padding: 2.5rem 1.5rem 3rem; }
   .formPanel h1 { font-size: 3.25rem; }
   .stayHeader { align-items: start; padding: 1rem 1.5rem 0; }
@@ -472,6 +470,8 @@
   --guest-display:'Cormorant Garamond',Georgia,serif;
   --guest-body:'Montserrat',sans-serif;
   --guest-title:clamp(2.5rem,4.4vw,3.5rem);
+  --guest-section-title:var(--guest-title);
+  --guest-subsection-title:clamp(1.625rem,2.5vw,2rem);
   --guest-card-title:clamp(1.6rem,2.4vw,2rem);
   --guest-copy:.875rem;
   --guest-control:.8125rem;
@@ -482,6 +482,7 @@
   line-height:1.7;
   -webkit-font-smoothing:antialiased;
 }
+.dashboard{--guest-title:clamp(2rem,3.2vw,2.75rem)}
 .page button,.page input,.page select,.page textarea{font-family:var(--guest-body)}
 .page .eyebrow{font-size:var(--guest-label);font-weight:600;letter-spacing:.16em;line-height:1.6}
 .formPanel h1{font-family:var(--guest-display);font-size:var(--guest-title);font-weight:500;line-height:1.05;letter-spacing:-.025em;margin:1rem 0}
@@ -493,7 +494,7 @@
 .submit:hover:not(:disabled){box-shadow:0 5px 14px #302a2518}
 .demoOption,.assurance,.notice,.error,.textButton{font-size:var(--guest-caption)}
 .form{gap:1.25rem;margin-top:1.75rem}
-.visualCaption{font-family:var(--guest-display);font-weight:500;line-height:1.1}
+.visualCaption{font-family:var(--guest-display);font-weight:500;line-height:1.1;text-shadow:0 2px 8px rgba(18,22,26,.3)}
 .portalContext{margin-bottom:1.75rem}
 .portalContext strong{font-family:var(--guest-display);font-size:clamp(1.75rem,3vw,2.25rem);font-weight:500;line-height:1.15}
 .contextReference{font-size:var(--guest-caption)}
