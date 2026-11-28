@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!-- DNS Prefetch & Preconnect for Performance -->
+    <link rel="preconnect" href="https://supabase.restnest.ca" crossorigin>
+    <link rel="dns-prefetch" href="https://supabase.restnest.ca">
+    <link rel="preconnect" href="https://images.unsplash.com" crossorigin>
+    <link rel="dns-prefetch" href="https://images.unsplash.com">
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
+
+    <!-- Preload Home Hero Image - Fetch Priority High -->
+    <link rel="preload" fetchpriority="high" href="/hero.avif" as="image">
+
+    <!-- Preload Contact Hero Image -->
+    <link rel="preload" fetchpriority="auto" href="/contact-hero.avif" as="image">
+
+    <!-- Critical CSS - Inlined to prevent FOUC -->
+    <style>
+      :root{--gold:#ac9576;--dark:#222933}
+      body{margin:0;padding:0;font-family:'Montserrat',sans-serif;background:#fff}
+      h1,h2,h3,h4,h5{font-family:'Cormorant Garamond',serif;font-weight:300}
+      ::selection{background-color:var(--gold);color:#fff}
+      .bg-white{background-color:#fff}
+      .font-sans{font-family:'Montserrat',sans-serif}
+      .text-dark{color:#222933}
+      .text-white{color:#fff}
+      .overflow-x-hidden{overflow-x:hidden}
+      .relative{position:relative}
+      .absolute{position:absolute}
+      .inset-0{top:0;right:0;bottom:0;left:0}
+      .flex{display:flex}
+      .flex-col{flex-direction:column}
+      .items-center{align-items:center}
+      .justify-center{justify-content:center}
+      .w-full{width:100%}
+      .h-screen{height:100vh}
+      .text-center{text-align:center}
+      .font-light{font-weight:300}
+      .mb-4{margin-bottom:1rem}
+      .my-8{margin-top:2rem;margin-bottom:2rem}
+      .tracking-wider{letter-spacing:.05em}
+      .leading-tight{line-height:1.25}
+      .max-w-5xl{max-width:64rem}
+      .px-4{padding-left:1rem;padding-right:1rem}
+      .bg-gold{background-color:var(--gold)}
+      .border{border-width:1px;border-style:solid}
+      .rounded-full{border-radius:9999px}
+      .w-12{width:3rem}
+      .h-12{height:3rem}
+      .h-px{height:1px}
+      .w-24{width:6rem}
+      .bottom-12{bottom:3rem}
+      .opacity-70{opacity:.7}
+      .pre-visible{opacity:1!important}
+    </style>
+
+    <!-- Google Fonts - Non-blocking with display=swap -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500&family=Cormorant+Garamond:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript>
+      <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500&family=Cormorant+Garamond:wght@400;500&display=swap" rel="stylesheet">
+      <link href="https://fonts.googleapis.com/icon?family=Material+Icons&display=swap" rel="stylesheet">
+      <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined&display=swap" rel="stylesheet">
+    </noscript>
+
+    <!-- Swiper CSS - Deferred to prevent render blocking -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swiper@11/swiper-bundle.min.css" media="print" onload="this.media='all'">
+
+    <!-- Primary SEO Meta Tags -->
+    <title>RestNest | Luxury Vacation Rentals in British Columbia</title>
+    <meta name="description" content="Discover British Columbia's premier luxury vacation rentals. RestNest offers exquisite properties in Kelowna, Whistler & Vancouver with exceptional amenities, concierge services, and unforgettable experiences." />
+    <meta name="keywords" content="luxury vacation rentals, British Columbia rentals, Kelowna vacation homes, Whistler luxury properties, Vancouver vacation rentals, BC luxury accommodations, holiday homes Canada">
+    <meta name="author" content="RestNest">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://restnest.ca/">
+
+    <!-- Geographic Meta Tags -->
+    <meta name="geo.region" content="CA-BC">
+    <meta name="geo.placename" content="British Columbia, Canada">
+
+    <!-- Theme Color -->
+    <meta name="theme-color" content="#C9A14A">
+    <meta name="msapplication-TileColor" content="#C9A14A">
+
+    <!-- Apple Touch Icon -->
+    <link rel="apple-touch-icon" sizes="180x180" href="/favicon.svg">
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://restnest.ca/">
+    <meta property="og:title" content="RestNest | Luxury Vacation Rentals in British Columbia">
+    <meta property="og:description" content="Discover British Columbia's premier luxury vacation rentals. RestNest offers exquisite properties in Kelowna, Whistler & Vancouver with exceptional amenities, concierge services, and unforgettable experiences.">
+    <meta property="og:image" content="https://restnest.ca/og-image.jpg">
+    <meta property="og:site_name" content="RestNest">
+
+    <!-- Twitter -->
+    <meta property="twitter:card" content="summary_large_image">
+    <meta property="twitter:url" content="https://restnest.ca/">
+    <meta property="twitter:title" content="RestNest | Luxury Vacation Rentals in British Columbia">
+    <meta property="twitter:description" content="Discover British Columbia's premier luxury vacation rentals. RestNest offers exquisite properties in Kelowna, Whistler & Vancouver with exceptional amenities, concierge services, and unforgettable experiences.">
+    <meta property="twitter:image" content="https://restnest.ca/og-image.jpg">
+
+    <!-- Schema.org Structured Data for Organization -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      "name": "RestNest",
+      "url": "https://restnest.ca",
+      "logo": "https://restnest.ca/logo.png",
+      "description": "RestNest offers exquisite luxury vacation rentals in British Columbia, including Kelowna, Whistler & Vancouver with exceptional amenities and concierge services.",
+      "sameAs": [],
+      "contactPoint": {
+        "@type": "ContactPoint",
+        "telephone": "+1-778-858-3333",
+        "contactType": "customer service",
+        "availableLanguage": "English"
+      },
+      "address": {
+        "@type": "PostalAddress",
+        "addressLocality": "British Columbia",
+        "addressRegion": "BC",
+        "addressCountry": "CA"
+      }
+    }
+    </script>
+
+    <!-- Schema.org Structured Data for WebSite -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "name": "RestNest",
+      "alternateName": "RestNest Canada",
+      "url": "https://restnest.ca",
+      "potentialAction": {
+        "@type": "SearchAction",
+        "target": "https://restnest.ca/search?q={search_term_string}",
+        "query-input": "required name=search_term_string"
+      }
+    }
+    </script>
+  </head>
+  <body class="bg-white font-sans text-dark overflow-x-hidden">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+
+    <!-- Facebook Pixel Script -->
+    <script>
+      !function(f,b,e,v,n,t,s)
+      {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+      n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+      if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+      n.queue=[];t=b.createElement(e);t.async=!0;
+      t.src=v;s=b.getElementsByTagName(e)[0];
+      s.parentNode.insertBefore(t,s)}(window, document,'script',
+      'https://connect.facebook.net/en_US/fbevents.js');
+      fbq('init', '999732128597768');
+      fbq('track', 'PageView');
+    </script>
+    <!-- Swiper JS - Deferred to prevent render blocking -->
+    <script defer src="https://cdn.jsdelivr.net/npm/swiper@11/swiper-bundle.min.js"></script>
+  </body>
+</html>

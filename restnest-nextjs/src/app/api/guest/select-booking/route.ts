@@ -1,0 +1,26 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { getAuthorizedReservation } from '@/lib/guest-portal/hostaway'
+import { guestSession, GUEST_COOKIE, hashValue, noStoreHeaders, sameOrigin } from '@/lib/guest-portal/security'
+import { guestPortalStore } from '@/lib/guest-portal/store'
+
+export async function POST(request: NextRequest) {
+  const respond = (body: object, status = 200) => NextResponse.json(body, { status, headers: noStoreHeaders() })
+  if (!sameOrigin(request)) return respond({ error: 'Invalid request origin.' }, 403)
+  try {
+    const session = await guestSession(request)
+    if (!session) return respond({ error: 'Please sign in again.' }, 401)
+    const body = await request.json()
+    const id = String(body.reservationId ?? '')
+    if (!/^[1-9]\d{0,11}$/.test(id)) return respond({ error: 'Invalid booking.' }, 400)
+    const booking = await getAuthorizedReservation(id, session.email)
+    if (!booking || booking.status === 'cancelled') return respond({ error: 'Stay details are unavailable for this booking.' }, 403)
+    const { data, error } = await guestPortalStore().from('guest_login_sessions')
+      .update({ reservation_id: id }).eq('token_hash', hashValue(request.cookies.get(GUEST_COOKIE)!.value))
+      .is('revoked_at', null).gt('expires_at', new Date().toISOString()).select('reservation_id').maybeSingle()
+    if (error) throw error
+    if (!data) return respond({ error: 'Please sign in again.' }, 401)
+    return respond({ success: true })
+  } catch {
+    return respond({ error: 'Could not open this booking. Please try again.' }, 503)
+  }
+}

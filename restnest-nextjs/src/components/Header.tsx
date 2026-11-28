@@ -1,0 +1,152 @@
+'use client'
+
+import { useState, useEffect, memo } from 'react'
+import Link from 'next/link'
+import Image from '@/components/OptimizedImage'
+import { usePathname } from 'next/navigation'
+
+interface HeaderProps {
+  transparent?: boolean
+  disableMegaMenus?: boolean
+}
+
+function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
+  const [isScrolled, setIsScrolled] = useState(false)
+  const pathname = usePathname()
+
+  // Auto-detect if we should be transparent (only on home page)
+  const shouldBeTransparent = transparent || pathname === '/'
+
+  useEffect(() => {
+    if (!shouldBeTransparent) return
+
+    const handleScroll = () => {
+      if (window.scrollY > 50) {
+        setIsScrolled(true)
+      } else {
+        setIsScrolled(false)
+      }
+    }
+
+    window.addEventListener('scroll', handleScroll)
+
+    // Check initial scroll position
+    if (window.scrollY > 50) {
+      setIsScrolled(true)
+    }
+
+    return () => window.removeEventListener('scroll', handleScroll)
+  }, [shouldBeTransparent])
+
+  const headerClasses = `w-full z-50 transition-all duration-500 border-b ${
+    shouldBeTransparent ? 'absolute top-0 left-0 border-white/10' : 'bg-white shadow-sm border-dark/5'
+  } ${isScrolled && shouldBeTransparent ? 'bg-white/95 backdrop-blur-md shadow-sm border-dark/5' : ''}`
+
+  const logoSrc = shouldBeTransparent && !isScrolled ? '/assets/Restnest.svg' : '/assets/Restnest-gold.svg'
+
+  const linkClasses = (path: string) => {
+    const isActive = pathname === path
+    const baseClasses = 'hover:text-gold transition-all duration-300 relative after:absolute after:bottom-0 after:left-0 after:w-full after:h-0.5 after:bg-gold after:scale-x-0 hover:after:scale-x-100 after:transition-transform after:duration-300'
+    const colorClasses = shouldBeTransparent && !isScrolled ? 'text-white' : pathname === '/guest' ? 'text-[#302a25]' : 'text-dark'
+    const activeClasses = isActive ? 'text-gold after:scale-x-100' : ''
+    return `${baseClasses} ${colorClasses} ${activeClasses}`
+  }
+
+  const toggleMobileMenu = () => {
+    const event = new CustomEvent('toggleMobileMenu')
+    window.dispatchEvent(event)
+  }
+
+  return (
+    <header className={headerClasses} id="header">
+      <div className="container mx-auto px-6 md:px-10 py-3 md:py-4 flex items-center justify-between">
+        {/* Logo */}
+        <Link href="/" className="flex-shrink-0 z-10 transition-transform hover:scale-105 duration-300">
+          <Image
+            id="header-logo"
+            src={logoSrc}
+            alt="RestNest - Luxury Vacation Rentals"
+            width={180}
+            height={44}
+            sizes="180px"
+            className="h-10 md:h-11 w-auto"
+            style={{ width: 'auto' }}
+            priority
+          />
+        </Link>
+
+        {/* Main Navigation */}
+        <nav className="hidden lg:flex items-center gap-2 absolute left-1/2 -translate-x-1/2">
+          <Link
+            href="/"
+            className={`${linkClasses('/')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
+          >
+            Home
+          </Link>
+
+          <Link
+            href="/properties"
+            className={`${linkClasses('/properties')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
+          >
+            Properties
+          </Link>
+
+          <Link
+            href="/experiences"
+            className={`${linkClasses('/experiences')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
+          >
+            Experiences
+          </Link>
+
+          <Link
+            href="/blog"
+            className={`${linkClasses('/blog')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
+          >
+            Journal
+          </Link>
+
+          <Link
+            href="/contact"
+            className={`${linkClasses('/contact')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
+          >
+            Contact
+          </Link>
+        </nav>
+
+        {/* CTA Button */}
+        <div className="flex items-center gap-4 ml-auto lg:ml-0">
+          <Link
+            href="/properties"
+            className="hidden lg:block bg-gold hover:bg-gold/90 text-white px-6 py-3 text-sm font-bold tracking-wider transition-all duration-300 shadow-md hover:shadow-lg uppercase border-2 border-gold hover:border-gold/90"
+          >
+            Book Your Stay
+          </Link>
+          <div id="guest-account-slot" />
+        </div>
+
+        {/* Mobile Menu Button */}
+        <button
+          onClick={toggleMobileMenu}
+          className={`lg:hidden p-2 ${shouldBeTransparent && !isScrolled ? 'text-white' : pathname === '/guest' ? 'text-[#302a25]' : 'text-dark'}`}
+          aria-label="Open navigation menu"
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth="1.5"
+            stroke="currentColor"
+            className="w-6 h-6"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+          </svg>
+        </button>
+      </div>
+    </header>
+  )
+}
+
+export default memo(Header, (prevProps, nextProps) => {
+  return prevProps.transparent === nextProps.transparent &&
+         prevProps.disableMegaMenus === nextProps.disableMegaMenus
+})

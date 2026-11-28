@@ -1,0 +1,33 @@
+interface BookingIdentity {
+  id: number
+  reservationId?: string | null
+  confirmationCode?: string | null
+  guestEmail?: string | null
+  status?: string | null
+}
+
+export function bookingMatchesIdentity(booking: BookingIdentity, email: string, number: string): boolean {
+  const normalizedEmail = email.trim().toLowerCase()
+  const normalizedNumber = number.trim().toLowerCase()
+  if (!normalizedEmail || !normalizedNumber || !['new', 'modified'].includes(booking.status ?? '')) return false
+  return booking.guestEmail?.trim().toLowerCase() === normalizedEmail
+    && [booking.id, booking.reservationId, booking.confirmationCode].some((value) =>
+      value != null && String(value).trim().toLowerCase() === normalizedNumber,
+    )
+}
+
+/** Exercise email verification against one real inquiry without confirming it in Hostaway. */
+export function bookingMatchesLocalTestInquiry(
+  booking: BookingIdentity,
+  email: string,
+  number: string,
+  config: { nodeEnv?: string; origin?: string; databaseUrl?: string; inquiryId?: string },
+): boolean {
+  return config.nodeEnv === 'development'
+    && config.origin === 'http://localhost:3000'
+    && config.databaseUrl === 'http://127.0.0.1:54321'
+    && booking.status === 'inquiry'
+    && Boolean(config.inquiryId)
+    && String(booking.id) === config.inquiryId
+    && bookingMatchesIdentity({ ...booking, status: 'new' }, email, number)
+}
