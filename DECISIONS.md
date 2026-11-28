@@ -1,0 +1,62 @@
+# RestNest Decisions Register
+
+**Version:** 1.0.0  
+**Date:** 2026-11-27
+
+## Confirmed decisions
+
+| ID | Decision | Status |
+|---|---|---|
+| D-001 | `Rest-nest/restnest-main` is the canonical destination repository. | Confirmed |
+| D-002 | `RestNestHQ/restnest` is the private source repository to inspect and migrate from. | Confirmed |
+| D-003 | Use `main` as the canonical destination branch. | Confirmed |
+| D-004 | Deploy automatically to staging at `restnestnew.clubemkt.digital`. | Confirmed |
+| D-005 | Keep existing `restnest.ca` production untouched until explicit approval. | Confirmed |
+| D-006 | Production deployment and DNS/cutover require explicit approval. | Confirmed |
+| D-007 | Investigate and recommend the database architecture; do not assume D1. | Confirmed |
+| D-008 | Analytics integrations are GA4, Google Search Console, Meta Pixel and first-party tracking. | Confirmed |
+| D-009 | AI content target is five article drafts per week. | Confirmed |
+| D-010 | AI publishing requires human approval. | Confirmed |
+
+## Architecture decisions requiring investigation
+
+### ADR-001 — Transactional database
+
+Evaluate:
+- Existing Supabase/PostgreSQL continuation.
+- Managed PostgreSQL with Cloudflare Hyperdrive.
+- Cloudflare D1.
+- Hybrid architecture where appropriate.
+
+Compare:
+- PostgreSQL feature compatibility.
+- SQLite/D1 limitations.
+- RLS, triggers, functions, views and transaction semantics.
+- Connection management.
+- Worker runtime compatibility.
+- Migration complexity.
+- Backups and point-in-time recovery.
+- Cost and scaling.
+- Operational ownership.
+- Vendor lock-in.
+- Data residency and compliance needs.
+
+Important: Hyperdrive is a connection-pooling/connectivity layer for existing databases, not a database engine or database provisioning service. D1 is SQLite-based and is not a transparent PostgreSQL replacement.
+
+No production migration until the ADR is reviewed and explicitly approved.
+
+### ADR-002 — Public website consolidation
+
+Preferred direction: consolidate the public site on Next.js after mapping and testing feature parity. Keep the existing admin app unless a separate migration is justified.
+
+### ADR-003 — Analytics source of truth
+
+First-party event collection is the platform's internal event source. GA4, Search Console and Meta remain external systems with their own definitions, sampling, attribution and reporting limits. Do not merge incompatible metrics without labeling.
+
+### ADR-004 — AI publication control
+
+AI-generated articles require explicit human approval. No background job or model output may transition an article directly to approved or published.
+
+### ADR-005 — Production release boundary
+
+Staging automation is authorized. Production deployment, DNS changes, cutover and production data migration require explicit approval.
