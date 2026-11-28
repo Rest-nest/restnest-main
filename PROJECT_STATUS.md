@@ -8,6 +8,7 @@
 - [x] Canonical destination repository: `Rest-nest/restnest-main`.
 - [x] Private source repository: `RestNestHQ/restnest`.
 - [x] Canonical branch: `main`.
+- [x] Canonical commit/push audit recorded in `COMMIT_LOG.md`.
 - [x] Staging domain: `https://restnestnew.clubemkt.digital`.
 - [x] Production domain: `https://restnest.ca`.
 - [x] Automatic deployment to staging.

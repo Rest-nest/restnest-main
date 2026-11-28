@@ -8,6 +8,7 @@
 **Staging:** `https://restnestnew.clubemkt.digital`  
 **Production:** `https://restnest.ca` — untouched, approval-gated  
 **Design reference:** clubemkt audit report at `https://restnest.clubemkt.digital/audit-report`
+**Commit/push audit:** [COMMIT_LOG.md](COMMIT_LOG.md) — canonical commit, push and CI ledger.
 
 ---
 
