@@ -1,15 +1,21 @@
-# RestNest — v0.2.1 Release Notes
+# RestNest — v0.2.2 Release Notes
 
-**Date:** 2026-11-28  
-**Tag:** `v0.2.1`
-**Scope:** Phase 2 code-complete handoff — analytics foundation and human-approved content automation.  
+**Date:** 2026-11-28
+**Tag:** `v0.2.2`
+**Scope:** Phase 2 code-complete handoff — analytics foundation and human-approved content automation.
+**Repository:** `Rest-nest/restnest-main`, branch `main`.
+
+## What changed in v0.2.2
+
+- Published properties, experiences and blog posts are included in the sitemap with safe slug/date handling, deduplication and per-source Supabase failure isolation.
+- `NEXT_PUBLIC_SITE_URL` now drives sitemap, robots and canonical/Open Graph metadata, with `https://restnest.ca` as the fallback; a staging-origin build was verified to emit only staging URLs.
+- Added four sitemap unit tests: **45/45 tests pass**. Next.js lint stays at 0 errors and builds exit 0.
 
 ## What changed in v0.2.1
 
 - `PropertyGallery.tsx` now uses a stable handler ref for keyboard and bedroom-image events, avoiding fresh closure dependencies.
 - Chunk-visibility `Set` refs are captured at effect start so cleanup uses stable local bindings.
 - Next.js lint is now clean: **0 errors, 0 warnings**. Tests and builds remain green.
-**Repository:** `Rest-nest/restnest-main`, branch `main`.
 
 ## Summary
 
@@ -46,7 +52,7 @@ This is a **source release**, not a production deployment. No live database migr
 
 ## Verified evidence
 
-- `npm test`: **41/41 pass**.
+- `npm test`: **45/45 pass**.
 - Admin, legacy and Next.js `npm run build`: **exit 0**.
 - Next.js lint: **0 errors, 0 warnings**.
 - CI run `46183001840` for the v0.2.1 commit: **4/4 success**.

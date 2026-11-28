@@ -53,7 +53,7 @@ This document records items that require repository or provider verification. It
 
 - [ ] Target languages, brand voice, approved sources and image licensing are placeholders; scheduled generation is disabled by default.
 - [ ] No live AI credentials: drafts come from a labelled deterministic mock and cannot be published without human approval.
-- [ ] Automatic topic discovery, reviewer notifications and sitemap updates are not implemented.
+- [ ] Automatic topic discovery and reviewer notifications are not implemented.
 - [ ] Select AI provider/model and approved research sources.
 - [ ] Define brand voice and editorial templates from existing content.
 - [ ] Define target languages and word-count defaults.

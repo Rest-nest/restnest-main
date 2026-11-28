@@ -1,106 +1,38 @@
 import { MetadataRoute } from 'next'
 import { createServerClient } from '@/lib/supabase-server'
+import {
+  buildDynamicRoutes,
+  mergeSitemapRoutes,
+  normalizeBaseUrl,
+  type SitemapEntry,
+} from '@/lib/sitemap'
+
+export const revalidate = 3600
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const supabase = createServerClient()
-  const baseUrl = 'https://restnest.ca'
+  const baseUrl = normalizeBaseUrl(process.env.NEXT_PUBLIC_SITE_URL)
+  const now = new Date()
 
-  // Static routes
-  const staticRoutes: MetadataRoute.Sitemap = [
-    {
-      url: baseUrl,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 1,
-    },
-    {
-      url: `${baseUrl}/properties`,
-      lastModified: new Date(),
-      changeFrequency: 'daily',
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/experiences`,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/blog`,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 0.7,
-    },
-    {
-      url: `${baseUrl}/about`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/contact`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/journey`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/collective-rentals`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/management`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/faq`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/booking-policy`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.3,
-    },
-    {
-      url: `${baseUrl}/privacy-policy`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.3,
-    },
-    {
-      url: `${baseUrl}/terms`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.3,
-    },
-    {
-      url: `${baseUrl}/travel-insurance`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.4,
-    },
-    {
-      url: `${baseUrl}/get-travel-insurance`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.4,
-    },
+  const staticRoutes: SitemapEntry[] = [
+    { url: baseUrl, lastModified: now, changeFrequency: 'weekly', priority: 1 },
+    { url: `${baseUrl}/properties`, lastModified: now, changeFrequency: 'daily', priority: 0.9 },
+    { url: `${baseUrl}/experiences`, lastModified: now, changeFrequency: 'weekly', priority: 0.8 },
+    { url: `${baseUrl}/blog`, lastModified: now, changeFrequency: 'weekly', priority: 0.7 },
+    { url: `${baseUrl}/about`, lastModified: now, changeFrequency: 'monthly', priority: 0.5 },
+    { url: `${baseUrl}/contact`, lastModified: now, changeFrequency: 'monthly', priority: 0.5 },
+    { url: `${baseUrl}/journey`, lastModified: now, changeFrequency: 'monthly', priority: 0.5 },
+    { url: `${baseUrl}/collective-rentals`, lastModified: now, changeFrequency: 'monthly', priority: 0.5 },
+    { url: `${baseUrl}/management`, lastModified: now, changeFrequency: 'monthly', priority: 0.5 },
+    { url: `${baseUrl}/faq`, lastModified: now, changeFrequency: 'monthly', priority: 0.5 },
+    { url: `${baseUrl}/booking-policy`, lastModified: now, changeFrequency: 'monthly', priority: 0.3 },
+    { url: `${baseUrl}/privacy-policy`, lastModified: now, changeFrequency: 'monthly', priority: 0.3 },
+    { url: `${baseUrl}/terms`, lastModified: now, changeFrequency: 'monthly', priority: 0.3 },
+    { url: `${baseUrl}/travel-insurance`, lastModified: now, changeFrequency: 'monthly', priority: 0.4 },
+    { url: `${baseUrl}/get-travel-insurance`, lastModified: now, changeFrequency: 'monthly', priority: 0.4 },
   ]
 
   try {
-    // Fetch dynamic routes from Supabase
+    const supabase = createServerClient()
     const [propertiesResult, experiencesResult, blogPostsResult] = await Promise.all([
       supabase
         .from('properties')
@@ -113,41 +45,44 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         .eq('status', 'Published'),
       supabase
         .from('blog_posts')
-        .select('slug, updated_at')
+        .select('slug, updated_at, published_at')
         .eq('status', 'Published'),
     ])
 
-    // Property routes
-    const propertyRoutes: MetadataRoute.Sitemap =
-      propertiesResult.data?.map((property) => ({
-        url: `${baseUrl}/properties/${property.slug}`,
-        lastModified: new Date(property.updated_at),
-        changeFrequency: 'weekly' as const,
-        priority: 0.8,
-      })) || []
+    if (propertiesResult.error) {
+      console.warn('Sitemap: properties query failed; omitting dynamic property routes.')
+    }
+    if (experiencesResult.error) {
+      console.warn('Sitemap: experiences query failed; omitting dynamic experience routes.')
+    }
+    if (blogPostsResult.error) {
+      console.warn('Sitemap: blog_posts query failed; omitting dynamic blog routes.')
+    }
 
-    // Experience routes
-    const experienceRoutes: MetadataRoute.Sitemap =
-      experiencesResult.data?.map((experience) => ({
-        url: `${baseUrl}/experiences/${experience.slug}`,
-        lastModified: new Date(experience.updated_at),
-        changeFrequency: 'weekly' as const,
-        priority: 0.7,
-      })) || []
+    const dynamicRoutes: SitemapEntry[] = [
+      ...buildDynamicRoutes(
+        propertiesResult.error ? null : propertiesResult.data,
+        baseUrl,
+        '/properties',
+        { changeFrequency: 'weekly', priority: 0.8 }
+      ),
+      ...buildDynamicRoutes(
+        experiencesResult.error ? null : experiencesResult.data,
+        baseUrl,
+        '/experiences',
+        { changeFrequency: 'weekly', priority: 0.7 }
+      ),
+      ...buildDynamicRoutes(
+        blogPostsResult.error ? null : blogPostsResult.data,
+        baseUrl,
+        '/blog',
+        { changeFrequency: 'monthly', priority: 0.6 }
+      ),
+    ]
 
-    // Blog routes
-    const blogRoutes: MetadataRoute.Sitemap =
-      blogPostsResult.data?.map((post) => ({
-        url: `${baseUrl}/blog/${post.slug}`,
-        lastModified: new Date(post.updated_at),
-        changeFrequency: 'monthly' as const,
-        priority: 0.6,
-      })) || []
-
-    return [...staticRoutes, ...propertyRoutes, ...experienceRoutes, ...blogRoutes]
+    return mergeSitemapRoutes([...staticRoutes, ...dynamicRoutes]) as MetadataRoute.Sitemap
   } catch (error) {
     console.error('Error generating sitemap:', error)
-    // Return static routes only if there's an error
-    return staticRoutes
+    return staticRoutes as MetadataRoute.Sitemap
   }
 }

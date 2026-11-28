@@ -20,7 +20,7 @@ Status: **code complete, staging not verified** (2026-11-28).
 
 ## Verified
 
-- `npm test`: 41/41 pass (validation, consent policy, deduplication and integration status plus the existing suite).
+- `npm test`: 45/45 pass (validation, consent policy, deduplication, sitemap and integration status plus the existing suite).
 - `npm run build` (admin and Next.js) exit 0; Next.js uses placeholder Supabase env exactly as CI does.
 
 ## Not verified / open

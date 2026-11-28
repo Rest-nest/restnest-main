@@ -117,7 +117,8 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Added a tested state machine: automation cannot approve a draft or publish without human approval; approval cannot be disabled in settings.
 - [x] Added admin APIs (topics, generate, weekly generate, articles, article detail, transitions, settings, analytics overview/refresh/sync) with Bearer-token admin authorization and explicit-origin CORS.
 - [x] Added admin UI: Analytics → First-party tab and a Content Studio section with review queue, editor, topics and settings. `VITE_AUTOMATION_API_ORIGIN` must be set explicitly so staging never targets production by accident.
-- [x] Verification: `npm test` 41/41 pass; admin build exit 0; Next.js build exit 0 with placeholder Supabase env (15 API routes compiled).
+- [x] Verification: `npm test` 45/45 pass; admin build exit 0; Next.js build exit 0 with placeholder Supabase env (15 API routes compiled).
+- [x] Hardened sitemap generation: published properties, experiences and blog posts use safe slug/date handling and deduplication; `NEXT_PUBLIC_SITE_URL` drives sitemap, robots and metadata with a production fallback.
 - [x] CI run `46175631562` for commit `4edb9a7` completed **success** with all four jobs green (admin, legacy, Next.js, secret hygiene).
 - [x] CI run `46177469466` for commit `42f9512` completed **success** with all four jobs green (consent hardening).
 - [x] CI run `46177800706` for commit `40a0924` completed **success** with all four jobs green (legacy pixel removal).
@@ -155,7 +156,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | Source tooling repairs | Imported | Canonical commit `f98d651` contains all three repairs | None |
 | Admin application | Builds; automation UI added | Vite React admin with First-party tab and Content Studio; build exit 0 | 182 admin lint errors (scoped) |
 | Core integrations | Not started | Hostaway/Twilio/Mailgun/Resend references found | Credentials and runtime verification |
-| Analytics | Code complete, staging pending | Consent-gated collector, migrations, adapters and admin panel; 41/41 tests pass | No live DB or provider credentials; retention policy unconfirmed |
+| Analytics | Code complete, staging pending | Consent-gated collector, migrations, adapters and admin panel; 45/45 tests pass | No live DB or provider credentials; retention policy unconfirmed |
 | AI Content Engine | Code complete, staging pending | Content migrations, provider abstraction, approval state machine, admin review queue | Editorial inputs are placeholders; generation disabled |
 | Testing and hardening | Partial | 37 Next.js node:test cases pass; builds pass | No E2E, authorization or accessibility review yet |
 | Production readiness | Approval-gated | Production must remain untouched | Explicit user approval |

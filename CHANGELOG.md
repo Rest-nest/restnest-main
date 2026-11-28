@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-28 — v0.2.2 sitemap hardening
+
+- Sitemap now includes published properties, experiences and blog posts with safe slug/date handling, deduplication and per-source Supabase failure isolation.
+- `NEXT_PUBLIC_SITE_URL` drives sitemap, robots and canonical/Open Graph metadata; a staging-origin build emitted only staging URLs.
+- Added four sitemap unit tests; Next.js suite is 45/45 and lint remains clean.
+
 ## 2026-11-28 — v0.2.1 gallery lint cleanup
 
 - Captured stable handler refs for gallery keyboard/custom-event listeners.

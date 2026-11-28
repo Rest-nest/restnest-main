@@ -150,7 +150,7 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 - The content provider falls back to a deterministic, clearly labelled mock draft when no AI credentials are configured. Only approved source domains contribute claims; sources outside the list are held for human review.
 - A tested state machine forbids automation from approving a draft or publishing without human approval. Settings cannot disable approval. Publication writes the reviewer id and revalidates the blog cache.
 - Admin APIs require a signed-in Supabase admin Bearer token; server-side CORS is limited to explicit origins. The admin UI exposes a First-party analytics tab and a Content Studio with review queue, editor, topics and settings.
-- Verification: `npm test` 41/41 pass; admin `npm run build` exit 0; Next.js `npm run build` exit 0 with placeholder Supabase env. Nothing in this subsection has been applied to a live database or exercised in staging.
+- Verification: `npm test` 45/45 pass; admin `npm run build` exit 0; Next.js `npm run build` exit 0 with placeholder Supabase env. Sitemap generation uses `NEXT_PUBLIC_SITE_URL` with a production fallback and isolates Supabase query failures. Nothing in this subsection has been applied to a live database or exercised in staging.
 
 ## 3. Master checklist by roadmap phase
 
@@ -256,7 +256,7 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 ### Phase 9 â€” Publication, SEO and content measurement
 
 - [x] Publish only human-approved articles; publication records the reviewer and updates `blog_posts`.
-- [ ] Sitemap updates (not implemented).
+- [x] Sitemap includes published properties, experiences and blog posts; env-driven base URL, safe slug/date handling, deduplication and per-source Supabase fallback are unit-tested.
 - [x] On-demand Next.js cache revalidation for `/blog` and the article path on publication.
 - [ ] Structured data and metadata validation.
 - [ ] Article-level analytics reporting UI (`content_view` events are captured; no dashboard yet).
@@ -382,6 +382,7 @@ A feature is complete only when:
 
 | 2026-11-28 | `npm test` after analytics/content implementation | 37 tests, 37 pass (22 existing + 15 new) |
 | 2026-11-28 | `npm test` after consent hardening | 41 tests, 41 pass (+4 consent/deduplication) |
+| 2026-11-28 | `npm test` after sitemap hardening | 45 tests, 45 pass (+4 sitemap tests) |
 | 2026-11-28 | `npm run build` in canonical admin app | Exit 0; Content Studio and First-party panel chunks emitted |
 | 2026-11-28 | `npm run build` in canonical Next.js app (placeholder env) | Exit 0; analytics/content API routes and `proxy` compiled |
 | 2026-11-28 | Automation routes inspected for authorization | All `/api/admin/*` require a Supabase admin Bearer token; CORS origin allow-list present |

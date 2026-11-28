@@ -22,4 +22,4 @@ Status: **code complete, staging not verified** (2026-11-28).
 - Editorial inputs (languages, brand voice, approved sources, image licensing) are placeholders; generation is disabled by default.
 - No live AI provider credentials; mock drafts are for workflow exercise only.
 - Migrations are not applied to any live database; no staging review or publication journey has been exercised.
-- Automatic topic discovery, reviewer notifications, sitemap updates, structured-data validation and content-to-booking attribution are not implemented.
+- Automatic topic discovery, reviewer notifications, structured-data validation and content-to-booking attribution are not implemented.
