@@ -31,7 +31,6 @@ export default function PropertyBookingForm({
   maxGuests,
   priceType,
 }: PropertyBookingFormProps) {
-  if (priceType === 'inquire') return null
   const [mobileBookingOpen, setMobileBookingOpen] = useState(false)
   const [bookingStep, setBookingStep] = useState(1)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
@@ -673,6 +672,8 @@ export default function PropertyBookingForm({
       </div>
     </div>
   )
+
+  if (priceType === 'inquire') return null
 
   return (
     <>

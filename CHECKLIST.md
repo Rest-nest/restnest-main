@@ -190,7 +190,7 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 - [x] Import verified source into the canonical repo (commit `f98d651`).
 - [x] Add CI: install, test, build, advisory lint, secret scan (commit `b0add50`, published and active).
 - [x] Scope admin lint to its own source tree (commit `220f004`).
-- [ ] Reduce/triage the 193 admin lint errors and 29 Next.js lint errors; add rules where appropriate rather than blanket suppression.
+- [ ] Reduce/triage the remaining 182 admin lint errors; Next.js has 0 errors and 4 warnings. Add rules only where justified rather than blanket suppression.
 - [ ] Configure staging deployment workflow to `restnestnew.clubemkt.digital`.
 - [ ] Centralize environment-specific configuration.
 - [ ] Add baseline monitoring and error reporting.
@@ -397,7 +397,7 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [!] Real Supabase URLs/keys and other provider credentials are required for a truthful Next.js build and runtime verification.
 - [x] CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green.
 - [!] ADR-001 and ADR-002 require client approval before any architecture or data change.
-- [!] 193 admin lint errors and 29 Next.js lint errors need triage: fix code, tighten types, then adjust rules deliberately.
+- [!] 182 admin lint errors remain; Next.js is down to 0 errors and 4 warnings after fixing conditional hooks and an invalid internal link. Fix code and types first, then adjust rules deliberately.
 - [!] Cloudflare account access and current DNS/hosting topology must be verified before infrastructure work.
 - [!] Reconcile the audit report's "100% builds green" claim with the original legacy build failure (now repaired in canonical and verified by CI).
 - [!] Retention windows and legal consent requirements are unconfirmed; purge functions are defined but not scheduled.

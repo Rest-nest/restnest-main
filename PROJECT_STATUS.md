@@ -150,7 +150,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | CI and staging | CI green, staging pending | `.github/workflows/ci.yml` active; run `46171646831` success (4/4 jobs); first run caught and fixed undeclared dependency | Cloudflare access, real secrets |
 | Public website | Ready for parity audit | Next.js 16 and legacy Vite apps imported into canonical; builds verified | Feature-parity matrix; pre-existing lint errors |
 | Source tooling repairs | Imported | Canonical commit `f98d651` contains all three repairs | None |
-| Admin application | Builds; automation UI added | Vite React admin with First-party tab and Content Studio; build exit 0 | 193 admin lint errors (scoped) |
+| Admin application | Builds; automation UI added | Vite React admin with First-party tab and Content Studio; build exit 0 | 182 admin lint errors (scoped) |
 | Core integrations | Not started | Hostaway/Twilio/Mailgun/Resend references found | Credentials and runtime verification |
 | Analytics | Code complete, staging pending | Consent-gated collector, migrations, adapters and admin panel; 41/41 tests pass | No live DB or provider credentials; retention policy unconfirmed |
 | AI Content Engine | Code complete, staging pending | Content migrations, provider abstraction, approval state machine, admin review queue | Editorial inputs are placeholders; generation disabled |

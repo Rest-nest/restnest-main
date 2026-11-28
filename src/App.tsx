@@ -7,6 +7,7 @@ import { Footer } from '@/components/admin/Footer';
 import { Toaster } from '@/components/ui/toaster';
 import { LoginPage } from '@/components/auth/LoginPage';
 import { supabase } from '@/lib/supabase';
+import type { User } from '@supabase/supabase-js';
 
 const AnalyticsManager = lazy(() => import('@/components/admin/AnalyticsManager').then((module) => ({ default: module.AnalyticsManager })));
 const PropertiesManager = lazy(() => import('@/components/admin/PropertiesManager').then((module) => ({ default: module.PropertiesManager })));
@@ -28,7 +29,7 @@ export type AdminRole = 'super_admin' | 'admin';
 const SUPER_ADMIN_ONLY_SECTIONS = ['accounting', 'users'];
 
 function App() {
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState<AdminRole | null>(null);
   const [activeSection, setActiveSection] = useState(() => localStorage.getItem('activeSection') || 'dashboard');

@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { demoBookings, demoOffers, PortalOffer, PortalRequest, supportTopics } from '@/lib/guest-portal/catalog'
 import styles from './guest.module.css'
@@ -89,7 +90,7 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPa
         {demo || supportEnabled ? <button type="button" className={styles.primaryAction} onClick={() => openRequest(offer)}>Request this service <span aria-hidden="true">↗</span></button> : <p>Contact your host to arrange this service.</p>}
       </article>)}</div>
       {!loading && !error && offers.length === 0 ? <p className={styles.information}>Your host has not published services for this property yet.</p> : null}
-      <details className={styles.accordion}><summary>Explore your next RestNest stay</summary><p>Find your next home and check reward options through Journey.</p><a href="/properties" className={styles.inlineLink}>Explore the collection ↗</a></details>
+      <details className={styles.accordion}><summary>Explore your next RestNest stay</summary><p>Find your next home and check reward options through Journey.</p><Link href="/properties" className={styles.inlineLink}>Explore the collection ↗</Link></details>
     </> : null}
 
     {view === 'help' ? <>

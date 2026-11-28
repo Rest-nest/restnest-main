@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-28 — Lint fixes
+
+- Moved early returns after all hooks in the booking form and property tabs, removing all conditional-hook errors.
+- Replaced `any` typings and dead code in the admin activity timeline and app user state.
+- Replaced a raw internal `<a>` with `next/link`. Next.js lint now reports 0 errors (4 warnings); admin errors reduced from 193 to 182.
+
 ## 2026-11-28 — Analytics consent hardening
 
 - Added an explicit consent banner and consent API; first-party events and third-party analytics scripts load only after consent.

@@ -5,7 +5,10 @@ import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Badge } from '../ui/badge';
-import { Clock, Mail, Phone, MessageSquare, FileText, CheckCircle, Circle, Plus, Calendar, Trash2, Edit } from 'lucide-react';
+import { Clock, Mail, Phone, MessageSquare, FileText, CheckCircle, Circle, Plus, Calendar, Trash2 } from 'lucide-react';
+
+const activityErrorMessage = (error: unknown) =>
+  error instanceof Error ? error.message : 'Unexpected error';
 import { useActivities } from '../../hooks/useActivities';
 import { toast } from 'sonner';
 import type { Activity } from '../../lib/supabase';
@@ -34,7 +37,6 @@ const directionConfig = {
 
 export function ActivityTimeline({ entityType, entityId, entityName }: ActivityTimelineProps) {
   const [showForm, setShowForm] = useState(false);
-  const [editingActivity, setEditingActivity] = useState<Activity | null>(null);
   const [filterType, setFilterType] = useState<string>('all');
 
   const { activities, loading, error, createActivity, updateActivity, deleteActivity, completeActivity } =
@@ -48,26 +50,17 @@ export function ActivityTimeline({ entityType, entityId, entityName }: ActivityT
     return activity.activity_type === filterType;
   });
 
-  const handleCreateActivity = async (formData: {
-    activity_type: string;
-    subject?: string;
-    description?: string;
-    notes?: string;
-    direction?: string;
-    duration_minutes?: number;
-    is_follow_up_required?: boolean;
-    follow_up_date?: string;
-  }) => {
+  const handleCreateActivity = async (formData: ActivityFormData) => {
     try {
       await createActivity({
-        entity_type: entityType as any,
+        entity_type: entityType as Activity['entity_type'],
         entity_id: entityId,
-        activity_type: formData.activity_type as any,
+        activity_type: formData.activity_type as Activity['activity_type'],
         activity_date: new Date().toISOString(),
         subject: formData.subject,
         description: formData.description,
         notes: formData.notes,
-        direction: formData.direction as any,
+        direction: formData.direction as NonNullable<Activity['direction']> | undefined,
         duration_minutes: formData.duration_minutes,
         is_follow_up_required: formData.is_follow_up_required || false,
         follow_up_date: formData.follow_up_date ? new Date(formData.follow_up_date).toISOString() : undefined,
@@ -76,8 +69,8 @@ export function ActivityTimeline({ entityType, entityId, entityName }: ActivityT
 
       setShowForm(false);
       toast.success('Activity added successfully.');
-    } catch (error: any) {
-      toast.error(`Failed to add activity: ${error.message}`);
+    } catch (error: unknown) {
+      toast.error(`Failed to add activity: ${activityErrorMessage(error)}`);
     }
   };
 
@@ -89,8 +82,8 @@ export function ActivityTimeline({ entityType, entityId, entityName }: ActivityT
         await completeActivity(activity.id);
       }
       toast.success(activity.is_completed ? 'Activity marked as pending' : 'Activity marked as completed');
-    } catch (error: any) {
-      toast.error(`Failed to update activity: ${error.message}`);
+    } catch (error: unknown) {
+      toast.error(`Failed to update activity: ${activityErrorMessage(error)}`);
     }
   };
 
@@ -102,8 +95,8 @@ export function ActivityTimeline({ entityType, entityId, entityName }: ActivityT
     try {
       await deleteActivity(activity.id);
       toast.success('Activity deleted successfully.');
-    } catch (error: any) {
-      toast.error(`Failed to delete activity: ${error.message}`);
+    } catch (error: unknown) {
+      toast.error(`Failed to delete activity: ${activityErrorMessage(error)}`);
     }
   };
 
@@ -301,8 +294,19 @@ export function ActivityTimeline({ entityType, entityId, entityName }: ActivityT
   );
 }
 
+interface ActivityFormData {
+  activity_type: string;
+  subject?: string;
+  description?: string;
+  notes?: string;
+  direction?: string;
+  duration_minutes?: number;
+  is_follow_up_required?: boolean;
+  follow_up_date?: string;
+}
+
 interface ActivityFormProps {
-  onSubmit: (data: any) => void;
+  onSubmit: (data: ActivityFormData) => void;
   onCancel: () => void;
 }
 

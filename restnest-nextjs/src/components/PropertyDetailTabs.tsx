@@ -62,17 +62,6 @@ export default function PropertyDetailTabs({
   const [canScrollSleepPrev, setCanScrollSleepPrev] = useState(false)
   const [canScrollSleepNext, setCanScrollSleepNext] = useState(false)
 
-  if (!hasPropertyContent) {
-    return (
-      <div className="mb-8">
-        <h2 className="text-2xl md:text-3xl font-light text-dark mb-4">About This Property</h2>
-        <div className="prose prose-lg max-w-none">
-          <p className="text-dark/70 leading-relaxed whitespace-pre-line">{fallbackDescription}</p>
-        </div>
-      </div>
-    )
-  }
-
   const activeContent = tabs.find((tab) => tab.key === activeTab)?.content || availableTabs[0]?.content
   const totalSleepRooms = whereYoullSleep?.length || 0
 
@@ -113,6 +102,17 @@ export default function PropertyDetailTabs({
       new CustomEvent('openGalleryWithImage', { detail: { imageUrl, roomTitle } })
     )
   }, [])
+
+  if (!hasPropertyContent) {
+    return (
+      <div className="mb-8">
+        <h2 className="text-2xl md:text-3xl font-light text-dark mb-4">About This Property</h2>
+        <div className="prose prose-lg max-w-none">
+          <p className="text-dark/70 leading-relaxed whitespace-pre-line">{fallbackDescription}</p>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="mb-6 md:mb-8">
