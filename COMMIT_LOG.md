@@ -2,7 +2,7 @@
 
 **Repository:** `Rest-nest/restnest-main`  
 **Branch:** `main`  
-**Latest commit recorded here:** `e3cdb11ea45864e2b435a2ca187e1bb0bce2a3bf`
+**Latest commit recorded here:** `b4a5ac51599cdc3d73889e301211768c7c084ae2` (`v0.2.2`)
 **Scope:** Every commit and tag push made during this engagement. The private source repository `RestNestHQ/restnest` was reference-only and was never committed to or pushed.
 
 ## Policy evidence
@@ -41,6 +41,7 @@ Times are UTC, taken from GitHub run creation times where available and from com
 | `2166289` | 2026-11-28 19:49 | docs: record v0.2.1 green CI run | `46183163612` | Success, 4/4 jobs |
 | `2e8768e` | 2026-11-28 20:33 | docs: add canonical commit and push audit log | `46187063214` | Success, 4/4 jobs |
 | `e3cdb11` | 2026-11-28 20:57 | feat: harden sitemap generation and env-driven site URL | `46189079653` | Success, 4/4 jobs |
+| `b4a5ac5` | 2026-11-28 20:59 | docs: record sitemap hardening CI evidence | `46189257134` | Success, 4/4 jobs |
 
 ## Tag and release pushes
 
@@ -48,10 +49,11 @@ Times are UTC, taken from GitHub run creation times where available and from com
 | --- | --- | --- | --- | --- |
 | `v0.2.0` | `2a8d12e` | `origin/v0.2.0` created | https://github.com/Rest-nest/restnest-main/releases/tag/v0.2.0 | `46182237252` success |
 | `v0.2.1` | `2166289` | `origin/v0.2.1` created | https://github.com/Rest-nest/restnest-main/releases/tag/v0.2.1 | `46183163612` success |
+| `v0.2.2` | `b4a5ac5` | `origin/v0.2.2` created | https://github.com/Rest-nest/restnest-main/releases/tag/v0.2.2 | `46189257134` success |
 
 ## Verification sources
 
 - Commit list: `git log --date=iso-strict --format="%h|%H|%ad|%s"` on `/root/restnest-main`.
 - Run list: `gh run list --repo Rest-nest/restnest-main --json databaseId,headSha,conclusion,createdAt,displayTitle`.
 - Release list: `gh release view <tag> --repo Rest-nest/restnest-main`.
-- Branch state immediately before this log was added: `## main...origin/main`, working tree clean.
+- Branch state at the final sync: `## main...origin/main`, working tree clean.
