@@ -1,7 +1,7 @@
 # RestNest Project Status
 
 **Last updated:** 2026-11-28  
-**Status:** Phase 0 baseline captured; source audit in progress.
+**Status:** Phase 0 baseline captured; Phase 1 ADRs drafted; build/tooling blockers cleared.
 
 ## Confirmed product decisions
 
@@ -30,6 +30,32 @@
 - [x] Integration references found: Hostaway (56 files), Twilio (10), Mailgun (10), Resend (6), Maps (23), OTP (29), Supabase (152) — file counts only, behavior not yet verified.
 - [x] Toolchain installed on server: Node.js v22.23.5, npm 10.9.9, gh 2.45.0, git 2.43.0, Docker.
 
+## Detailed source audit (Phase 1, 2026-11-28)
+
+Migration object inventory — commands run against `supabase/migrations/*.sql` at source HEAD `8755f5f`:
+
+- [x] 39 `CREATE TABLE` statements. Tables cover properties, property images/amenities, blog posts, experiences and experience images, inquiries, guests, owners, owner properties, bookings, accounting (bookings, expenses, houses, invoices, owners, payouts), CRM/guest interests, analytics (`page_views`, `daily_page_stats`), and guest-portal auth/session tables (`guest_login_challenges`, `guest_login_rate_limits`, `guest_login_sessions`, `guest_portal_settings` + audit, `guest_property_guides`, `guest_service_offers`, `guest_support_requests`, `property_access_attempts`, `property_access_passwords`, `property_access_sessions`, `admin_user_roles`, `subscribers`).
+- [x] 75 `CREATE POLICY` statements and 22 `auth.uid()` references — RLS is an active authorization layer.
+- [x] 16 triggers and 13 functions/procedures, including `admin_create_user`, `admin_update_user`, `admin_delete_user`, `list_admin_users`, `is_full_admin`, `sync_ledger_expense_from_invoice`, `update_daily_stats`, `update_updated_at_column`, `audit_guest_portal_settings`, `allow_guest_login_attempt`, `allow_property_access_attempt`, `consume_guest_login_challenge`, `set_property_password`, `verify_property_password`. No views found.
+- [x] PostgreSQL extensions: `uuid-ossp` and `pgcrypto` (also installed into the `extensions` schema).
+- [x] 29 references to the storage bucket `stoarge` across source files — treated as intentional; no blind rename.
+- [x] 221 `console.log|error|warn` calls across the three `src` trees — log gating pending.
+
+Route and integration inventory:
+
+- [x] Next.js app: 18 page routes and 16 API routes (guest portal, Hostaway auth/proxy, inquiries, revalidation, SMS).
+- [x] Legacy Vite app: 20 declared routes, 17 overlapping with Next.js.
+- [x] Admin app: 37 component files covering dashboard, properties, amenities, experiences, blog, bookings, guests, owners, accounting, analytics, activity, users and guest-portal settings.
+- [x] Hostaway references in 56 files including `src/services/hostawayService.ts` and Next.js guest/property API routes. OTP/rate-limit references in guest API routes and migrations. Analytics references in `src/lib/analytics.ts` and both apps.
+
+ADRs drafted from this evidence in `docs/adr/`:
+
+- [x] ADR-001 — Retain Supabase/PostgreSQL; Hyperdrive only as optional connectivity; no D1 replacement. **Proposed — approval required.**
+- [x] ADR-002 — Consolidate public site on Next.js after parity; keep Vite admin app for now. **Proposed — approval required.**
+- [x] ADR-003 — First-party analytics is internal source of truth; third-party metrics labeled separately. **Accepted.**
+- [x] ADR-004 — AI drafts require human approval; no self-publishing. **Accepted.**
+- [x] ADR-005 — Staging automation allowed; production always approval-gated. **Accepted.**
+
 ## Baseline build and lint results (2026-11-28, no code changes)
 
 | Command | Exit | Result |
@@ -46,10 +72,21 @@
 
 Root-app lint dominant rules: `no-explicit-any` (171), `no-unused-vars` (94), `react-refresh/only-export-components` (38), `react-hooks/rules-of-hooks` (28), `react-hooks/exhaustive-deps` (23). Full logs: `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/react-build.log`.
 
+## Post-baseline repairs (2026-11-28, source HEAD `8755f5f`)
+
+Local commit `d309765` in `/root/restnest-app` (`main` ahead of `origin/main` by 1; **push blocked — no write access granted to `hudsonargollo` on the private source repo**).
+
+| Change | File | Verification |
+|---|---|---|
+| Replaced removed `next lint` command with working ESLint invocation | `restnest-nextjs/package.json` | `CI=1 npm run lint` now executes ESLint and reports 29 errors / 4 warnings instead of an invalid-command exit |
+| Repaired broken JSX in the legacy gallery (removed stray `SwiperSlide`/`Swiper` close tags, restored missing `div` wrappers, replaced undefined `openImageView` and `getCardImageUrl` helpers) | `restnest-react/src/components/PropertyGallery.tsx` | `npm run build` exit `0` (`tsc -b && vite build` + postbuild) |
+| Gated IndexNow pings behind `RESTNEST_INDEXNOW === 'true'` so builds no longer notify production search engines | `restnest-react/scripts/ping-search-engines.mjs` | `node --check` passes; running the script without the flag prints a skip message |
+
+Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.js lint command now runs but still reports pre-existing errors; they are not suppressed or claimed fixed.
+
 ## Not yet verified
 
-- [ ] Actual database provider, live schema and production data.
-- [ ] Full migration inventory details beyond file counts (RLS, triggers, functions, views, auth, storage).
+- [ ] Actual database provider, live schema and production data (static migration inventory is complete).
 - [ ] Hostaway integration behavior and credentials.
 - [ ] Guest OTP implementation details, expiry, session rules and rate limits.
 - [ ] Existing admin roles and permission model.
@@ -57,19 +94,22 @@ Root-app lint dominant rules: `no-explicit-any` (171), `no-unused-vars` (94), `r
 - [ ] Current production hosting and DNS configuration.
 - [ ] Existing GA4, GSC and Meta account configuration.
 - [ ] Current email/SMS provider configuration.
-- [ ] Storage bucket names and object references.
+- [ ] Storage object inventory (the `stoarge` bucket name is confirmed in 29 source references; objects not enumerated).
 - [ ] Real environment configuration; Next.js build was verified only with placeholder values.
+- [ ] Write access for `hudsonargollo` on the private source repo so local commit `d309765` can be pushed.
+- [ ] ADR-001 and ADR-002 client approval before any architecture or data change.
 
 ## Implementation tracking
 
 | Workstream | Status | Evidence / link | Blockers |
 |---|---|---|---|
-| Repository audit | In progress | Both repos cloned; source HEAD `8755f5f`; baseline table above | Detailed code/schema audit pending |
+| Repository audit | Done (static) | Both repos cloned; source HEAD `8755f5f`; baseline + Phase 1 inventory above | Live/runtime verification |
 | Specification package | Done (placement) | PRD-DOCS copied to repo root; three missing draft specs added | None |
-| Architecture ADR | Not started | `DECISIONS.md` ADR-001..005 pending | Detailed source/database audit |
-| Database evaluation | Not started | 36 + 1 migrations inventoried by filename; draft spec added | DB schema/RLS inventory, provider access |
+| Architecture ADR | Drafted | `docs/adr/ADR-001..005.md`, linked from `DECISIONS.md` | Client approval of ADR-001 and ADR-002 |
+| Database evaluation | Static inventory done | 39 tables, 75 policies, 16 triggers, 13 functions; ADR-001 | Live provider access, backup/PITR verification |
 | CI and staging | Not started | Canonical repo has docs only | Cloudflare access, real secrets |
-| Public website | Not started | Next.js 16 and legacy Vite apps found; baseline builds recorded | Feature-parity audit; legacy build broken; Next lint broken |
+| Public website | Ready for parity audit | Next.js 16 and legacy Vite apps found; legacy build repaired; lint script runs | Feature-parity matrix; pre-existing lint errors |
+| Source tooling repairs | Local commit `d309765` | Legacy build exit 0; lint script runs; IndexNow gated | Push blocked — source repo write access not granted |
 | Admin application | Not started | Vite React admin found; build passes, lint fails | 309 lint errors |
 | Core integrations | Not started | Hostaway/Twilio/Mailgun/Resend references found | Credentials and runtime verification |
 | Analytics | Not started | Specs present in `docs/analytics/` | Account access, event taxonomy |

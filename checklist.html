@@ -57,7 +57,7 @@
   .hero .wrap{width:100%}
   .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.28em;text-transform:uppercase;color:var(--gold);display:flex;align-items:center;gap:14px}
   .eyebrow:before{content:"";width:46px;height:1px;background:var(--gold)}
-  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);margin-top:64px;border:1px solid var(--line)}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);margin-top:64px;border:1px solid var(--line)}
   .stat{background:#fff;padding:28px 24px}
   .stat strong{display:block;font-family:var(--serif);font-size:44px;font-weight:400;line-height:1}
   .stat span{display:block;margin-top:10px;font-family:var(--mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
@@ -137,6 +137,7 @@
         <div class="stat"><strong>560</strong><span>Source files inventoried</span></div>
         <div class="stat"><strong>37</strong><span>Database migrations</span></div>
         <div class="stat"><strong>9</strong><span>Baseline checks run</span></div>
+        <div class="stat"><strong>5</strong><span>ADRs drafted</span></div>
       </div>
       <div class="scroll">Scroll to explore &nbsp;↓</div>
     </div>
@@ -180,9 +181,22 @@
         </ul></div>
         <div class="card"><span class="tag ok">Done</span><h3>Source inventory</h3><ul class="checklist">
           <li class="done">560 tracked files across three apps</li>
-          <li class="done">36 + 1 migrations counted</li>
-          <li class="done">Integration references counted</li>
+          <li class="done">39 tables, 75 policies, 16 triggers</li>
+          <li class="done">18 pages + 16 API routes + 20 legacy routes</li>
           <li class="done">Baseline build and lint captured</li>
+        </ul></div>
+        <div class="card"><span class="tag warn">Drafted</span><h3>Architecture decisions</h3><ul class="checklist">
+          <li class="done">ADR-001 — retain PostgreSQL (approval pending)</li>
+          <li class="done">ADR-002 — consolidate on Next.js (approval pending)</li>
+          <li class="done">ADR-003 — first-party analytics source</li>
+          <li class="done">ADR-004 — human AI approval</li>
+          <li class="done">ADR-005 — production release boundary</li>
+        </ul></div>
+        <div class="card"><span class="tag warn">Local commit</span><h3>Source repairs</h3><ul class="checklist">
+          <li class="done">Next.js lint script now executes ESLint</li>
+          <li class="done">Legacy Vite build restored — exit 0</li>
+          <li class="done">IndexNow pings gated behind explicit flag</li>
+          <li class="blocked">Push blocked — source repo write access pending</li>
         </ul></div>
       </div>
       <div class="note">External audit-report findings (CSRF exposure, console logging, parallel public sites, storage bucket typo) are recorded in <code>CHECKLIST.md</code> as report findings and are being verified against source before remediation.</div>
@@ -214,19 +228,20 @@
         <div class="card"><span class="tag warn">Lint</span><h3>38</h3><p>react-refresh</p><div class="bar"><i style="width:22%"></i></div></div>
         <div class="card"><span class="tag warn">Lint</span><h3>51</h3><p>React hook rules</p><div class="bar"><i style="width:30%"></i></div></div>
       </div>
+      <div class="note">Since the baseline, local commit <code>d309765</code> repaired the legacy gallery JSX, replaced the removed <code>next lint</code> command with a working ESLint invocation, and gated IndexNow notifications behind an explicit flag. The Next.js lint command now runs and reports 29 errors / 4 warnings — pre-existing issues that are logged, not suppressed.</div>
     </div>
   </section>
 
   <section id="roadmap">
     <div class="wrap">
-      <div class="head"><div class="num">03 / Roadmap</div><div><h2>Thirteen phases, one controlled release.</h2><p class="lead">Phase 0 is substantially complete. Architecture, CI, consolidation, data migration, analytics and AI work follow in dependency order. Production remains approval-gated.</p></div></div>
+      <div class="head"><div class="num">03 / Roadmap</div><div><h2>Thirteen phases, one controlled release.</h2><p class="lead">Phase 0 is complete and Phase 1 is drafted. CI, consolidation, data migration, analytics and AI work follow in dependency order. ADR-001 and ADR-002 await client approval; production remains approval-gated.</p></div></div>
       <div id="phases">
-        <details open><summary><span class="pid">00</span> Access, inventory and baseline <span class="tag ok">In progress</span></summary><div class="phase-body"><ul><li>Authenticate to both repositories</li><li>Verify identity, branches and history</li><li>Inventory apps, scripts and env names</li><li>Count migrations and integrations</li><li>Capture build and lint baseline</li><li>Record status ledger and risk register</li></ul></div></details>
-        <details><summary><span class="pid">01</span> Architecture and database decisions <span class="tag warn">Next</span></summary><div class="phase-body"><ul><li>Document current architecture from code</li><li>Compare PostgreSQL, Hyperdrive, D1, hybrid</li><li>Assess RLS, triggers, functions and views</li><li>Write and approve ADR-001..005</li><li>Obtain approval for high-impact choices</li></ul></div></details>
-        <details><summary><span class="pid">02</span> Repository foundation and CI <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Fix Next.js lint script</li><li>Repair legacy Vite syntax errors</li><li>Triage 309 lint errors</li><li>Add CI checks and secret scanning</li><li>Configure staging deployment</li><li>Centralize environment configuration</li></ul></div></details>
+        <details open><summary><span class="pid">00</span> Access, inventory and baseline <span class="tag ok">Complete</span></summary><div class="phase-body"><ul><li>Authenticate to both repositories</li><li>Verify identity, branches and history</li><li>Inventory apps, scripts and env names</li><li>Count migrations and integrations</li><li>Capture build and lint baseline</li><li>Record status ledger and risk register</li></ul></div></details>
+        <details open><summary><span class="pid">01</span> Architecture and database decisions <span class="tag warn">Approval pending</span></summary><div class="phase-body"><ul><li>Document current architecture from code</li><li>Compare PostgreSQL, Hyperdrive, D1, hybrid</li><li>Assess 39 tables, 75 policies, 16 triggers, 13 functions</li><li>Draft ADR-001..005 in <code>docs/adr/</code></li><li>Client approval of ADR-001 and ADR-002</li></ul></div></details>
+        <details><summary><span class="pid">02</span> Repository foundation and CI <span class="tag">In progress</span></summary><div class="phase-body"><ul><li>Fix Next.js lint script — done locally</li><li>Repair legacy Vite syntax errors — done locally</li><li>Gate IndexNow notifications — done locally</li><li>Push source repairs once write access is granted</li><li>Triage 309 + 29 lint errors</li><li>Add CI checks and secret scanning</li><li>Configure staging deployment</li></ul></div></details>
         <details><summary><span class="pid">03</span> Public website modernization <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Map route and feature parity</li><li>Preserve SEO, redirects and sitemap</li><li>Verify properties, journal and experiences</li><li>Validate accessibility and performance</li><li>Consolidate on Next.js after parity</li></ul></div></details>
         <details><summary><span class="pid">04</span> Admin and core operations <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Verify all admin modules</li><li>Add CSRF defense-in-depth</li><li>Gate console logging</li><li>Centralize authorization</li><li>Verify Hostaway and guest OTP</li></ul></div></details>
-        <details><summary><span class="pid">05</span> Database and infrastructure migration <span class="tag bad">Approval gate</span></summary><div class="phase-body"><ul><li>Full schema and dependency inventory</li><li>Backup and dry-run</li><li>Row-count and integrity checks</li><li>Booking and financial reconciliation</li><li>Shadow validation and tested rollback</li><li>Explicit approval before production</li></ul></div></details>
+        <details><summary><span class="pid">05</span> Database and infrastructure migration <span class="tag bad">Approval gate</span></summary><div class="phase-body"><ul><li>Static schema and dependency inventory complete</li><li>Live schema and storage object verification</li><li>Backup and dry-run</li><li>Row-count and integrity checks</li><li>Booking and financial reconciliation</li><li>Shadow validation and tested rollback</li><li>Explicit approval before production</li></ul></div></details>
         <details><summary><span class="pid">06</span> Analytics foundation <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Event taxonomy and consent model</li><li>First-party collector</li><li>GA4, GSC and Meta foundations</li><li>Metric reconciliation</li></ul></div></details>
         <details><summary><span class="pid">07</span> AI Content Engine <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Content schema and editorial calendar</li><li>Research and source storage</li><li>Provider abstraction and cost tracking</li><li>Five drafts per week</li><li>Mandatory human approval</li></ul></div></details>
         <details><summary><span class="pid">08</span> Admin analytics and content UI <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Executive and traffic dashboards</li><li>Booking funnel and revenue reporting</li><li>Review queue and editor</li><li>Approval, revision and scheduling UX</li></ul></div></details>
@@ -261,10 +276,11 @@
       <div class="head"><div class="num">05 / Blockers</div><div><h2>Open items and decisions.</h2><p class="lead">These require client input, credentials or engineering work before the roadmap can advance.</p></div></div>
       <div class="grid g2">
         <div class="card"><span class="tag bad">Credentials</span><h3>Real environment values</h3><p>Supabase URLs, keys and provider credentials are needed for a truthful Next.js build and runtime verification.</p></div>
-        <div class="card"><span class="tag bad">Build</span><h3>Broken tooling</h3><p>Next.js lint script is invalid for v16. Legacy Vite build fails on <code>PropertyGallery.tsx</code> syntax errors.</p></div>
-        <div class="card"><span class="tag warn">Quality debt</span><h3>309 lint errors</h3><p>Triage deliberately: fix code and types first, then adjust rules only where justified.</p></div>
+        <div class="card"><span class="tag bad">Permissions</span><h3>Source repo write access</h3><p>Local commit <code>d309765</code> cannot be pushed — HTTP 403 for <code>hudsonargollo</code> on <code>RestNestHQ/restnest</code>.</p></div>
+        <div class="card"><span class="tag warn">Approval</span><h3>ADR-001 and ADR-002</h3><p>Database and public-consolidation decisions need client sign-off before any high-impact change.</p></div>
+        <div class="card"><span class="tag warn">Quality debt</span><h3>309 + 29 lint errors</h3><p>Triage deliberately: fix code and types first, then adjust rules only where justified.</p></div>
         <div class="card"><span class="tag warn">Access</span><h3>Cloudflare &amp; DNS</h3><p>Account resources, hosting topology and permissions must be verified before infrastructure changes.</p></div>
-        <div class="card"><span class="tag warn">Reconcile</span><h3>Audit discrepancy</h3><p>The external report says "100% builds green"; the legacy Vite build currently fails. Resolve before sign-off.</p></div>
+        <div class="card"><span class="tag warn">Reconcile</span><h3>Audit discrepancy</h3><p>The external report says "100% builds green"; the legacy Vite build originally failed. Now repaired locally, pending push and re-verification.</p></div>
         <div class="card"><span class="tag warn">Editorial</span><h3>AI content inputs</h3><p>Confirm brand voice, target languages, approved research sources and image licensing rules.</p></div>
       </div>
     </div>
@@ -278,13 +294,15 @@
           <li class="done">CHECKLIST.md — master evidence record</li>
           <li class="done">checklist.html — this branded view</li>
           <li class="done">PROJECT_STATUS.md — honest status ledger</li>
+          <li class="done">docs/adr/ — five evidence-backed ADRs</li>
           <li class="done">Spec package + three new draft specs</li>
           <li class="done">Commit pushed to canonical main</li>
+          <li class="blocked">Source repairs local only — push blocked</li>
         </ul></div>
         <div class="card"><span class="tag gold">Client action</span><h3>Approval items</h3><ul class="checklist">
           <li>Confirm priorities and phase sequence</li>
           <li>Provide or authorize environment secrets</li>
-          <li>Approve architecture ADRs when written</li>
+          <li>Approve ADR-001 and ADR-002</li>
           <li>Accept staging deployment criteria</li>
           <li class="blocked">Grant explicit production release approval</li>
         </ul></div>

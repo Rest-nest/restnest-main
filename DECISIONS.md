@@ -1,7 +1,8 @@
 # RestNest Decisions Register
 
 **Version:** 1.0.0  
-**Date:** 2026-11-27
+**Date:** 2026-11-27  
+**Updated:** 2026-11-28 — detailed evidence-backed ADRs are maintained in [`docs/adr/`](docs/adr/).
 
 ## Confirmed decisions
 
@@ -20,7 +21,7 @@
 
 ## Architecture decisions requiring investigation
 
-### ADR-001 — Transactional database
+### ADR-001 — Transactional database ([full ADR](docs/adr/ADR-001.md))
 
 Evaluate:
 - Existing Supabase/PostgreSQL continuation.
@@ -45,18 +46,18 @@ Important: Hyperdrive is a connection-pooling/connectivity layer for existing da
 
 No production migration until the ADR is reviewed and explicitly approved.
 
-### ADR-002 — Public website consolidation
+### ADR-002 — Public website consolidation ([full ADR](docs/adr/ADR-002.md))
 
 Preferred direction: consolidate the public site on Next.js after mapping and testing feature parity. Keep the existing admin app unless a separate migration is justified.
 
-### ADR-003 — Analytics source of truth
+### ADR-003 — Analytics source of truth ([full ADR](docs/adr/ADR-003.md))
 
 First-party event collection is the platform's internal event source. GA4, Search Console and Meta remain external systems with their own definitions, sampling, attribution and reporting limits. Do not merge incompatible metrics without labeling.
 
-### ADR-004 — AI publication control
+### ADR-004 — AI publication control ([full ADR](docs/adr/ADR-004.md))
 
 AI-generated articles require explicit human approval. No background job or model output may transition an article directly to approved or published.
 
-### ADR-005 — Production release boundary
+### ADR-005 — Production release boundary ([full ADR](docs/adr/ADR-005.md))
 
 Staging automation is authorized. Production deployment, DNS changes, cutover and production data migration require explicit approval.

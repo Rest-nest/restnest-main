@@ -2,38 +2,55 @@
 
 This document records items that require repository or provider verification. It must be updated during the audit.
 
+**Last updated:** 2026-11-28
+
 ## Repository and application
-- Confirm private source repository access and current branch state.
-- Confirm destination repository contents and history.
-- Verify actual public app topology and feature overlap.
-- Verify admin module inventory and existing build/test commands.
+
+- [x] Private source repository access and branch state confirmed (`RestNestHQ/restnest`, private, HEAD `8755f5f`, branches `main` and `staging`).
+- [x] Destination repository contents and history confirmed (`Rest-nest/restnest-main`, HEAD `8bb1c5e` at setup, clean `main`).
+- [x] Public app topology inventoried statically: Next.js 16 (18 pages, 16 API routes) and legacy Vite (20 routes, 17 overlapping). Runtime feature parity not yet tested.
+- [x] Admin module inventory and build/lint commands confirmed (37 admin components; baseline table in `PROJECT_STATUS.md`).
+- [!] Local source commit `d309765` cannot be pushed — `hudsonargollo` lacks write access on the private source repo (HTTP 403).
+
+## Build and tooling
+
+- [x] Next.js `next lint` command was invalid in Next.js 16; replaced with an ESLint invocation in local commit `d309765`.
+- [x] Legacy Vite build failed on `PropertyGallery.tsx` JSX syntax errors and undefined helpers; repaired in local commit `d309765`, build now exits 0.
+- [x] Legacy `postbuild` IndexNow script pinged production search engines on every build; now gated behind `RESTNEST_INDEXNOW === 'true'`.
+- [ ] 309 root admin lint errors and 29 Next.js lint errors remain. Triage by fixing code/types first; adjust rules only where justified. No blanket suppression.
+- [ ] Next.js build still requires real Supabase environment values; placeholder-only verification is not runtime proof.
 
 ## Database
-- Confirm actual provider and schema.
-- Verify approximate migration count.
-- Inventory RLS, triggers, functions, extensions, storage and auth dependencies.
-- Decide between PostgreSQL continuation, PostgreSQL + Hyperdrive, D1 or hybrid only after ADR.
+
+- [x] Migration count confirmed: 36 in `supabase/migrations/` plus 1 legacy.
+- [x] Static inventory complete: 39 tables, 75 RLS policies, 16 triggers, 13 functions, 0 views, `uuid-ossp` and `pgcrypto` extensions, 22 `auth.uid()` references.
+- [x] ADR-001 drafted: retain Supabase/PostgreSQL; Hyperdrive only as optional connectivity; no D1 replacement. **Client approval pending.**
+- [ ] Confirm actual live provider, region, backup/PITR settings and connection limits.
+- [ ] Enumerate storage objects; 29 source references to the `stoarge` bucket are confirmed and treated as intentional until an approved alias/migration exists.
 
 ## Integrations
-- Verify Hostaway responsibilities and credentials availability.
-- Verify OTP details, expiry, session behavior and rate limits.
-- Verify Maps, Twilio, Mailgun/Resend and Meta configuration.
-- Verify storage bucket spelling and object references.
-- Confirm GA4 and Search Console property access.
+
+- [ ] Verify Hostaway responsibilities and credentials availability (56 source references found).
+- [ ] Verify OTP details, expiry, session behavior and rate limits (guest API routes and migrations found).
+- [ ] Verify Maps, Twilio, Mailgun/Resend and Meta configuration.
+- [ ] Confirm GA4 and Search Console property access.
 
 ## Analytics
-- Define metric semantics with business stakeholders.
-- Confirm consent requirements and retention.
-- Define revenue and occupancy formulas against accounting and booking data.
-- Confirm attribution model and any available ad spend sources.
+
+- [ ] Define metric semantics with business stakeholders (ADR-003 establishes first-party as internal source of truth).
+- [ ] Confirm consent requirements and retention.
+- [ ] Define revenue and occupancy formulas against accounting and booking data.
+- [ ] Confirm attribution model and any available ad spend sources.
 
 ## AI content
-- Select AI provider/model and approved research sources.
-- Define brand voice and editorial templates from existing content.
-- Define target languages and word-count defaults.
-- Define image sourcing/generation provider and licensing rules.
-- Configure reviewer roles and notification channels.
+
+- [ ] Select AI provider/model and approved research sources.
+- [ ] Define brand voice and editorial templates from existing content.
+- [ ] Define target languages and word-count defaults.
+- [ ] Define image sourcing/generation provider and licensing rules.
+- [ ] Configure reviewer roles and notification channels (ADR-004 forbids automatic approval/publication).
 
 ## Production release
-- Production DNS/cutover and deployment remain approval-gated.
-- Existing `restnest.ca` production must remain untouched until explicit approval.
+
+- [ ] Production DNS/cutover and deployment remain approval-gated (ADR-005).
+- [ ] Existing `restnest.ca` production must remain untouched until explicit approval.

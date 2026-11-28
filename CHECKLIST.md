@@ -61,6 +61,7 @@
   - `docs/infrastructure/INFRASTRUCTURE_AND_DEPLOYMENT.md`
   - `docs/security/SECURITY_AND_PRIVACY.md`
 - [x] `PROJECT_STATUS.md` rewritten with verified facts, baseline results, blockers and an honest status table.
+- [x] Five evidence-backed ADRs authored in `docs/adr/` and linked from `DECISIONS.md`.
 - [x] This checklist authored as `CHECKLIST.md` and rendered as `checklist.html` using the audit-report design tokens.
 - [x] All repository changes committed to `Rest-nest/restnest-main` on `main` and pushed.
 
@@ -75,6 +76,16 @@
 - [x] Root dependencies confirmed: `@supabase/supabase-js`, `pg`, Radix UI, Tailwind, Recharts, Zod, React Hook Form, Quill.
 - [x] 36 SQL migrations in `supabase/migrations/` plus 1 legacy migration under `restnest-react/supabase/` — the PRD's "~37" lead is approximately confirmed.
 - [x] Integration references counted by file occurrence (not yet behavior-verified): Hostaway 56, Supabase 152, OTP 29, Maps 23, Twilio 10, Mailgun 10, Resend 6.
+
+**Detailed static inventory (Phase 1, source HEAD `8755f5f`):**
+
+- [x] 39 `CREATE TABLE` statements across migrations covering properties, blog, experiences, inquiries, bookings, guests, owners, accounting, CRM, analytics and guest-portal auth/session tables.
+- [x] 75 `CREATE POLICY` statements and 22 `auth.uid()` references — RLS is an active authorization layer.
+- [x] 16 triggers, 13 functions/procedures, 0 views. Extensions: `uuid-ossp` and `pgcrypto`.
+- [x] 29 source references to the `stoarge` storage bucket — treated as intentional; no blind rename.
+- [x] 221 `console.*` calls across the three app trees — log gating pending.
+- [x] Route inventory: 18 Next.js pages + 16 API routes; 20 legacy Vite routes with 17 overlapping.
+- [x] Admin inventory: 37 component files across all major operational modules.
 
 ### 2.4 Baseline build and lint results — captured before any code change
 
@@ -91,6 +102,14 @@
 | `npm run build` — legacy Vite app | 2 | TypeScript syntax errors in `src/components/PropertyGallery.tsx:272-274` |
 
 Root lint dominant rules: `no-explicit-any` (171), `no-unused-vars` (94), `react-refresh/only-export-components` (38), `react-hooks/rules-of-hooks` (28), `react-hooks/exhaustive-deps` (23).
+
+**Post-baseline repairs — local source commit `d309765` (`main` ahead of `origin/main` by 1, push blocked by missing write access):**
+
+| Change | File | Verification |
+|---|---|---|
+| Replaced the removed `next lint` command with a working ESLint invocation | `restnest-nextjs/package.json` | `CI=1 npm run lint` runs ESLint and reports 29 errors / 4 warnings; pre-existing errors are not suppressed |
+| Repaired broken JSX in the legacy gallery (stray `SwiperSlide`/`Swiper` tags, missing `div` wrappers, undefined `openImageView` and `getCardImageUrl` helpers) | `restnest-react/src/components/PropertyGallery.tsx` | `npm run build` exit `0` |
+| Gated IndexNow pings behind `RESTNEST_INDEXNOW === 'true'` so builds no longer notify production search engines | `restnest-react/scripts/ping-search-engines.mjs` | `node --check` passes; script skips without the flag |
 
 ### 2.5 Alignment with the Club Media audit report
 
@@ -116,8 +135,8 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 - [x] Inventory apps, packages and build commands.
 - [x] Inventory environment variable **names** without exposing values.
 - [x] Inventory migration files by filename and count.
-- [~] Map routes, admin modules and user roles in detail.
-- [~] Inventory external integrations in detail (file counts done, behavior not).
+- [x] Map routes and admin modules in detail (18 Next.js pages, 16 API routes, 20 legacy routes, 37 admin components).
+- [~] Inventory external integrations in detail (file counts and code locations done; runtime behavior not).
 - [x] Capture baseline build/lint results.
 - [x] Capture current staging/production topology without changing production.
 - [x] Create initial status ledger and risk register.
@@ -126,21 +145,24 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 
 ### Phase 1 — Architecture and database decisions
 
-- [ ] Document current architecture from source code, not assumptions.
-- [ ] Compare Supabase/PostgreSQL continuation, PostgreSQL + Hyperdrive, D1 and hybrid options.
-- [ ] Assess RLS, triggers, functions, views, extensions and transaction semantics.
-- [ ] Write and approve ADR-001 (transactional database).
-- [ ] Write and approve ADR-002 (public consolidation on Next.js).
-- [ ] Write and approve ADR-003 (analytics source of truth).
-- [ ] Confirm ADR-004 (AI publication control) and ADR-005 (production release boundary).
-- [ ] Obtain approval for high-impact architecture or data changes.
+- [x] Document current architecture from source code, not assumptions.
+- [x] Compare Supabase/PostgreSQL continuation, PostgreSQL + Hyperdrive, D1 and hybrid options in ADR-001.
+- [x] Assess RLS, triggers, functions, views, extensions and transaction semantics from static inventory.
+- [x] Draft ADR-001 (transactional database) — retain Supabase/PostgreSQL; **approval pending**.
+- [x] Draft ADR-002 (public consolidation on Next.js) — **approval pending**.
+- [x] Record ADR-003 (analytics source of truth) — accepted by client decision D-008.
+- [x] Record ADR-004 (AI publication control) — accepted by client decisions D-009/D-010.
+- [x] Record ADR-005 (production release boundary) — accepted by client decisions D-004/D-005/D-006.
+- [!] Obtain client approval for ADR-001 and ADR-002 before any high-impact architecture or data change.
 
 ### Phase 2 — Repository foundation and CI
 
-- [ ] Establish consistent scripts and checks across apps.
-- [ ] Replace broken Next.js `next lint` script with a working ESLint command.
-- [ ] Repair legacy Vite `PropertyGallery.tsx` syntax errors so its build passes.
-- [ ] Reduce/ triage the 309 root lint errors; add rules where appropriate rather than blanket suppression.
+- [~] Establish consistent scripts and checks across apps.
+- [x] Replace broken Next.js `next lint` script with a working ESLint command (local commit `d309765`).
+- [x] Repair legacy Vite `PropertyGallery.tsx` syntax errors so its build passes (local commit `d309765`).
+- [x] Gate IndexNow notifications behind an explicit flag so builds cannot ping production search engines.
+- [ ] Reduce/triage the 309 root lint errors and 29 Next.js lint errors; add rules where appropriate rather than blanket suppression.
+- [!] Push local source commit `d309765` once write access is granted to `hudsonargollo` on the private repo.
 - [ ] Add or refine CI: install, lint, typecheck, test, build, secret scan.
 - [ ] Configure staging deployment workflow to `restnestnew.clubemkt.digital`.
 - [ ] Centralize environment-specific configuration.
@@ -167,7 +189,7 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 
 ### Phase 5 — Database and infrastructure migration (if approved)
 
-- [ ] Complete full schema, RLS, trigger, function, storage and job inventory.
+- [~] Static schema, RLS, trigger, function and storage-reference inventory complete; live schema and storage objects still unverified.
 - [ ] Back up source database and storage before any change.
 - [ ] Dry-run migrations on a restored copy.
 - [ ] Validate row counts, referential integrity and constraints.
@@ -313,20 +335,25 @@ A feature is complete only when:
 | 2026-11-28 | `npm ci && npm run build` (Next.js) | Install 0, build 0 with placeholder Supabase env, 37 pages |
 | 2026-11-28 | `npm ci && npm run build` (legacy Vite) | Install 0, build 2 (syntax errors) |
 | 2026-11-28 | Configured git identity and committed this checklist | Commit and push to canonical `main` |
+| 2026-11-28 | `grep` counts over `supabase/migrations/*.sql` | 39 tables, 75 policies, 16 triggers, 13 functions, 0 views, 2 extensions |
+| 2026-11-28 | Route and admin-module inventory via `find`/`grep` | 18 Next.js pages, 16 API routes, 20 legacy routes, 37 admin components |
+| 2026-11-28 | ADR-001..005 authored from source evidence | Drafted in `docs/adr/`, linked from `DECISIONS.md` |
+| 2026-11-28 | Patched `PropertyGallery.tsx`, `package.json`, `ping-search-engines.mjs` | Local commit `d309765`; legacy build exit 0; lint script executes; IndexNow gated |
+| 2026-11-28 | `git push origin main` in private source repo | Blocked — HTTP 403, write access not granted |
 
-Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log` and `/tmp/react-build.log` on the server during the session.
+Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
 
 ---
 
 ## 6. Open questions, blockers and decisions required
 
 - [!] Real Supabase URLs/keys and other provider credentials are required for a truthful Next.js build and runtime verification.
-- [!] Next.js lint script (`next lint`) must be replaced for Next.js 16.
-- [!] Legacy Vite build is broken by syntax errors in `PropertyGallery.tsx`.
-- [!] 309 root lint errors need triage: fix code, tighten types, then adjust rules deliberately.
+- [!] Private source repo write access is required to push local commit `d309765` (HTTP 403).
+- [!] ADR-001 and ADR-002 require client approval before any architecture or data change.
+- [!] 309 root lint errors and 29 Next.js lint errors need triage: fix code, tighten types, then adjust rules deliberately.
 - [!] Cloudflare account access and current DNS/hosting topology must be verified before infrastructure work.
 - [!] `gh` token lacks `read:org`; add only if organization-level access becomes necessary.
-- [!] Reconcile the audit report's "100% builds green" claim with the current legacy build failure.
+- [!] Reconcile the audit report's "100% builds green" claim with the original legacy build failure (now repaired locally, not yet pushed).
 - [!] Confirm target languages, brand voice, approved research sources and image licensing for the AI Content Engine.
 - [!] Production readiness requires explicit user approval — no exceptions.
 
@@ -337,14 +364,16 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [x] `CHECKLIST.md` — this master checklist and evidence record.
 - [x] `checklist.html` — client-facing, branded presentation artifact built from the audit-report design tokens.
 - [x] `PROJECT_STATUS.md` — honest status ledger.
+- [x] `docs/adr/ADR-001..005.md` — evidence-backed architecture decisions.
 - [x] Specification package in the repo root, including the three newly authored draft specs.
 - [x] Commit pushed to `Rest-nest/restnest-main` on `main`.
+- [~] Source repairs committed locally (`d309765`) — push blocked pending write access.
 
 **Client acceptance items:**
 
 - [ ] Confirm priorities and phase sequence.
 - [ ] Provide or authorize access to real environment secrets.
-- [ ] Approve architecture ADRs once written.
+- [ ] Approve ADR-001 and ADR-002.
 - [ ] Approve staging deployment and acceptance criteria.
 - [ ] Grant explicit production release approval only when ready.
 
