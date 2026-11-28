@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Checks are deliberately honest: builds and tests block a merge; lint is
+# advisory only while the pre-existing debt in KNOWN_ISSUES.md is triaged.
+# Placeholder Supabase values in the Next.js build prove compilation and
+# static generation only — never runtime correctness or live data.
+
+jobs:
+  admin:
+    name: Admin app — install, build, lint (advisory)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Lint (advisory — debt tracked in KNOWN_ISSUES.md)
+        continue-on-error: true
+        run: npm run lint
+
+  legacy:
+    name: Legacy public app — install, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: restnest-react
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: restnest-react/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      # RESTNEST_INDEXNOW is intentionally unset: CI must never ping search engines.
+      - run: npm run build
+
+  nextjs:
+    name: Next.js public app — install, test, lint, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: restnest-nextjs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: restnest-nextjs/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - name: Lint (advisory — debt tracked in KNOWN_ISSUES.md)
+        continue-on-error: true
+        run: npm run lint
+      - name: Build check (repository variables when available; placeholders otherwise)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co' }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder' }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || 'placeholder' }}
+        run: npm run build
+
+  secret-hygiene:
+    name: Secret hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject tracked .env files
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$'; then
+            echo "::error::A .env file is tracked in source control"
+            exit 1
+          fi
+          echo "No tracked .env files"
+      - name: Scan for common secret patterns
+        run: |
+          if git grep -nIE '(sk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{30,}|SG\.[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' -- ':!*.md' ':!package-lock.json'; then
+            echo "::error::Potential hardcoded secret found"
+            exit 1
+          fi
+          echo "No common secret patterns found"
