@@ -11,14 +11,16 @@ This document records items that require repository or provider verification. It
 - [x] Public app topology inventoried statically: Next.js 16 (18 pages, 16 API routes) and legacy Vite (20 routes, 17 overlapping). Runtime feature parity not yet tested.
 - [x] Admin module inventory and build/lint commands confirmed (37 admin components; baseline table in `PROJECT_STATUS.md`).
 - [x] Source repository is reference-only by design; no commits or pushes are made to it. All deliverables are committed to `Rest-nest/restnest-main`.
-- [ ] Import the verified source repairs (local reference `d309765`) into the canonical repo when rebuild work begins.
+- [x] Full source imported into canonical (`f98d651`) including all local repairs; no `.env` files or secrets included.
+- [x] CI workflow published and active on GitHub; final run `46171646831` completed **success** with all four jobs green.
+- [x] First CI run exposed an undeclared `lucide-react` import in the legacy app; declared at `^0.446.0` with lockfile update (`2b8b23e`).
 
 ## Build and tooling
 
-- [x] Next.js `next lint` command was invalid in Next.js 16; replaced with an ESLint invocation in local commit `d309765`.
-- [x] Legacy Vite build failed on `PropertyGallery.tsx` JSX syntax errors and undefined helpers; repaired in local commit `d309765`, build now exits 0.
+- [x] Next.js `next lint` command was invalid in Next.js 16; replaced with an ESLint invocation in canonical commit `f98d651` (from local reference `d309765`).
+- [x] Legacy Vite build failed on `PropertyGallery.tsx` JSX syntax errors and undefined helpers; repaired in canonical commit `f98d651`, build now exits 0.
 - [x] Legacy `postbuild` IndexNow script pinged production search engines on every build; now gated behind `RESTNEST_INDEXNOW === 'true'`.
-- [ ] 309 root admin lint errors and 29 Next.js lint errors remain. Triage by fixing code/types first; adjust rules only where justified. No blanket suppression.
+- [ ] 193 admin lint errors and 29 Next.js lint errors remain after scoping checks to each app. Triage by fixing code/types first; adjust rules only where justified. No blanket suppression. The earlier 309 figure came from unscoped `eslint .` covering all three app trees.
 - [ ] Next.js build still requires real Supabase environment values; placeholder-only verification is not runtime proof.
 
 ## Database

@@ -124,6 +124,16 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 - [~] Report flags primary risk: two parallel public websites (~3,000 duplicated lines). Next.js is the intended single source of truth after parity verification.
 - [~] Report recommends retaining PostgreSQL rather than replacing it with D1. This aligns with `DECISIONS.md` ADR-001, which requires investigation before selection.
 
+### 2.6 Canonical source import and CI foundation
+
+- [x] All 560 tracked source files imported into `Rest-nest/restnest-main` from the repaired local commit `d309765` (commit `f98d651`). Canonical `README.md` preserved; source README saved as `README.source.md`. No `.env` files or secrets included.
+- [x] Verified the imported tree in its canonical location: root admin build exit 0, legacy Vite build exit 0, Next.js build exit 0 with placeholder env, Next.js `npm test` exit 0 (22/22 tests pass).
+- [x] Added `.github/workflows/ci.yml` with blocking install/build for all three apps, blocking Next.js tests, advisory lint, and secret-hygiene checks. CI never pings search engines.
+- [x] Added a `test` script to the Next.js package so the existing 22 tests run in CI.
+- [x] CI workflow published and **active** on GitHub (`.github/workflows/ci.yml`); final run `46171646831` completed **success** (4/4 jobs). Token scopes now include `workflow`.
+- [x] Admin lint scoped to `eslint src --ext .ts,.tsx`: 211 problems (193 errors, 18 warnings) across 53 files. The earlier 370/309 figure came from unscoped `eslint .` covering all three app trees; Next.js lint is 33 problems (29 errors, 4 warnings).
+- [x] First CI run `46171349028` caught a real defect: the legacy app imported `lucide-react` without declaring it and only built locally because the root admin `node_modules` resolved it. Fixed in `2b8b23e`; rerun `46171646831` completed **success** with all four jobs green.
+
 ---
 
 ## 3. Master checklist by roadmap phase
@@ -158,13 +168,14 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 
 ### Phase 2 — Repository foundation and CI
 
-- [~] Establish consistent scripts and checks across apps.
-- [x] Replace broken Next.js `next lint` script with a working ESLint command (local commit `d309765`).
-- [x] Repair legacy Vite `PropertyGallery.tsx` syntax errors so its build passes (local commit `d309765`).
+- [x] Establish consistent scripts and checks across apps — `test` script added to Next.js.
+- [x] Replace broken Next.js `next lint` script with a working ESLint command (commit `f98d651`).
+- [x] Repair legacy Vite `PropertyGallery.tsx` syntax errors so its build passes (commit `f98d651`).
 - [x] Gate IndexNow notifications behind an explicit flag so builds cannot ping production search engines.
-- [ ] Reduce/triage the 309 root lint errors and 29 Next.js lint errors; add rules where appropriate rather than blanket suppression.
-- [ ] Import the verified source repairs into the canonical repo when rebuild work begins.
-- [ ] Add or refine CI: install, lint, typecheck, test, build, secret scan.
+- [x] Import verified source into the canonical repo (commit `f98d651`).
+- [x] Add CI: install, test, build, advisory lint, secret scan (commit `b0add50`, published and active).
+- [x] Scope admin lint to its own source tree (commit `220f004`).
+- [ ] Reduce/triage the 193 admin lint errors and 29 Next.js lint errors; add rules where appropriate rather than blanket suppression.
 - [ ] Configure staging deployment workflow to `restnestnew.clubemkt.digital`.
 - [ ] Centralize environment-specific configuration.
 - [ ] Add baseline monitoring and error reporting.
@@ -341,6 +352,15 @@ A feature is complete only when:
 | 2026-11-28 | ADR-001..005 authored from source evidence | Drafted in `docs/adr/`, linked from `DECISIONS.md` |
 | 2026-11-28 | Patched `PropertyGallery.tsx`, `package.json`, `ping-search-engines.mjs` | Local commit `d309765`; legacy build exit 0; lint script executes; IndexNow gated |
 | 2026-11-28 | Source-repo push attempted | Not required — private repo is reference-only; all commits go to canonical |
+| 2026-11-28 | `git archive d309765` imported into canonical | Commit `f98d651`: 560 files, 100,167 insertions; no `.env` files |
+| 2026-11-28 | `npm ci && npm run build` in canonical for all three apps | Exit 0 for all builds |
+| 2026-11-28 | `npm test` in canonical Next.js app | 22 tests, 22 pass |
+| 2026-11-28 | Added `.github/workflows/ci.yml` | Commit `b0add50`; GitHub reports workflow active |
+| 2026-11-28 | `gh auth refresh --hostname github.com -s workflow` | Token scopes: `gist`, `read:org`, `repo`, `workflow` |
+| 2026-11-28 | Pushed CI and scoped admin lint | Commits `b0add50`, `220f004`; CI run `46171349028` started |
+| 2026-11-28 | CI run `46171349028` result | Admin/Next.js/secrets pass; legacy fails on undeclared `lucide-react` |
+| 2026-11-28 | Declared `lucide-react` in legacy app | Commit `2b8b23e`; isolated legacy build exit 0 |
+| 2026-11-28 | CI run `46171646831` result | **Success** — admin, legacy, Next.js and secret-hygiene jobs all green |
 
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
 
@@ -349,12 +369,11 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 ## 6. Open questions, blockers and decisions required
 
 - [!] Real Supabase URLs/keys and other provider credentials are required for a truthful Next.js build and runtime verification.
-- [ ] Import verified source repairs into the canonical repo when rebuild work begins (private repo stays reference-only).
+- [x] CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green.
 - [!] ADR-001 and ADR-002 require client approval before any architecture or data change.
-- [!] 309 root lint errors and 29 Next.js lint errors need triage: fix code, tighten types, then adjust rules deliberately.
+- [!] 193 admin lint errors and 29 Next.js lint errors need triage: fix code, tighten types, then adjust rules deliberately.
 - [!] Cloudflare account access and current DNS/hosting topology must be verified before infrastructure work.
-- [!] `gh` token lacks `read:org`; add only if organization-level access becomes necessary.
-- [!] Reconcile the audit report's "100% builds green" claim with the original legacy build failure (now repaired locally, canonical import pending).
+- [!] Reconcile the audit report's "100% builds green" claim with the original legacy build failure (now repaired in canonical and verified by CI).
 - [!] Confirm target languages, brand voice, approved research sources and image licensing for the AI Content Engine.
 - [!] Production readiness requires explicit user approval — no exceptions.
 
@@ -368,7 +387,8 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [x] `docs/adr/ADR-001..005.md` — evidence-backed architecture decisions.
 - [x] Specification package in the repo root, including the three newly authored draft specs.
 - [x] Commit pushed to `Rest-nest/restnest-main` on `main`.
-- [~] Source repairs recorded locally (`d309765`) — canonical import pending.
+- [x] Source imported into canonical (`f98d651`) with all repairs.
+- [x] CI workflow published and active (`b0add50`); admin lint scoped (`220f004`); dependency fix and green CI (`2b8b23e`, run `46171646831`).
 
 **Client acceptance items:**
 

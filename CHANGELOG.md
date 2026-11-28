@@ -17,6 +17,18 @@
   - Gated IndexNow notifications behind an explicit environment flag.
 - Source repo is reference-only; no commits or pushes are made to it. All deliverable commits target the canonical repository.
 
+## 2026-11-28 — Source import and CI foundation
+
+- Imported all 560 tracked source files into the canonical repository (`f98d651`), including the Next.js lint fix, legacy gallery repairs and IndexNow gate.
+- Preserved the canonical `README.md`; the source README is retained as `README.source.md`.
+- Verified all three apps install and build in the canonical location; Next.js tests pass 22/22.
+- Added `.github/workflows/ci.yml` with blocking builds, blocking tests, advisory lint and secret-hygiene checks (`b0add50`).
+- Added a `test` script to the Next.js package.
+- Published the CI workflow after granting `workflow` scope; GitHub reports it active with first run `46171349028`.
+- Scoped admin lint to `eslint src --ext .ts,.tsx` so it no longer includes the sub-app trees.
+- Fixed an undeclared `lucide-react` import in the legacy app exposed by CI (`2b8b23e`); the local build had resolved it via the root admin `node_modules`.
+- CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green.
+
 ## 2026-11-27 — Specification package 1.0.0
 
 - Consolidated RestNest master PRD.

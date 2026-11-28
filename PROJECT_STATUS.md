@@ -1,7 +1,7 @@
 # RestNest Project Status
 
 **Last updated:** 2026-11-28  
-**Status:** Phase 0 baseline captured; Phase 1 ADRs drafted; build/tooling blockers cleared.
+**Status:** Phase 0 baseline captured; Phase 1 ADRs drafted; Phase 2 source imported and CI green; staging deployment pending.
 
 ## Confirmed product decisions
 
@@ -22,7 +22,7 @@
 - [x] `Rest-nest/restnest-main` is publicly readable; `HEAD` = `8bb1c5e9740386fb644b7b6e2ff67fe0079e185c`. Cloned to `/root/restnest-main`; initial tree was clean with only a one-line README.
 - [x] Copied the specification package from `/root/PRD-DOCS` into the repository root. Original README preserved as `README.original.md`.
 - [x] Added the three specs referenced by `README.md` but missing from the package: `docs/database/DATABASE_AND_MIGRATION.md`, `docs/infrastructure/INFRASTRUCTURE_AND_DEPLOYMENT.md`, `docs/security/SECURITY_AND_PRIVACY.md`. Drafts only, not verified implementations.
-- [x] GitHub CLI installed on the server and authenticated as `hudsonargollo` (scopes: `repo`; `read:org` not granted). Git operations configured for HTTPS.
+- [x] GitHub CLI installed on the server and authenticated as `hudsonargollo` (scopes: `gist`, `read:org`, `repo`, `workflow`). Git operations configured for HTTPS.
 - [x] Private source repo `RestNestHQ/restnest` is accessible and PRIVATE; `HEAD` = `8755f5ff87641d537597f3af756e490d27735012`; branches `main` and `staging`. Cloned to `/root/restnest-app`.
 - [x] Source repo has 560 tracked files. Root package is Vite + React + TypeScript (`react` 18.3, `vite` 5.4) with `@supabase/supabase-js`, `pg`, Radix UI, Tailwind, Recharts, Zod. Scripts: `dev`, `build` (`tsc -b && vite build`), `lint`, `preview`.
 - [x] Source contains three application areas: `src/` (134 files, admin components), `restnest-nextjs/` (118 files, Next.js 16.2.1 public app), `restnest-react/` (70 files, legacy Vite public app).
@@ -70,7 +70,7 @@ ADRs drafted from this evidence in `docs/adr/`:
 | `npm ci` (legacy Vite app) | 0 | 810 packages installed |
 | `npm run build` (legacy Vite app) | 2 | TypeScript syntax errors in `src/components/PropertyGallery.tsx` lines 272-274 |
 
-Root-app lint dominant rules: `no-explicit-any` (171), `no-unused-vars` (94), `react-refresh/only-export-components` (38), `react-hooks/rules-of-hooks` (28), `react-hooks/exhaustive-deps` (23). Full logs: `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/react-build.log`.
+Root-app baseline lint dominant rules (unscoped `eslint .`, before source import): `no-explicit-any` (171), `no-unused-vars` (94), `react-refresh/only-export-components` (38), `react-hooks/rules-of-hooks` (28), `react-hooks/exhaustive-deps` (23). This was later found to include the sub-app trees; see the scoped figures in the CI section. Full logs: `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/react-build.log`.
 
 ## Post-baseline repairs (2026-11-28, source HEAD `8755f5f`)
 
@@ -84,6 +84,27 @@ Local reference commit `d309765` in `/root/restnest-app` (`main` ahead of `origi
 
 Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.js lint command now runs but still reports pre-existing errors; they are not suppressed or claimed fixed.
 
+## Canonical source import and CI (Phase 2, commit `f98d651` + `b0add50`)
+
+- [x] All 560 tracked source files imported into `Rest-nest/restnest-main` from source commit `d309765`, including the three repairs. Canonical `README.md` preserved; source README saved as `README.source.md`. No `.env` files or secrets included.
+- [x] Verified the imported tree in its canonical location:
+
+| Command | Exit | Result |
+|---|---|---|
+| `npm ci` (root admin app) | 0 | Dependencies installed from canonical lockfile |
+| `npm run build` (root admin app) | 0 | Build passes; 513 kB chunk warning remains |
+| `npm ci` (legacy Vite app) | 0 | Dependencies installed |
+| `npm run build` (legacy Vite app) | 0 | Build passes; IndexNow notification skipped by default |
+| `npm ci` (Next.js app) | 0 | Dependencies installed |
+| `npm test` (Next.js app) | 0 | 22 tests, 22 pass, 0 fail |
+| `npm run build` (Next.js app, placeholder env) | 0 | Build passes; placeholders are not runtime credentials |
+
+- [x] Added `.github/workflows/ci.yml`: blocking install/build for all three apps, blocking Next.js tests, advisory lint while debt is triaged, and secret hygiene checks (reject tracked `.env`, scan common secret patterns). CI never pings search engines.
+- [x] Added `"test": "node --test src/lib/guest-portal/*.test.mjs"` to the Next.js package.
+- [x] Granted `workflow` scope and published CI: GitHub reports the workflow as **active** at `.github/workflows/ci.yml`. Final run `46171646831` completed **success** with all four jobs green. Token scopes now `gist`, `read:org`, `repo`, `workflow`.
+- [x] Scoped the admin lint script to `eslint src --ext .ts,.tsx` (commit `220f004`). Before the source import, root `eslint .` reported 370 problems because it covered all three app trees; the admin-only figure is **211 problems (193 errors, 18 warnings) across 53 files**. Dominant rules: `no-explicit-any` 113, `no-unused-vars` 72, `exhaustive-deps` 13, `react-refresh` 5. Next.js lint is **33 problems (29 errors, 4 warnings)** across 4 files.
+- [x] First CI run `46171349028` completed: admin, Next.js and secret-hygiene jobs passed; the legacy job failed with `TS2307: Cannot find module 'lucide-react'` in `src/components/PropertyCard.tsx`. The import was undeclared in `restnest-react/package.json` and had resolved locally from the root admin `node_modules`. Fixed in commit `2b8b23e` by declaring `lucide-react@^0.446.0` and updating the lockfile. Second run `46171646831` completed **success** with all four jobs green (admin, legacy, Next.js, secret hygiene).
+
 ## Not yet verified
 
 - [ ] Actual database provider, live schema and production data (static migration inventory is complete).
@@ -96,8 +117,8 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [ ] Current email/SMS provider configuration.
 - [ ] Storage object inventory (the `stoarge` bucket name is confirmed in 29 source references; objects not enumerated).
 - [ ] Real environment configuration; Next.js build was verified only with placeholder values.
-- [ ] Import the verified source repairs into the canonical repo when rebuild work begins (private source stays reference-only).
 - [ ] ADR-001 and ADR-002 client approval before any architecture or data change.
+- [ ] Configure staging deployment to `restnestnew.clubemkt.digital` (Cloudflare access required).
 
 ## Implementation tracking
 
@@ -107,10 +128,10 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | Specification package | Done (placement) | PRD-DOCS copied to repo root; three missing draft specs added | None |
 | Architecture ADR | Drafted | `docs/adr/ADR-001..005.md`, linked from `DECISIONS.md` | Client approval of ADR-001 and ADR-002 |
 | Database evaluation | Static inventory done | 39 tables, 75 policies, 16 triggers, 13 functions; ADR-001 | Live provider access, backup/PITR verification |
-| CI and staging | Not started | Canonical repo has docs only | Cloudflare access, real secrets |
-| Public website | Ready for parity audit | Next.js 16 and legacy Vite apps found; legacy build repaired; lint script runs | Feature-parity matrix; pre-existing lint errors |
-| Source tooling repairs | Local reference `d309765` | Legacy build exit 0; lint script runs; IndexNow gated | Import into canonical repo pending |
-| Admin application | Not started | Vite React admin found; build passes, lint fails | 309 lint errors |
+| CI and staging | CI green, staging pending | `.github/workflows/ci.yml` active; run `46171646831` success (4/4 jobs); first run caught and fixed undeclared dependency | Cloudflare access, real secrets |
+| Public website | Ready for parity audit | Next.js 16 and legacy Vite apps imported into canonical; builds verified | Feature-parity matrix; pre-existing lint errors |
+| Source tooling repairs | Imported | Canonical commit `f98d651` contains all three repairs | None |
+| Admin application | Not started | Vite React admin found; build passes, lint fails | 193 admin lint errors (scoped) |
 | Core integrations | Not started | Hostaway/Twilio/Mailgun/Resend references found | Credentials and runtime verification |
 | Analytics | Not started | Specs present in `docs/analytics/` | Account access, event taxonomy |
 | AI Content Engine | Not started | Specs present in `docs/content-engine/` | Provider/model selection |
