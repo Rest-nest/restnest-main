@@ -1,8 +1,14 @@
-# RestNest — v0.2.0 Release Notes
+# RestNest — v0.2.1 Release Notes
 
 **Date:** 2026-11-28  
-**Tag:** `v0.2.0`  
+**Tag:** `v0.2.1`
 **Scope:** Phase 2 code-complete handoff — analytics foundation and human-approved content automation.  
+
+## What changed in v0.2.1
+
+- `PropertyGallery.tsx` now uses a stable handler ref for keyboard and bedroom-image events, avoiding fresh closure dependencies.
+- Chunk-visibility `Set` refs are captured at effect start so cleanup uses stable local bindings.
+- Next.js lint is now clean: **0 errors, 0 warnings**. Tests and builds remain green.
 **Repository:** `Rest-nest/restnest-main`, branch `main`.
 
 ## Summary
@@ -42,7 +48,7 @@ This is a **source release**, not a production deployment. No live database migr
 
 - `npm test`: **41/41 pass**.
 - Admin, legacy and Next.js `npm run build`: **exit 0**.
-- Next.js lint: **0 errors, 4 advisory warnings**.
+- Next.js lint: **0 errors, 0 warnings**.
 - Admin lint: **182 advisory errors, 18 warnings** (down from 193 errors; tracked in `KNOWN_ISSUES.md`).
 - CI runs:
   - `46175631562` — analytics/content implementation, **4/4 success**.

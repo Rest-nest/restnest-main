@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-28 — v0.2.1 gallery lint cleanup
+
+- Captured stable handler refs for gallery keyboard/custom-event listeners.
+- Captured chunk-key `Set` refs at effect start so cleanup uses stable local bindings.
+- Next.js lint now reports 0 errors and 0 warnings; tests and builds remain green.
+
 ## 2026-11-28 — Lint fixes
 
 - Moved early returns after all hooks in the booking form and property tabs, removing all conditional-hook errors.

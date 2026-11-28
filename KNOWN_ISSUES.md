@@ -20,7 +20,7 @@ This document records items that require repository or provider verification. It
 - [x] Next.js `next lint` command was invalid in Next.js 16; replaced with an ESLint invocation in canonical commit `f98d651` (from local reference `d309765`).
 - [x] Legacy Vite build failed on `PropertyGallery.tsx` JSX syntax errors and undefined helpers; repaired in canonical commit `f98d651`, build now exits 0.
 - [x] Legacy `postbuild` IndexNow script pinged production search engines on every build; now gated behind `RESTNEST_INDEXNOW === 'true'`.
-- [ ] 182 admin lint errors remain after scoping checks to each app; Next.js now reports 0 errors and 4 warnings. Triage by fixing code/types first; adjust rules only where justified. No blanket suppression. The earlier 309 figure came from unscoped `eslint .` covering all three app trees.
+- [ ] 182 admin lint errors remain after scoping checks to each app; Next.js lint is clean with 0 errors and 0 warnings. Triage by fixing code/types first; adjust rules only where justified. No blanket suppression. The earlier 309 figure came from unscoped `eslint .` covering all three app trees.
 - [ ] Next.js build still requires real Supabase environment values; placeholder-only verification is not runtime proof.
 
 ## Database

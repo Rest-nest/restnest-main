@@ -296,6 +296,12 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
   const [activeDesktopChunks, setActiveDesktopChunks] = useState<Record<string, boolean>>({})
   const [activeLightboxImageReady, setActiveLightboxImageReady] = useState(false)
   const lastLightboxIndexRef = useRef<number | null>(null)
+  const galleryHandlersRef = useRef<{
+    openGalleryModal: (slug?: string) => void
+    closeSingleImageView: () => void
+    showPreviousImage: () => void
+    showNextImage: () => void
+  } | null>(null)
   const mobileHeroScrollRef = useRef<HTMLDivElement | null>(null)
   const modalScrollRef = useRef<HTMLDivElement | null>(null)
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({})
@@ -635,7 +641,7 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
       }
 
       // Open gallery modal at the matched section (or first section as fallback)
-      openGalleryModal(targetSlug || undefined)
+      galleryHandlersRef.current?.openGalleryModal(targetSlug || undefined)
     }
 
     window.addEventListener('openGalleryWithImage', handleOpenGalleryWithImage)
@@ -707,7 +713,7 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (singleImageViewOpen) {
-          closeSingleImageView()
+          galleryHandlersRef.current?.closeSingleImageView()
         } else if (galleryModalOpen) {
           setGalleryModalOpen(false)
         }
@@ -715,9 +721,9 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
 
       if (singleImageViewOpen) {
         if (e.key === 'ArrowLeft') {
-          showPreviousImage()
+          galleryHandlersRef.current?.showPreviousImage()
         } else if (e.key === 'ArrowRight') {
-          showNextImage()
+          galleryHandlersRef.current?.showNextImage()
         }
       }
     }
@@ -762,11 +768,12 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
 
   /* ── Desktop chunk IntersectionObserver ── */
   useEffect(() => {
+    const visibleChunkKeys = desktopVisibleChunkKeysRef.current
     if (!galleryModalOpen || isMobileViewport) {
       setActiveDesktopChunks({})
       chunkObserverRef.current?.disconnect()
       chunkObserverRef.current = null
-      desktopVisibleChunkKeysRef.current.clear()
+      visibleChunkKeys.clear()
       if (chunkActivationFrameRef.current !== null) {
         cancelAnimationFrame(chunkActivationFrameRef.current)
         chunkActivationFrameRef.current = null
@@ -788,9 +795,9 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
 
       Object.entries(snapshot).forEach(([key, visible]) => {
         if (visible) {
-          desktopVisibleChunkKeysRef.current.add(key)
+          visibleChunkKeys.add(key)
         } else {
-          desktopVisibleChunkKeysRef.current.delete(key)
+          visibleChunkKeys.delete(key)
         }
       })
 
@@ -801,7 +808,7 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
         if (chunkKeys.length === 0) return
 
         const visibleIndexes = chunkKeys.reduce<number[]>((accumulator, key, chunkIndex) => {
-          if (desktopVisibleChunkKeysRef.current.has(key)) {
+          if (visibleChunkKeys.has(key)) {
             accumulator.push(chunkIndex)
           }
           return accumulator
@@ -867,16 +874,17 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
       }
       observer.disconnect()
       chunkObserverRef.current = null
-      desktopVisibleChunkKeysRef.current.clear()
+      visibleChunkKeys.clear()
     }
   }, [desktopChunkKeysBySection, galleryModalOpen, isMobileViewport, modalSections, refreshSectionOffsets])
 
   /* ── Mobile chunk virtualization ── */
   useEffect(() => {
+    const visibleChunkKeys = mobileVisibleChunkKeysRef.current
     if (!galleryModalOpen || !isMobileViewport) {
       mobileChunkObserverRef.current?.disconnect()
       mobileChunkObserverRef.current = null
-      mobileVisibleChunkKeysRef.current.clear()
+      visibleChunkKeys.clear()
       setMobileActiveChunks({})
       return
     }
@@ -894,9 +902,9 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
 
       Object.entries(snapshot).forEach(([key, visible]) => {
         if (visible) {
-          mobileVisibleChunkKeysRef.current.add(key)
+          visibleChunkKeys.add(key)
         } else {
-          mobileVisibleChunkKeysRef.current.delete(key)
+          visibleChunkKeys.delete(key)
         }
       })
 
@@ -913,7 +921,7 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
         }
 
         const visibleIndexes = chunkKeys.reduce<number[]>((accumulator, key, chunkIndex) => {
-          if (mobileVisibleChunkKeysRef.current.has(key)) {
+          if (visibleChunkKeys.has(key)) {
             accumulator.push(chunkIndex)
           }
           return accumulator
@@ -963,7 +971,7 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
       if (rafId !== null) cancelAnimationFrame(rafId)
       observer.disconnect()
       mobileChunkObserverRef.current = null
-      mobileVisibleChunkKeysRef.current.clear()
+      visibleChunkKeys.clear()
     }
   }, [galleryModalOpen, isMobileViewport, modalSections, mobileChunkKeysBySection, sectionChunksBySlug])
 
@@ -1115,6 +1123,13 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
       lastLightboxIndexRef.current = prev
       return (prev + 1) % images.length
     })
+  }
+
+  galleryHandlersRef.current = {
+    openGalleryModal,
+    closeSingleImageView,
+    showPreviousImage,
+    showNextImage,
   }
 
   const scrollToSection = (slug: string) => {
