@@ -12,7 +12,7 @@ This document records items that require repository or provider verification. It
 - [x] Admin module inventory and build/lint commands confirmed (37 admin components; baseline table in `PROJECT_STATUS.md`).
 - [x] Source repository is reference-only by design; no commits or pushes are made to it. All deliverables are committed to `Rest-nest/restnest-main`.
 - [x] Full source imported into canonical (`f98d651`) including all local repairs; no `.env` files or secrets included.
-- [x] CI workflow published and active on GitHub; final run `46171646831` completed **success** with all four jobs green.
+- [x] CI workflow published and active on GitHub; post-fix run `46171646831` completed **success** with all four jobs green.
 - [x] First CI run exposed an undeclared `lucide-react` import in the legacy app; declared at `^0.446.0` with lockfile update (`2b8b23e`).
 
 ## Build and tooling

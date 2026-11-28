@@ -28,6 +28,7 @@
 - Scoped admin lint to `eslint src --ext .ts,.tsx` so it no longer includes the sub-app trees.
 - Fixed an undeclared `lucide-react` import in the legacy app exposed by CI (`2b8b23e`); the local build had resolved it via the root admin `node_modules`.
 - CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green.
+- A later documentation-only commit stayed green with CI run `46172049917`.
 
 ## 2026-11-27 — Specification package 1.0.0
 

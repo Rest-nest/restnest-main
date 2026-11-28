@@ -130,7 +130,7 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 - [x] Verified the imported tree in its canonical location: root admin build exit 0, legacy Vite build exit 0, Next.js build exit 0 with placeholder env, Next.js `npm test` exit 0 (22/22 tests pass).
 - [x] Added `.github/workflows/ci.yml` with blocking install/build for all three apps, blocking Next.js tests, advisory lint, and secret-hygiene checks. CI never pings search engines.
 - [x] Added a `test` script to the Next.js package so the existing 22 tests run in CI.
-- [x] CI workflow published and **active** on GitHub (`.github/workflows/ci.yml`); final run `46171646831` completed **success** (4/4 jobs). Token scopes now include `workflow`.
+- [x] CI workflow published and **active** on GitHub (`.github/workflows/ci.yml`); post-fix run `46171646831` completed **success** (4/4 jobs). Token scopes now include `workflow`.
 - [x] Admin lint scoped to `eslint src --ext .ts,.tsx`: 211 problems (193 errors, 18 warnings) across 53 files. The earlier 370/309 figure came from unscoped `eslint .` covering all three app trees; Next.js lint is 33 problems (29 errors, 4 warnings).
 - [x] First CI run `46171349028` caught a real defect: the legacy app imported `lucide-react` without declaring it and only built locally because the root admin `node_modules` resolved it. Fixed in `2b8b23e`; rerun `46171646831` completed **success** with all four jobs green.
 
@@ -361,6 +361,7 @@ A feature is complete only when:
 | 2026-11-28 | CI run `46171349028` result | Admin/Next.js/secrets pass; legacy fails on undeclared `lucide-react` |
 | 2026-11-28 | Declared `lucide-react` in legacy app | Commit `2b8b23e`; isolated legacy build exit 0 |
 | 2026-11-28 | CI run `46171646831` result | **Success** â€” admin, legacy, Next.js and secret-hygiene jobs all green |
+| 2026-11-28 | Docs-only commit `a7b0d55` | CI run `46172049917` also green (4/4 jobs) |
 
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
 
