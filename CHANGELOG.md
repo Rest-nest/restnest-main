@@ -15,7 +15,7 @@
   - Replaced the removed `next lint` command with a working ESLint invocation.
   - Repaired `PropertyGallery.tsx` JSX and undefined helpers so the legacy build exits 0.
   - Gated IndexNow notifications behind an explicit environment flag.
-- Source commit is not yet published: push blocked by missing write access on the private source repo.
+- Source repo is reference-only; no commits or pushes are made to it. All deliverable commits target the canonical repository.
 
 ## 2026-11-27 — Specification package 1.0.0
 

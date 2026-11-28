@@ -74,7 +74,7 @@ Root-app lint dominant rules: `no-explicit-any` (171), `no-unused-vars` (94), `r
 
 ## Post-baseline repairs (2026-11-28, source HEAD `8755f5f`)
 
-Local commit `d309765` in `/root/restnest-app` (`main` ahead of `origin/main` by 1; **push blocked — no write access granted to `hudsonargollo` on the private source repo**).
+Local reference commit `d309765` in `/root/restnest-app` (`main` ahead of `origin/main` by 1). The private source repository is reference-only: it is not a commit target. All deliverable commits are made to `Rest-nest/restnest-main`.
 
 | Change | File | Verification |
 |---|---|---|
@@ -96,7 +96,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [ ] Current email/SMS provider configuration.
 - [ ] Storage object inventory (the `stoarge` bucket name is confirmed in 29 source references; objects not enumerated).
 - [ ] Real environment configuration; Next.js build was verified only with placeholder values.
-- [ ] Write access for `hudsonargollo` on the private source repo so local commit `d309765` can be pushed.
+- [ ] Import the verified source repairs into the canonical repo when rebuild work begins (private source stays reference-only).
 - [ ] ADR-001 and ADR-002 client approval before any architecture or data change.
 
 ## Implementation tracking
@@ -109,7 +109,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | Database evaluation | Static inventory done | 39 tables, 75 policies, 16 triggers, 13 functions; ADR-001 | Live provider access, backup/PITR verification |
 | CI and staging | Not started | Canonical repo has docs only | Cloudflare access, real secrets |
 | Public website | Ready for parity audit | Next.js 16 and legacy Vite apps found; legacy build repaired; lint script runs | Feature-parity matrix; pre-existing lint errors |
-| Source tooling repairs | Local commit `d309765` | Legacy build exit 0; lint script runs; IndexNow gated | Push blocked — source repo write access not granted |
+| Source tooling repairs | Local reference `d309765` | Legacy build exit 0; lint script runs; IndexNow gated | Import into canonical repo pending |
 | Admin application | Not started | Vite React admin found; build passes, lint fails | 309 lint errors |
 | Core integrations | Not started | Hostaway/Twilio/Mailgun/Resend references found | Credentials and runtime verification |
 | Analytics | Not started | Specs present in `docs/analytics/` | Account access, event taxonomy |

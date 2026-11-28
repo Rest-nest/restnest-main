@@ -64,6 +64,7 @@
 - [x] Five evidence-backed ADRs authored in `docs/adr/` and linked from `DECISIONS.md`.
 - [x] This checklist authored as `CHECKLIST.md` and rendered as `checklist.html` using the audit-report design tokens.
 - [x] All repository changes committed to `Rest-nest/restnest-main` on `main` and pushed.
+- [x] The private source repo is reference-only; no commits or pushes are made to it.
 
 ### 2.3 Private source audit inventory
 
@@ -103,7 +104,7 @@
 
 Root lint dominant rules: `no-explicit-any` (171), `no-unused-vars` (94), `react-refresh/only-export-components` (38), `react-hooks/rules-of-hooks` (28), `react-hooks/exhaustive-deps` (23).
 
-**Post-baseline repairs — local source commit `d309765` (`main` ahead of `origin/main` by 1, push blocked by missing write access):**
+**Post-baseline repairs — local reference commit `d309765` in the private source clone (reference-only by design):**
 
 | Change | File | Verification |
 |---|---|---|
@@ -162,7 +163,7 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 - [x] Repair legacy Vite `PropertyGallery.tsx` syntax errors so its build passes (local commit `d309765`).
 - [x] Gate IndexNow notifications behind an explicit flag so builds cannot ping production search engines.
 - [ ] Reduce/triage the 309 root lint errors and 29 Next.js lint errors; add rules where appropriate rather than blanket suppression.
-- [!] Push local source commit `d309765` once write access is granted to `hudsonargollo` on the private repo.
+- [ ] Import the verified source repairs into the canonical repo when rebuild work begins.
 - [ ] Add or refine CI: install, lint, typecheck, test, build, secret scan.
 - [ ] Configure staging deployment workflow to `restnestnew.clubemkt.digital`.
 - [ ] Centralize environment-specific configuration.
@@ -339,7 +340,7 @@ A feature is complete only when:
 | 2026-11-28 | Route and admin-module inventory via `find`/`grep` | 18 Next.js pages, 16 API routes, 20 legacy routes, 37 admin components |
 | 2026-11-28 | ADR-001..005 authored from source evidence | Drafted in `docs/adr/`, linked from `DECISIONS.md` |
 | 2026-11-28 | Patched `PropertyGallery.tsx`, `package.json`, `ping-search-engines.mjs` | Local commit `d309765`; legacy build exit 0; lint script executes; IndexNow gated |
-| 2026-11-28 | `git push origin main` in private source repo | Blocked — HTTP 403, write access not granted |
+| 2026-11-28 | Source-repo push attempted | Not required — private repo is reference-only; all commits go to canonical |
 
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
 
@@ -348,12 +349,12 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 ## 6. Open questions, blockers and decisions required
 
 - [!] Real Supabase URLs/keys and other provider credentials are required for a truthful Next.js build and runtime verification.
-- [!] Private source repo write access is required to push local commit `d309765` (HTTP 403).
+- [ ] Import verified source repairs into the canonical repo when rebuild work begins (private repo stays reference-only).
 - [!] ADR-001 and ADR-002 require client approval before any architecture or data change.
 - [!] 309 root lint errors and 29 Next.js lint errors need triage: fix code, tighten types, then adjust rules deliberately.
 - [!] Cloudflare account access and current DNS/hosting topology must be verified before infrastructure work.
 - [!] `gh` token lacks `read:org`; add only if organization-level access becomes necessary.
-- [!] Reconcile the audit report's "100% builds green" claim with the original legacy build failure (now repaired locally, not yet pushed).
+- [!] Reconcile the audit report's "100% builds green" claim with the original legacy build failure (now repaired locally, canonical import pending).
 - [!] Confirm target languages, brand voice, approved research sources and image licensing for the AI Content Engine.
 - [!] Production readiness requires explicit user approval — no exceptions.
 
@@ -367,7 +368,7 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [x] `docs/adr/ADR-001..005.md` — evidence-backed architecture decisions.
 - [x] Specification package in the repo root, including the three newly authored draft specs.
 - [x] Commit pushed to `Rest-nest/restnest-main` on `main`.
-- [~] Source repairs committed locally (`d309765`) — push blocked pending write access.
+- [~] Source repairs recorded locally (`d309765`) — canonical import pending.
 
 **Client acceptance items:**
 

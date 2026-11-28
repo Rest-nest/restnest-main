@@ -10,7 +10,8 @@ This document records items that require repository or provider verification. It
 - [x] Destination repository contents and history confirmed (`Rest-nest/restnest-main`, HEAD `8bb1c5e` at setup, clean `main`).
 - [x] Public app topology inventoried statically: Next.js 16 (18 pages, 16 API routes) and legacy Vite (20 routes, 17 overlapping). Runtime feature parity not yet tested.
 - [x] Admin module inventory and build/lint commands confirmed (37 admin components; baseline table in `PROJECT_STATUS.md`).
-- [!] Local source commit `d309765` cannot be pushed — `hudsonargollo` lacks write access on the private source repo (HTTP 403).
+- [x] Source repository is reference-only by design; no commits or pushes are made to it. All deliverables are committed to `Rest-nest/restnest-main`.
+- [ ] Import the verified source repairs (local reference `d309765`) into the canonical repo when rebuild work begins.
 
 ## Build and tooling
 

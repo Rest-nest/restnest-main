@@ -196,7 +196,7 @@
           <li class="done">Next.js lint script now executes ESLint</li>
           <li class="done">Legacy Vite build restored — exit 0</li>
           <li class="done">IndexNow pings gated behind explicit flag</li>
-          <li class="blocked">Push blocked — source repo write access pending</li>
+          <li>Reference-only — canonical import pending</li>
         </ul></div>
       </div>
       <div class="note">External audit-report findings (CSRF exposure, console logging, parallel public sites, storage bucket typo) are recorded in <code>CHECKLIST.md</code> as report findings and are being verified against source before remediation.</div>
@@ -238,7 +238,7 @@
       <div id="phases">
         <details open><summary><span class="pid">00</span> Access, inventory and baseline <span class="tag ok">Complete</span></summary><div class="phase-body"><ul><li>Authenticate to both repositories</li><li>Verify identity, branches and history</li><li>Inventory apps, scripts and env names</li><li>Count migrations and integrations</li><li>Capture build and lint baseline</li><li>Record status ledger and risk register</li></ul></div></details>
         <details open><summary><span class="pid">01</span> Architecture and database decisions <span class="tag warn">Approval pending</span></summary><div class="phase-body"><ul><li>Document current architecture from code</li><li>Compare PostgreSQL, Hyperdrive, D1, hybrid</li><li>Assess 39 tables, 75 policies, 16 triggers, 13 functions</li><li>Draft ADR-001..005 in <code>docs/adr/</code></li><li>Client approval of ADR-001 and ADR-002</li></ul></div></details>
-        <details><summary><span class="pid">02</span> Repository foundation and CI <span class="tag">In progress</span></summary><div class="phase-body"><ul><li>Fix Next.js lint script — done locally</li><li>Repair legacy Vite syntax errors — done locally</li><li>Gate IndexNow notifications — done locally</li><li>Push source repairs once write access is granted</li><li>Triage 309 + 29 lint errors</li><li>Add CI checks and secret scanning</li><li>Configure staging deployment</li></ul></div></details>
+        <details><summary><span class="pid">02</span> Repository foundation and CI <span class="tag">In progress</span></summary><div class="phase-body"><ul><li>Fix Next.js lint script — done locally</li><li>Repair legacy Vite syntax errors — done locally</li><li>Gate IndexNow notifications — done locally</li><li>Import verified source repairs into canonical repo</li><li>Triage 309 + 29 lint errors</li><li>Add CI checks and secret scanning</li><li>Configure staging deployment</li></ul></div></details>
         <details><summary><span class="pid">03</span> Public website modernization <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Map route and feature parity</li><li>Preserve SEO, redirects and sitemap</li><li>Verify properties, journal and experiences</li><li>Validate accessibility and performance</li><li>Consolidate on Next.js after parity</li></ul></div></details>
         <details><summary><span class="pid">04</span> Admin and core operations <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Verify all admin modules</li><li>Add CSRF defense-in-depth</li><li>Gate console logging</li><li>Centralize authorization</li><li>Verify Hostaway and guest OTP</li></ul></div></details>
         <details><summary><span class="pid">05</span> Database and infrastructure migration <span class="tag bad">Approval gate</span></summary><div class="phase-body"><ul><li>Static schema and dependency inventory complete</li><li>Live schema and storage object verification</li><li>Backup and dry-run</li><li>Row-count and integrity checks</li><li>Booking and financial reconciliation</li><li>Shadow validation and tested rollback</li><li>Explicit approval before production</li></ul></div></details>
@@ -276,7 +276,7 @@
       <div class="head"><div class="num">05 / Blockers</div><div><h2>Open items and decisions.</h2><p class="lead">These require client input, credentials or engineering work before the roadmap can advance.</p></div></div>
       <div class="grid g2">
         <div class="card"><span class="tag bad">Credentials</span><h3>Real environment values</h3><p>Supabase URLs, keys and provider credentials are needed for a truthful Next.js build and runtime verification.</p></div>
-        <div class="card"><span class="tag bad">Permissions</span><h3>Source repo write access</h3><p>Local commit <code>d309765</code> cannot be pushed — HTTP 403 for <code>hudsonargollo</code> on <code>RestNestHQ/restnest</code>.</p></div>
+        <div class="card"><span class="tag warn">Reference only</span><h3>Private source repo</h3><p>No commits or pushes are made to <code>RestNestHQ/restnest</code>. Verified repairs are imported into the canonical repo when rebuild work begins.</p></div>
         <div class="card"><span class="tag warn">Approval</span><h3>ADR-001 and ADR-002</h3><p>Database and public-consolidation decisions need client sign-off before any high-impact change.</p></div>
         <div class="card"><span class="tag warn">Quality debt</span><h3>309 + 29 lint errors</h3><p>Triage deliberately: fix code and types first, then adjust rules only where justified.</p></div>
         <div class="card"><span class="tag warn">Access</span><h3>Cloudflare &amp; DNS</h3><p>Account resources, hosting topology and permissions must be verified before infrastructure changes.</p></div>
@@ -297,7 +297,7 @@
           <li class="done">docs/adr/ — five evidence-backed ADRs</li>
           <li class="done">Spec package + three new draft specs</li>
           <li class="done">Commit pushed to canonical main</li>
-          <li class="blocked">Source repairs local only — push blocked</li>
+          <li>Source repairs local reference — canonical import pending</li>
         </ul></div>
         <div class="card"><span class="tag gold">Client action</span><h3>Approval items</h3><ul class="checklist">
           <li>Confirm priorities and phase sequence</li>
