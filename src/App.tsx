@@ -20,6 +20,7 @@ const ReEngagementDashboard = lazy(() => import('@/components/admin/ReEngagement
 const SEOManager = lazy(() => import('@/components/admin/SEOManager').then((module) => ({ default: module.SEOManager })));
 const AccountingSystem = lazy(() => import('@/components/admin/accounting/AccountingSystem').then((module) => ({ default: module.AccountingSystem })));
 const UsersManager = lazy(() => import('@/components/admin/UsersManager').then((module) => ({ default: module.UsersManager })));
+const ContentAutomationManager = lazy(() => import('@/components/admin/ContentAutomationManager').then((module) => ({ default: module.ContentAutomationManager })));
 
 export type AdminRole = 'super_admin' | 'admin';
 
@@ -109,6 +110,8 @@ function App() {
         return <AmenitiesManager />;
       case 'blog':
         return <BlogManager />;
+      case 'content-studio':
+        return <ContentAutomationManager />;
       case 'experiences':
         return <ExperiencesManager />;
       case 'inquiries':

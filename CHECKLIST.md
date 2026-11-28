@@ -13,6 +13,8 @@
 
 ## 0. How to read this checklist
 
+Status convention used below: `[x]` means the code exists and was verified locally by tests/builds in the canonical repository; it does **not** mean a migration was applied or a staging/production journey was exercised. `[ ]` means not implemented or not verified. Live evidence is recorded in section 5.
+
 | Mark | Meaning |
 |---|---|
 | `[x]` | Verified in this engagement with command output, file evidence or provider evidence |
@@ -136,6 +138,16 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 
 ---
 
+### 2.7 Analytics and blog automation implementation (code verified; staging pending)
+
+- Two migrations add first-party analytics (`analytics_events`, daily aggregates, integrations, sync jobs, attribution, consent) and the content engine (topics, generation jobs, articles, revisions, research sources, links, reviews, publication jobs, media, settings), with RLS and admin policies.
+- The public event endpoint validates its schema, strips personal identifiers, honours opt-out, checks allowed origins and rate-limits per visitor. It has no third-party dependency and returns `503` rather than inventing storage.
+- GA4, Search Console and Meta adapters use server-only credentials; without them they report `skipped / not_configured` with no metrics. Third-party values are stored under provider-labelled dimensions and never added to first-party totals.
+- The content provider falls back to a deterministic, clearly labelled mock draft when no AI credentials are configured. Only approved source domains contribute claims; sources outside the list are held for human review.
+- A tested state machine forbids automation from approving a draft or publishing without human approval. Settings cannot disable approval. Publication writes the reviewer id and revalidates the blog cache.
+- Admin APIs require a signed-in Supabase admin Bearer token; server-side CORS is limited to explicit origins. The admin UI exposes a First-party analytics tab and a Content Studio with review queue, editor, topics and settings.
+- Verification: `npm test` 37/37 pass; admin `npm run build` exit 0; Next.js `npm run build` exit 0 with placeholder Supabase env. Nothing in this subsection has been applied to a live database or exercised in staging.
+
 ## 3. Master checklist by roadmap phase
 
 ### Phase 0 — Access, inventory and baseline
@@ -212,38 +224,39 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 
 ### Phase 6 — Analytics foundation
 
-- [ ] Define event taxonomy and versioning.
-- [ ] Implement consent model.
-- [ ] Ensure first-party collection works without third parties.
-- [ ] Add event validation and deduplication.
-- [ ] Integrate GA4, Search Console and Meta Pixel foundations.
+- [x] Define event taxonomy and versioning (`FIRST_PARTY_EVENTS`, `eventVersion`).
+- [x] Implement consent model (consent state stored per event; opt-out events ignored by the API).
+- [x] Ensure first-party collection works without third parties (opt-in client, event API, event store).
+- [x] Add validation, origin allow-list and per-visitor rate limits. Deduplication remains open.
+- [x] Integrate GA4, Search Console and Meta adapters with explicit `not_configured` results when credentials are absent.
 - [ ] Reconcile booking and revenue metrics with authoritative sources.
 
 ### Phase 7 — AI Content Engine foundation
 
-- [ ] Define content schema and editorial calendar.
-- [ ] Implement topic discovery and source storage.
-- [ ] Abstract AI provider and track generation cost.
-- [ ] Generate five researched drafts per week.
-- [ ] Enforce human approval; never auto-publish.
-- [ ] Preserve research references, revisions, reviewer identity and publication history.
+- [x] Define content schema, automation settings and editorial calendar fields (`content_*` migrations).
+- [x] Implement topic and approved-source storage. Automatic topic discovery remains open.
+- [x] Abstract AI provider and record model, prompt version, token usage and estimated cost.
+- [ ] Generate five researched drafts per week end-to-end: the weekly endpoint exists, but generation is disabled and editorial inputs are placeholders.
+- [x] Enforce human approval; never auto-publish (state machine, API and admin UI; unit-tested).
+- [x] Preserve research references, revisions, reviewer identity and publication history.
 
 ### Phase 8 — Admin analytics and content interfaces
 
-- [ ] Executive analytics dashboard.
-- [ ] Traffic, acquisition and property analytics.
+- [x] First-party executive analytics panel (Analytics → First-party tab).
+- [x] Traffic and acquisition views: top events, pages and sources.
 - [ ] Booking funnel and revenue reporting.
-- [ ] Content Engine dashboard and review queue.
-- [ ] Approval, revision and scheduling UX.
-- [ ] Integration settings and status views.
+- [x] Content Engine review queue and editor (admin Content Studio).
+- [x] Approval, revision, rejection and scheduling UX with mandatory human attribution.
+- [x] Integration status and sync controls; missing credentials are reported honestly.
 
 ### Phase 9 — Publication, SEO and content measurement
 
-- [ ] Publish only approved articles.
-- [ ] Sitemap updates and cache revalidation.
+- [x] Publish only human-approved articles; publication records the reviewer and updates `blog_posts`.
+- [ ] Sitemap updates (not implemented).
+- [x] On-demand Next.js cache revalidation for `/blog` and the article path on publication.
 - [ ] Structured data and metadata validation.
-- [ ] Article-level analytics.
-- [ ] Search Console reporting.
+- [ ] Article-level analytics reporting UI (`content_view` events are captured; no dashboard yet).
+- [x] Search Console adapter (live sync requires credentials).
 - [ ] Content-to-property and content-to-booking attribution.
 
 ### Phase 10 — Hardening and acceptance
@@ -363,6 +376,11 @@ A feature is complete only when:
 | 2026-11-28 | CI run `46171646831` result | **Success** — admin, legacy, Next.js and secret-hygiene jobs all green |
 | 2026-11-28 | Docs-only commit `a7b0d55` | CI run `46172049917` also green (4/4 jobs) |
 
+| 2026-11-28 | `npm test` after analytics/content implementation | 37 tests, 37 pass (22 existing + 15 new) |
+| 2026-11-28 | `npm run build` in canonical admin app | Exit 0; Content Studio and First-party panel chunks emitted |
+| 2026-11-28 | `npm run build` in canonical Next.js app (placeholder env) | Exit 0; analytics/content API routes and `proxy` compiled |
+| 2026-11-28 | Automation routes inspected for authorization | All `/api/admin/*` require a Supabase admin Bearer token; CORS origin allow-list present |
+
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
 
 ---
@@ -375,7 +393,8 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [!] 193 admin lint errors and 29 Next.js lint errors need triage: fix code, tighten types, then adjust rules deliberately.
 - [!] Cloudflare account access and current DNS/hosting topology must be verified before infrastructure work.
 - [!] Reconcile the audit report's "100% builds green" claim with the original legacy build failure (now repaired in canonical and verified by CI).
-- [!] Confirm target languages, brand voice, approved research sources and image licensing for the AI Content Engine.
+- [!] Target languages, brand voice, approved sources and image licensing remain placeholders; generation is disabled until editorial review in staging.
+- [!] Analytics/content migrations are not applied to any live database; no staging verification has been performed.
 - [!] Production readiness requires explicit user approval — no exceptions.
 
 ---
@@ -390,6 +409,7 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [x] Commit pushed to `Rest-nest/restnest-main` on `main`.
 - [x] Source imported into canonical (`f98d651`) with all repairs.
 - [x] CI workflow published and active (`b0add50`); admin lint scoped (`220f004`); dependency fix and green CI (`2b8b23e`, run `46171646831`).
+- [x] Analytics and blog automation implementation, documented in `docs/analytics/IMPLEMENTATION_STATUS.md` and `docs/content-engine/IMPLEMENTATION_STATUS.md` (code verified locally; staging pending).
 
 **Client acceptance items:**
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-28 — Analytics and blog automation (code, staging pending)
+
+- Added first-party analytics migrations: raw events, daily aggregates, integration status, sync jobs, attribution and consent, with RLS/admin policies.
+- Added a consent-aware event endpoint with schema validation, PII stripping, origin allow-list and per-visitor rate limiting; no third-party dependency.
+- Added GA4, Search Console and Meta adapters that report `not_configured` without credentials and store provider-labelled metrics separately from first-party totals.
+- Added content-engine migrations and a provider abstraction with a labelled mock fallback, approved-source filtering and job cost tracking.
+- Added a tested state machine that forbids automation approval and unapproved publication; approval cannot be disabled.
+- Added admin APIs and UI: First-party analytics tab, Content Studio review queue, editor, topics, settings, scheduling and publication with cache revalidation.
+- Added explicit-origin CORS via Next.js 16 `proxy.ts` and an explicit `VITE_AUTOMATION_API_ORIGIN` so staging cannot silently target production.
+- Verification: `npm test` 37/37 pass; admin build exit 0; Next.js build exit 0 with placeholder Supabase env. No migration applied to a live database.
+
 ## 2026-11-28 — Phase 1 audit foundation
 
 - Authored five evidence-backed ADRs in `docs/adr/` and linked them from `DECISIONS.md`.

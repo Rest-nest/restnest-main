@@ -105,6 +105,18 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Scoped the admin lint script to `eslint src --ext .ts,.tsx` (commit `220f004`). Before the source import, root `eslint .` reported 370 problems because it covered all three app trees; the admin-only figure is **211 problems (193 errors, 18 warnings) across 53 files**. Dominant rules: `no-explicit-any` 113, `no-unused-vars` 72, `exhaustive-deps` 13, `react-refresh` 5. Next.js lint is **33 problems (29 errors, 4 warnings)** across 4 files.
 - [x] First CI run `46171349028` completed: admin, Next.js and secret-hygiene jobs passed; the legacy job failed with `TS2307: Cannot find module 'lucide-react'` in `src/components/PropertyCard.tsx`. The import was undeclared in `restnest-react/package.json` and had resolved locally from the root admin `node_modules`. Fixed in commit `2b8b23e` by declaring `lucide-react@^0.446.0` and updating the lockfile. Second run `46171646831` completed **success** with all four jobs green (admin, legacy, Next.js, secret hygiene).
 
+## Analytics and blog automation implementation (2026-11-28, code verified locally)
+
+- [x] Added `supabase/migrations/20261128000001_first_party_analytics.sql` and `20261128000002_content_automation.sql`: event store, aggregates, integrations, sync jobs, attribution, consent, topics, jobs, articles, revisions, research sources, links, reviews, publication jobs, media and settings, with RLS/admin policies.
+- [x] Added a validated first-party event endpoint with PII stripping, consent opt-out, origin allow-list and per-visitor rate limiting; no third-party dependency.
+- [x] Added GA4, GSC and Meta adapters that report `skipped/not_configured` with no credentials; provider-labelled aggregates are never merged into first-party totals.
+- [x] Added a content provider abstraction with a labelled deterministic mock fallback, approved-source filtering and opt-in OpenAI-compatible provider.
+- [x] Added a tested state machine: automation cannot approve a draft or publish without human approval; approval cannot be disabled in settings.
+- [x] Added admin APIs (topics, generate, weekly generate, articles, article detail, transitions, settings, analytics overview/refresh/sync) with Bearer-token admin authorization and explicit-origin CORS.
+- [x] Added admin UI: Analytics → First-party tab and a Content Studio section with review queue, editor, topics and settings. `VITE_AUTOMATION_API_ORIGIN` must be set explicitly so staging never targets production by accident.
+- [x] Verification: `npm test` 37/37 pass; admin build exit 0; Next.js build exit 0 with placeholder Supabase env (14 API routes compiled).
+- [ ] No migration has been applied to a live database; no staging or production verification; no provider credentials; editorial inputs are placeholders; consent UI and retention policy are pending.
+
 ## Not yet verified
 
 - [ ] Actual database provider, live schema and production data (static migration inventory is complete).
@@ -113,7 +125,9 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [ ] Existing admin roles and permission model.
 - [ ] Current Cloudflare account resources and permissions.
 - [ ] Current production hosting and DNS configuration.
-- [ ] Existing GA4, GSC and Meta account configuration.
+- [ ] Existing GA4, GSC and Meta account configuration (adapters are coded but untested against live accounts).
+- [ ] Analytics and content migrations against a real Supabase database.
+- [ ] Consent banner, retention policy and event deduplication.
 - [ ] Current email/SMS provider configuration.
 - [ ] Storage object inventory (the `stoarge` bucket name is confirmed in 29 source references; objects not enumerated).
 - [ ] Real environment configuration; Next.js build was verified only with placeholder values.
@@ -131,11 +145,11 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | CI and staging | CI green, staging pending | `.github/workflows/ci.yml` active; run `46171646831` success (4/4 jobs); first run caught and fixed undeclared dependency | Cloudflare access, real secrets |
 | Public website | Ready for parity audit | Next.js 16 and legacy Vite apps imported into canonical; builds verified | Feature-parity matrix; pre-existing lint errors |
 | Source tooling repairs | Imported | Canonical commit `f98d651` contains all three repairs | None |
-| Admin application | Not started | Vite React admin found; build passes, lint fails | 193 admin lint errors (scoped) |
+| Admin application | Builds; automation UI added | Vite React admin with First-party tab and Content Studio; build exit 0 | 193 admin lint errors (scoped) |
 | Core integrations | Not started | Hostaway/Twilio/Mailgun/Resend references found | Credentials and runtime verification |
-| Analytics | Not started | Specs present in `docs/analytics/` | Account access, event taxonomy |
-| AI Content Engine | Not started | Specs present in `docs/content-engine/` | Provider/model selection |
-| Testing and hardening | Not started | No test dependencies found in root package.json | Test framework selection |
+| Analytics | Code complete, staging pending | Migrations, event API, adapters and admin panel; 37/37 tests pass | No live DB or provider credentials |
+| AI Content Engine | Code complete, staging pending | Content migrations, provider abstraction, approval state machine, admin review queue | Editorial inputs are placeholders; generation disabled |
+| Testing and hardening | Partial | 37 Next.js node:test cases pass; builds pass | No E2E, authorization or accessibility review yet |
 | Production readiness | Approval-gated | Production must remain untouched | Explicit user approval |
 
 ## Reporting rule

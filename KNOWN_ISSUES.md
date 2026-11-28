@@ -40,6 +40,9 @@ This document records items that require repository or provider verification. It
 
 ## Analytics
 
+- [ ] Analytics migrations are not applied to a live database; endpoint behaviour is verified only by unit tests and builds.
+- [ ] No consent banner or retention policy is implemented; the API honours an opt-out consent value but legal requirements are unconfirmed.
+- [ ] Event deduplication, booking-funnel and revenue reconciliation remain open.
 - [ ] Define metric semantics with business stakeholders (ADR-003 establishes first-party as internal source of truth).
 - [ ] Confirm consent requirements and retention.
 - [ ] Define revenue and occupancy formulas against accounting and booking data.
@@ -47,6 +50,9 @@ This document records items that require repository or provider verification. It
 
 ## AI content
 
+- [ ] Target languages, brand voice, approved sources and image licensing are placeholders; scheduled generation is disabled by default.
+- [ ] No live AI credentials: drafts come from a labelled deterministic mock and cannot be published without human approval.
+- [ ] Automatic topic discovery, reviewer notifications and sitemap updates are not implemented.
 - [ ] Select AI provider/model and approved research sources.
 - [ ] Define brand voice and editorial templates from existing content.
 - [ ] Define target languages and word-count defaults.

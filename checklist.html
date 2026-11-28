@@ -200,9 +200,16 @@
         </ul></div>
         <div class="card"><span class="tag ok">Green</span><h3>CI foundation</h3><ul class="checklist">
           <li class="done">Install + build checks for all three apps</li>
-          <li class="done">22 Next.js unit tests pass</li>
+          <li class="done">37 Next.js unit tests pass</li>
           <li class="done">Secret-hygiene checks configured</li>
           <li class="done">Run 46171646831 — 4/4 jobs green</li>
+        </ul></div>
+        <div class="card"><span class="tag warn">Code complete</span><h3>Analytics &amp; content automation</h3><ul class="checklist">
+          <li class="done">First-party event store and consent-aware API</li>
+          <li class="done">GA4 / GSC / Meta adapters — no fabricated metrics</li>
+          <li class="done">AI drafts with mandatory human approval</li>
+          <li class="done">Admin review queue, scheduling and publication</li>
+          <li class="blocked">37/37 tests pass; staging verification pending</li>
         </ul></div>
       </div>
       <div class="note">External audit-report findings (CSRF exposure, console logging, parallel public sites, storage bucket typo) are recorded in <code>CHECKLIST.md</code> as report findings and are being verified against source before remediation.</div>
@@ -248,10 +255,10 @@
         <details><summary><span class="pid">03</span> Public website modernization <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Map route and feature parity</li><li>Preserve SEO, redirects and sitemap</li><li>Verify properties, journal and experiences</li><li>Validate accessibility and performance</li><li>Consolidate on Next.js after parity</li></ul></div></details>
         <details><summary><span class="pid">04</span> Admin and core operations <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Verify all admin modules</li><li>Add CSRF defense-in-depth</li><li>Gate console logging</li><li>Centralize authorization</li><li>Verify Hostaway and guest OTP</li></ul></div></details>
         <details><summary><span class="pid">05</span> Database and infrastructure migration <span class="tag bad">Approval gate</span></summary><div class="phase-body"><ul><li>Static schema and dependency inventory complete</li><li>Live schema and storage object verification</li><li>Backup and dry-run</li><li>Row-count and integrity checks</li><li>Booking and financial reconciliation</li><li>Shadow validation and tested rollback</li><li>Explicit approval before production</li></ul></div></details>
-        <details><summary><span class="pid">06</span> Analytics foundation <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Event taxonomy and consent model</li><li>First-party collector</li><li>GA4, GSC and Meta foundations</li><li>Metric reconciliation</li></ul></div></details>
-        <details><summary><span class="pid">07</span> AI Content Engine <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Content schema and editorial calendar</li><li>Research and source storage</li><li>Provider abstraction and cost tracking</li><li>Five drafts per week</li><li>Mandatory human approval</li></ul></div></details>
-        <details><summary><span class="pid">08</span> Admin analytics and content UI <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Executive and traffic dashboards</li><li>Booking funnel and revenue reporting</li><li>Review queue and editor</li><li>Approval, revision and scheduling UX</li></ul></div></details>
-        <details><summary><span class="pid">09</span> Publication, SEO and measurement <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Publish approved articles only</li><li>Sitemap and cache revalidation</li><li>Structured data validation</li><li>Article-level performance attribution</li></ul></div></details>
+        <details><summary><span class="pid">06</span> Analytics foundation <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>Event taxonomy and consent model — done</li><li>First-party collector and event API — done</li><li>GA4, GSC and Meta adapters — done (no credentials)</li><li>Metric reconciliation — pending</li></ul></div></details>
+        <details><summary><span class="pid">07</span> AI Content Engine <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>Content schema, settings and calendar fields — done</li><li>Research and approved-source storage — done</li><li>Provider abstraction and cost tracking — done</li><li>Five drafts per week — endpoint ready, generation disabled pending editorial input</li><li>Mandatory human approval — done and unit-tested</li></ul></div></details>
+        <details><summary><span class="pid">08</span> Admin analytics and content UI <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>First-party analytics panel — done</li><li>Booking funnel and revenue reporting — pending</li><li>Review queue and editor — done</li><li>Approval, revision and scheduling UX — done</li></ul></div></details>
+        <details><summary><span class="pid">09</span> Publication, SEO and measurement <span class="tag warn">Partial</span></summary><div class="phase-body"><ul><li>Publish approved articles only — done</li><li>Cache revalidation — done; sitemap updates pending</li><li>Structured data validation — pending</li><li>Article-level analytics and attribution — pending</li></ul></div></details>
         <details><summary><span class="pid">10</span> Hardening and acceptance <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Unit, integration and E2E tests</li><li>Security and accessibility review</li><li>Performance targets</li><li>Backup/restore and failure testing</li></ul></div></details>
         <details><summary><span class="pid">11</span> Staging soak and acceptance <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Automatic staging deployment</li><li>Smoke and manual acceptance tests</li><li>Fix blockers</li><li>Confirm monitoring and rollback</li></ul></div></details>
         <details><summary><span class="pid">12</span> Production release <span class="tag bad">Approval gate</span></summary><div class="phase-body"><ul><li>Release plan and owner</li><li>Backup, rollback and DNS plan</li><li>Explicit written approval</li><li>Deploy, smoke test, monitor</li><li>Do not retire old infrastructure early</li></ul></div></details>
@@ -287,7 +294,8 @@
         <div class="card"><span class="tag warn">Quality debt</span><h3>193 + 29 lint errors</h3><p>Triage deliberately: fix code and types first, then adjust rules only where justified. The earlier 309 figure was unscoped.</p></div>
         <div class="card"><span class="tag warn">Access</span><h3>Cloudflare &amp; DNS</h3><p>Account resources, hosting topology and permissions must be verified before infrastructure changes.</p></div>
         <div class="card"><span class="tag ok">Reconciled</span><h3>Audit discrepancy</h3><p>The external report says "100% builds green"; the legacy Vite build originally failed. It is now repaired in canonical and verified by green CI.</p></div>
-        <div class="card"><span class="tag warn">Editorial</span><h3>AI content inputs</h3><p>Confirm brand voice, target languages, approved research sources and image licensing rules.</p></div>
+        <div class="card"><span class="tag warn">Editorial</span><h3>AI content inputs</h3><p>Brand voice, target languages, approved research sources and image licensing are placeholders. Generation stays disabled until editorial review in staging.</p></div>
+        <div class="card"><span class="tag warn">Staging</span><h3>Migrations not applied</h3><p>Analytics and content migrations, event collection and publication flows are code-verified only; no live database or staging journey has been exercised.</p></div>
       </div>
     </div>
   </section>
