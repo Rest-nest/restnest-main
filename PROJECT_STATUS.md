@@ -118,6 +118,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Added admin UI: Analytics → First-party tab and a Content Studio section with review queue, editor, topics and settings. `VITE_AUTOMATION_API_ORIGIN` must be set explicitly so staging never targets production by accident.
 - [x] Verification: `npm test` 41/41 pass; admin build exit 0; Next.js build exit 0 with placeholder Supabase env (15 API routes compiled).
 - [x] CI run `46175631562` for commit `4edb9a7` completed **success** with all four jobs green (admin, legacy, Next.js, secret hygiene).
+- [x] CI run `46177469466` for commit `42f9512` completed **success** with all four jobs green (consent hardening).
 - [ ] No migration has been applied to a live database; no staging or production verification; no provider credentials; editorial inputs are placeholders; legal consent requirements and retention schedule are unconfirmed.
 
 ## Not yet verified
