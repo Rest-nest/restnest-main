@@ -2,7 +2,7 @@
 
 **Repository:** `Rest-nest/restnest-main`  
 **Branch:** `main`  
-**Release baseline recorded here:** `2166289c66058c4c30a7b4053cb6a456c527ebf2` (`v0.2.1`)  
+**Latest commit recorded here:** `e3cdb11ea45864e2b435a2ca187e1bb0bce2a3bf`
 **Scope:** Every commit and tag push made during this engagement. The private source repository `RestNestHQ/restnest` was reference-only and was never committed to or pushed.
 
 ## Policy evidence
@@ -39,6 +39,8 @@ Times are UTC, taken from GitHub run creation times where available and from com
 | `2a8d12e` | 2026-11-28 19:38 | docs: add v0.2.0 phase 2 release notes | `46182237252` | Success, 4/4 jobs |
 | `955bf6c` | 2026-11-28 19:47 | fix: make Next.js lint fully clean | `46183001840` | Success, 4/4 jobs |
 | `2166289` | 2026-11-28 19:49 | docs: record v0.2.1 green CI run | `46183163612` | Success, 4/4 jobs |
+| `2e8768e` | 2026-11-28 20:33 | docs: add canonical commit and push audit log | `46187063214` | Success, 4/4 jobs |
+| `e3cdb11` | 2026-11-28 20:57 | feat: harden sitemap generation and env-driven site URL | `46189079653` | Success, 4/4 jobs |
 
 ## Tag and release pushes
 

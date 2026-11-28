@@ -124,6 +124,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] CI run `46177800706` for commit `40a0924` completed **success** with all four jobs green (legacy pixel removal).
 - [x] CI run `46178916417` for commit `90af816` completed **success** with all four jobs green (lint fixes).
 - [x] CI run `46183001840` for commit `955bf6c` completed **success** with all four jobs green (gallery lint cleanup).
+- [x] CI run `46189079653` for commit `e3cdb11` completed **success** with all four jobs green (sitemap hardening).
 - [ ] No migration has been applied to a live database; no staging or production verification; no provider credentials; editorial inputs are placeholders; legal consent requirements and retention schedule are unconfirmed.
 
 ## Not yet verified

@@ -391,6 +391,7 @@ A feature is complete only when:
 | 2026-11-28 | CI run `46177800706` for commit `40a0924` | **Success** — legacy pixel removal verified, 4/4 jobs green |
 | 2026-11-28 | CI run `46178916417` for commit `90af816` | **Success** — lint fixes verified, 4/4 jobs green |
 | 2026-11-28 | CI run `46183001840` for commit `955bf6c` | **Success** — gallery lint cleanup verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46189079653` for commit `e3cdb11` | **Success** — sitemap hardening verified, 4/4 jobs green |
 
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
 
