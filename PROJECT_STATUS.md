@@ -108,15 +108,17 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 ## Analytics and blog automation implementation (2026-11-28, code verified locally)
 
 - [x] Added `supabase/migrations/20261128000001_first_party_analytics.sql` and `20261128000002_content_automation.sql`: event store, aggregates, integrations, sync jobs, attribution, consent, topics, jobs, articles, revisions, research sources, links, reviews, publication jobs, media and settings, with RLS/admin policies.
-- [x] Added a validated first-party event endpoint with PII stripping, consent opt-out, origin allow-list and per-visitor rate limiting; no third-party dependency.
+- [x] Added a validated first-party event endpoint with PII stripping, explicit consent requirement, origin allow-list, per-visitor rate limiting and retry deduplication; no third-party dependency.
+- [x] Added a consent banner and consent API. GA4 and Meta scripts load only after explicit consent; the hardcoded Meta Pixel ID was removed from the Next.js site.
+- [x] Added `20261128000003_analytics_consent_retention.sql` with a deduplication key and operator-callable purge functions for raw events and consent records.
 - [x] Added GA4, GSC and Meta adapters that report `skipped/not_configured` with no credentials; provider-labelled aggregates are never merged into first-party totals.
 - [x] Added a content provider abstraction with a labelled deterministic mock fallback, approved-source filtering and opt-in OpenAI-compatible provider.
 - [x] Added a tested state machine: automation cannot approve a draft or publish without human approval; approval cannot be disabled in settings.
 - [x] Added admin APIs (topics, generate, weekly generate, articles, article detail, transitions, settings, analytics overview/refresh/sync) with Bearer-token admin authorization and explicit-origin CORS.
 - [x] Added admin UI: Analytics → First-party tab and a Content Studio section with review queue, editor, topics and settings. `VITE_AUTOMATION_API_ORIGIN` must be set explicitly so staging never targets production by accident.
-- [x] Verification: `npm test` 37/37 pass; admin build exit 0; Next.js build exit 0 with placeholder Supabase env (14 API routes compiled).
+- [x] Verification: `npm test` 41/41 pass; admin build exit 0; Next.js build exit 0 with placeholder Supabase env (15 API routes compiled).
 - [x] CI run `46175631562` for commit `4edb9a7` completed **success** with all four jobs green (admin, legacy, Next.js, secret hygiene).
-- [ ] No migration has been applied to a live database; no staging or production verification; no provider credentials; editorial inputs are placeholders; consent UI and retention policy are pending.
+- [ ] No migration has been applied to a live database; no staging or production verification; no provider credentials; editorial inputs are placeholders; legal consent requirements and retention schedule are unconfirmed.
 
 ## Not yet verified
 
@@ -128,7 +130,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [ ] Current production hosting and DNS configuration.
 - [ ] Existing GA4, GSC and Meta account configuration (adapters are coded but untested against live accounts).
 - [ ] Analytics and content migrations against a real Supabase database.
-- [ ] Consent banner, retention policy and event deduplication.
+- [ ] Legal retention window and consent policy; purge functions are not scheduled and no live migration has been applied.
 - [ ] Current email/SMS provider configuration.
 - [ ] Storage object inventory (the `stoarge` bucket name is confirmed in 29 source references; objects not enumerated).
 - [ ] Real environment configuration; Next.js build was verified only with placeholder values.
@@ -148,7 +150,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | Source tooling repairs | Imported | Canonical commit `f98d651` contains all three repairs | None |
 | Admin application | Builds; automation UI added | Vite React admin with First-party tab and Content Studio; build exit 0 | 193 admin lint errors (scoped) |
 | Core integrations | Not started | Hostaway/Twilio/Mailgun/Resend references found | Credentials and runtime verification |
-| Analytics | Code complete, staging pending | Migrations, event API, adapters and admin panel; 37/37 tests pass | No live DB or provider credentials |
+| Analytics | Code complete, staging pending | Consent-gated collector, migrations, adapters and admin panel; 41/41 tests pass | No live DB or provider credentials; retention policy unconfirmed |
 | AI Content Engine | Code complete, staging pending | Content migrations, provider abstraction, approval state machine, admin review queue | Editorial inputs are placeholders; generation disabled |
 | Testing and hardening | Partial | 37 Next.js node:test cases pass; builds pass | No E2E, authorization or accessibility review yet |
 | Production readiness | Approval-gated | Production must remain untouched | Explicit user approval |

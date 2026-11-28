@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/server/admin'
-import { isOptedOut, validateEventPayload } from '@/lib/analytics/validation'
+import { eventDeduplicationKey, hasValidAnalyticsConsent, isOptedOut, validateEventPayload } from '@/lib/analytics/validation'
 
 export const runtime = 'nodejs'
 
@@ -71,6 +71,9 @@ export async function POST(request: NextRequest) {
   if (isOptedOut(validated.value)) {
     return NextResponse.json({ ok: true, ignored: 'analytics opt-out' }, { status: 202, headers })
   }
+  if (!hasValidAnalyticsConsent(validated.value)) {
+    return NextResponse.json({ ok: true, ignored: 'no current analytics consent' }, { status: 202, headers })
+  }
 
   if (rateLimited(validated.value.visitorId)) {
     return NextResponse.json({ error: 'Too many events' }, { status: 429, headers })
@@ -97,9 +100,13 @@ export async function POST(request: NextRequest) {
     article_id: event.articleId ?? null,
     event_properties: event.properties,
     consent_state: event.consent,
-  })
+    deduplication_key: eventDeduplicationKey(event),
+  }).select('id').maybeSingle()
 
   if (error) {
+    if (error.code === '23505') {
+      return NextResponse.json({ ok: true, ignored: 'duplicate event' }, { status: 202, headers })
+    }
     return NextResponse.json({ error: 'Could not record event' }, { status: 500, headers })
   }
 

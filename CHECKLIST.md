@@ -141,12 +141,15 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 ### 2.7 Analytics and blog automation implementation (code verified; staging pending)
 
 - Two migrations add first-party analytics (`analytics_events`, daily aggregates, integrations, sync jobs, attribution, consent) and the content engine (topics, generation jobs, articles, revisions, research sources, links, reviews, publication jobs, media, settings), with RLS and admin policies.
-- The public event endpoint validates its schema, strips personal identifiers, honours opt-out, checks allowed origins and rate-limits per visitor. It has no third-party dependency and returns `503` rather than inventing storage.
+- The public event endpoint validates its schema, strips personal identifiers, requires explicit analytics consent, checks allowed origins, rate-limits per visitor and ignores duplicate retries. It has no third-party dependency and returns `503` rather than inventing storage.
+- A consent banner stores an explicit opt-in/opt-out and syncs it to `analytics_consent`; GA4 and Meta scripts load only after consent. The hardcoded Meta Pixel ID was removed from the Next.js site and replaced with env-driven public configuration.
+- A third migration adds a deduplication key plus `purge_analytics_events` and `purge_analytics_consent` helpers. No retention schedule is enabled and no live migration has been applied.
+- Stale consent policy versions are rejected by both the consent endpoint and event ingestion, so an old opt-in cannot silently authorize new collection.
 - GA4, Search Console and Meta adapters use server-only credentials; without them they report `skipped / not_configured` with no metrics. Third-party values are stored under provider-labelled dimensions and never added to first-party totals.
 - The content provider falls back to a deterministic, clearly labelled mock draft when no AI credentials are configured. Only approved source domains contribute claims; sources outside the list are held for human review.
 - A tested state machine forbids automation from approving a draft or publishing without human approval. Settings cannot disable approval. Publication writes the reviewer id and revalidates the blog cache.
 - Admin APIs require a signed-in Supabase admin Bearer token; server-side CORS is limited to explicit origins. The admin UI exposes a First-party analytics tab and a Content Studio with review queue, editor, topics and settings.
-- Verification: `npm test` 37/37 pass; admin `npm run build` exit 0; Next.js `npm run build` exit 0 with placeholder Supabase env. Nothing in this subsection has been applied to a live database or exercised in staging.
+- Verification: `npm test` 41/41 pass; admin `npm run build` exit 0; Next.js `npm run build` exit 0 with placeholder Supabase env. Nothing in this subsection has been applied to a live database or exercised in staging.
 
 ## 3. Master checklist by roadmap phase
 
@@ -225,9 +228,9 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 ### Phase 6 â€” Analytics foundation
 
 - [x] Define event taxonomy and versioning (`FIRST_PARTY_EVENTS`, `eventVersion`).
-- [x] Implement consent model (consent state stored per event; opt-out events ignored by the API).
+- [x] Implement consent model (explicit banner, persisted consent and per-event consent state; events without consent are ignored by the API).
 - [x] Ensure first-party collection works without third parties (opt-in client, event API, event store).
-- [x] Add validation, origin allow-list and per-visitor rate limits. Deduplication remains open.
+- [x] Add validation, origin allow-list, per-visitor rate limits and retry deduplication.
 - [x] Integrate GA4, Search Console and Meta adapters with explicit `not_configured` results when credentials are absent.
 - [ ] Reconcile booking and revenue metrics with authoritative sources.
 
@@ -377,6 +380,7 @@ A feature is complete only when:
 | 2026-11-28 | Docs-only commit `a7b0d55` | CI run `46172049917` also green (4/4 jobs) |
 
 | 2026-11-28 | `npm test` after analytics/content implementation | 37 tests, 37 pass (22 existing + 15 new) |
+| 2026-11-28 | `npm test` after consent hardening | 41 tests, 41 pass (+4 consent/deduplication) |
 | 2026-11-28 | `npm run build` in canonical admin app | Exit 0; Content Studio and First-party panel chunks emitted |
 | 2026-11-28 | `npm run build` in canonical Next.js app (placeholder env) | Exit 0; analytics/content API routes and `proxy` compiled |
 | 2026-11-28 | Automation routes inspected for authorization | All `/api/admin/*` require a Supabase admin Bearer token; CORS origin allow-list present |
@@ -394,6 +398,7 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [!] 193 admin lint errors and 29 Next.js lint errors need triage: fix code, tighten types, then adjust rules deliberately.
 - [!] Cloudflare account access and current DNS/hosting topology must be verified before infrastructure work.
 - [!] Reconcile the audit report's "100% builds green" claim with the original legacy build failure (now repaired in canonical and verified by CI).
+- [!] Retention windows and legal consent requirements are unconfirmed; purge functions are defined but not scheduled.
 - [!] Target languages, brand voice, approved sources and image licensing remain placeholders; generation is disabled until editorial review in staging.
 - [!] Analytics/content migrations are not applied to any live database; no staging verification has been performed.
 - [!] Production readiness requires explicit user approval â€” no exceptions.

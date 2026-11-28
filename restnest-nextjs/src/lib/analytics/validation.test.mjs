@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isOptedOut, validateEventPayload } from './validation.ts'
+import {
+  ANALYTICS_CONSENT_POLICY_VERSION,
+  eventDeduplicationKey,
+  hasValidAnalyticsConsent,
+  isOptedOut,
+  validateConsentPayload,
+  validateEventPayload,
+} from './validation.ts'
+import { CONSENT_POLICY_VERSION } from './consent.ts'
 
 const base = () => ({
   eventName: 'page_view',
@@ -10,7 +18,7 @@ const base = () => ({
   sessionId: 'session-123',
   pagePath: '/blog/restnest-guide',
   properties: { category: 'blog' },
-  consent: { analytics: true },
+  consent: { analytics: true, policyVersion: ANALYTICS_CONSENT_POLICY_VERSION },
 })
 
 test('accepts a valid first-party event', () => {
@@ -61,4 +69,37 @@ test('rejects stale timestamps and malformed uuids', () => {
   const stale = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
   assert.equal(validateEventPayload({ ...base(), occurredAt: stale }).ok, false)
   assert.equal(validateEventPayload({ ...base(), propertyId: 'not-a-uuid' }).ok, false)
+})
+
+test('validates explicit consent decisions and rejects malformed ones', () => {
+  const valid = validateConsentPayload({ visitorId: 'visitor-123', analytics: true })
+  assert.equal(valid.ok, true)
+  if (valid.ok) assert.equal(valid.value.policyVersion, ANALYTICS_CONSENT_POLICY_VERSION)
+  assert.equal(validateConsentPayload({ visitorId: 'visitor-123', analytics: 'yes' }).ok, false)
+  assert.equal(validateConsentPayload({ analytics: true }).ok, false)
+})
+
+test('deduplication key is stable for retries and changes with the event', () => {
+  const event = validateEventPayload(base())
+  assert.equal(event.ok, true)
+  if (!event.ok) return
+  const first = eventDeduplicationKey(event.value)
+  assert.equal(first, eventDeduplicationKey(event.value))
+  assert.notEqual(first, eventDeduplicationKey({ ...event.value, eventName: 'search' }))
+  assert.equal(first.length, 64)
+})
+
+test('client and server consent policy versions match', () => {
+  assert.equal(CONSENT_POLICY_VERSION, ANALYTICS_CONSENT_POLICY_VERSION)
+})
+
+test('stale consent policy versions are rejected on events and consent updates', () => {
+  const event = validateEventPayload({ ...base(), consent: { analytics: true, policyVersion: 'old-policy' } })
+  assert.equal(event.ok, true)
+  if (event.ok) assert.equal(hasValidAnalyticsConsent(event.value), false)
+  assert.equal(validateConsentPayload({
+    visitorId: 'visitor-123',
+    analytics: true,
+    policyVersion: 'old-policy',
+  }).ok, false)
 })

@@ -1,6 +1,8 @@
 // Validation and privacy filtering for the public first-party event endpoint.
 // Kept free of Next.js/Supabase imports so it can be unit tested directly.
 
+import { createHash } from 'node:crypto'
+
 export const FIRST_PARTY_EVENTS = [
   'page_view',
   'property_view',
@@ -21,6 +23,9 @@ export const FIRST_PARTY_EVENTS = [
 
 export type FirstPartyEventName = (typeof FIRST_PARTY_EVENTS)[number]
 
+// Keep in sync with CONSENT_POLICY_VERSION in consent.ts; the test suite asserts this.
+export const ANALYTICS_CONSENT_POLICY_VERSION = '2026-11-28'
+
 export interface FirstPartyEventInput {
   eventName: FirstPartyEventName
   eventVersion: number
@@ -40,6 +45,16 @@ export interface FirstPartyEventInput {
 
 type ValidationResult =
   | { ok: true; value: FirstPartyEventInput }
+  | { ok: false; error: string }
+
+export interface ConsentDecision {
+  visitorId: string
+  analytics: boolean
+  policyVersion: string
+}
+
+type ConsentValidationResult =
+  | { ok: true; value: ConsentDecision }
   | { ok: false; error: string }
 
 const MAX_BODY_BYTES = 8 * 1024
@@ -163,4 +178,43 @@ export function validateEventPayload(body: unknown): ValidationResult {
 
 export function isOptedOut(value: FirstPartyEventInput): boolean {
   return value.consent.analytics === false
+}
+
+export function hasValidAnalyticsConsent(value: FirstPartyEventInput): boolean {
+  return value.consent.analytics === true && value.consent.policyVersion === ANALYTICS_CONSENT_POLICY_VERSION
+}
+
+export function validateConsentPayload(body: unknown): ConsentValidationResult {
+  if (!isRecord(body)) return { ok: false, error: 'Body must be an object' }
+
+  const visitorId = cleanString(body.visitorId, 100)
+  if (!visitorId) return { ok: false, error: 'visitorId is required' }
+  if (typeof body.analytics !== 'boolean') return { ok: false, error: 'analytics decision must be a boolean' }
+
+  const suppliedVersion = cleanString(body.policyVersion, 40)
+  if (suppliedVersion && suppliedVersion !== ANALYTICS_CONSENT_POLICY_VERSION) {
+    return { ok: false, error: 'Unsupported consent policy version' }
+  }
+  return {
+    ok: true,
+    value: { visitorId, analytics: body.analytics, policyVersion: ANALYTICS_CONSENT_POLICY_VERSION },
+  }
+}
+
+/**
+ * Stable key for retry deduplication. It contains no property values or PII,
+ * only identifiers already stored on the event row.
+ */
+export function eventDeduplicationKey(value: FirstPartyEventInput): string {
+  const input = [
+    value.eventName,
+    value.eventVersion,
+    value.occurredAt,
+    value.visitorId,
+    value.sessionId,
+    value.pagePath,
+    value.propertyId ?? '',
+    value.articleId ?? '',
+  ].join('|')
+  return createHash('sha256').update(input).digest('hex')
 }

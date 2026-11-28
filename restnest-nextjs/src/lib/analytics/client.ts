@@ -1,5 +1,8 @@
-// Browser-side first-party collector. Disabled unless explicitly enabled so
-// local builds, CI and staging cannot emit events unexpectedly.
+// Browser-side first-party collector. Disabled unless explicitly enabled and
+// the visitor has granted analytics consent, so local builds, CI and staging
+// cannot emit events unexpectedly.
+
+import { CONSENT_POLICY_VERSION, readConsent } from './consent'
 
 type ExtraFields = {
   referrer?: string | null
@@ -43,18 +46,6 @@ export function getSessionId(): string {
   }
 }
 
-function readConsent(): Record<string, unknown> {
-  if (typeof window === 'undefined') return {}
-  try {
-    const raw = window.localStorage.getItem('restnest_consent')
-    if (!raw) return {}
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
 export function sendFirstPartyEvent(
   eventName: string,
   properties: Record<string, unknown> = {},
@@ -62,6 +53,8 @@ export function sendFirstPartyEvent(
 ): void {
   if (typeof window === 'undefined') return
   if (process.env.NEXT_PUBLIC_FIRST_PARTY_ANALYTICS_ENABLED !== 'true') return
+  const consent = readConsent()
+  if (!consent || consent.analytics !== true || consent.policyVersion !== CONSENT_POLICY_VERSION) return
 
   const body = {
     eventName,
@@ -77,7 +70,7 @@ export function sendFirstPartyEvent(
     propertyId: extra.propertyId ?? null,
     articleId: extra.articleId ?? null,
     properties,
-    consent: readConsent(),
+    consent,
   }
 
   try {

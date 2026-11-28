@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-28 — Analytics consent hardening
+
+- Added an explicit consent banner and consent API; first-party events and third-party analytics scripts load only after consent.
+- Removed the hardcoded Meta Pixel ID from the Next.js site; public tracking IDs are now env-driven.
+- Added retry deduplication and a migration with operator-callable retention purge functions.
+- Verification: `npm test` 41/41 pass; Next.js build exit 0 with placeholder Supabase env. No live database change.
+
 ## 2026-11-28 — Analytics and blog automation (code, staging pending)
 
 - Added first-party analytics migrations: raw events, daily aggregates, integration status, sync jobs, attribution and consent, with RLS/admin policies.

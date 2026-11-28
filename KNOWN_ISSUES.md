@@ -41,8 +41,9 @@ This document records items that require repository or provider verification. It
 ## Analytics
 
 - [ ] Analytics migrations are not applied to a live database; endpoint behaviour is verified only by unit tests and builds.
-- [ ] No consent banner or retention policy is implemented; the API honours an opt-out consent value but legal requirements are unconfirmed.
-- [ ] Event deduplication, booking-funnel and revenue reconciliation remain open.
+- [ ] Consent banner and API are implemented; purge functions exist but are not scheduled. Legal requirements and the retention window remain unconfirmed.
+- [ ] The hardcoded Meta Pixel ID was removed from the Next.js site; the legacy Vite app still needs the same treatment.
+- [ ] Retry deduplication is implemented in code but its migration is not applied; booking-funnel and revenue reconciliation remain open.
 - [ ] Define metric semantics with business stakeholders (ADR-003 establishes first-party as internal source of truth).
 - [ ] Confirm consent requirements and retention.
 - [ ] Define revenue and occupancy formulas against accounting and booking data.
