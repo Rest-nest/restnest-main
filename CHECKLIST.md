@@ -386,6 +386,7 @@ A feature is complete only when:
 | 2026-11-28 | Automation routes inspected for authorization | All `/api/admin/*` require a Supabase admin Bearer token; CORS origin allow-list present |
 | 2026-11-28 | CI run `46175631562` for commit `4edb9a7` | **Success** — admin, legacy, Next.js and secret-hygiene jobs all green (4/4) |
 | 2026-11-28 | CI run `46177469466` for commit `42f9512` | **Success** — consent hardening verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46177800706` for commit `40a0924` | **Success** — legacy pixel removal verified, 4/4 jobs green |
 
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
 
