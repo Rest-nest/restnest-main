@@ -380,6 +380,7 @@ A feature is complete only when:
 | 2026-11-28 | `npm run build` in canonical admin app | Exit 0; Content Studio and First-party panel chunks emitted |
 | 2026-11-28 | `npm run build` in canonical Next.js app (placeholder env) | Exit 0; analytics/content API routes and `proxy` compiled |
 | 2026-11-28 | Automation routes inspected for authorization | All `/api/admin/*` require a Supabase admin Bearer token; CORS origin allow-list present |
+| 2026-11-28 | CI run `46175631562` for commit `4edb9a7` | **Success** — admin, legacy, Next.js and secret-hygiene jobs all green (4/4) |
 
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
 
