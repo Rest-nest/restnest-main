@@ -109,7 +109,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 
 - [x] Added `supabase/migrations/20261128000001_first_party_analytics.sql` and `20261128000002_content_automation.sql`: event store, aggregates, integrations, sync jobs, attribution, consent, topics, jobs, articles, revisions, research sources, links, reviews, publication jobs, media and settings, with RLS/admin policies.
 - [x] Added a validated first-party event endpoint with PII stripping, explicit consent requirement, origin allow-list, per-visitor rate limiting and retry deduplication; no third-party dependency.
-- [x] Added a consent banner and consent API. GA4 and Meta scripts load only after explicit consent; the hardcoded Meta Pixel ID was removed from the Next.js site.
+- [x] Added a consent banner and consent API. GA4 and Meta scripts load only after explicit consent; the hardcoded Meta Pixel ID was removed from both public sites (env-driven in Next.js, disabled in the legacy app pending consolidation).
 - [x] Added `20261128000003_analytics_consent_retention.sql` with a deduplication key and operator-callable purge functions for raw events and consent records.
 - [x] Added GA4, GSC and Meta adapters that report `skipped/not_configured` with no credentials; provider-labelled aggregates are never merged into first-party totals.
 - [x] Added a content provider abstraction with a labelled deterministic mock fallback, approved-source filtering and opt-in OpenAI-compatible provider.
