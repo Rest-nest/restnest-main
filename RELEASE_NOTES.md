@@ -49,6 +49,7 @@ This is a **source release**, not a production deployment. No live database migr
 - `npm test`: **41/41 pass**.
 - Admin, legacy and Next.js `npm run build`: **exit 0**.
 - Next.js lint: **0 errors, 0 warnings**.
+- CI run `46183001840` for the v0.2.1 commit: **4/4 success**.
 - Admin lint: **182 advisory errors, 18 warnings** (down from 193 errors; tracked in `KNOWN_ISSUES.md`).
 - CI runs:
   - `46175631562` — analytics/content implementation, **4/4 success**.
