@@ -120,6 +120,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] CI run `46175631562` for commit `4edb9a7` completed **success** with all four jobs green (admin, legacy, Next.js, secret hygiene).
 - [x] CI run `46177469466` for commit `42f9512` completed **success** with all four jobs green (consent hardening).
 - [x] CI run `46177800706` for commit `40a0924` completed **success** with all four jobs green (legacy pixel removal).
+- [x] CI run `46178916417` for commit `90af816` completed **success** with all four jobs green (lint fixes).
 - [ ] No migration has been applied to a live database; no staging or production verification; no provider credentials; editorial inputs are placeholders; legal consent requirements and retention schedule are unconfirmed.
 
 ## Not yet verified
