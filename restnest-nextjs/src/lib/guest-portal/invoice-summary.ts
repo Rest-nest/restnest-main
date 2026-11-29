@@ -72,9 +72,14 @@ export async function invoiceSummaryPdf(summary: InvoiceSummary) {
   const header = (continued = false) => {
     page.drawImage(image,{x:46,y:755,width:40,height:40})
     text('RestNest',98,772,24,heading)
-    right('INVOICE SUMMARY',549,783,9,bold,gold)
-    right(summary.number,549,766,9,regular)
-    right('Issued '+issued,549,749,8,regular,muted)
+    const referenceX = 549 - Math.max(
+      bold.widthOfTextAtSize('INVOICE SUMMARY',9),
+      regular.widthOfTextAtSize(clean(summary.number),9),
+      regular.widthOfTextAtSize('Issued '+issued,8),
+    )
+    text('INVOICE SUMMARY',referenceX,783,9,bold,gold)
+    text(summary.number,referenceX,766,9,regular)
+    text('Issued '+issued,referenceX,749,8,regular,muted)
     line(733)
     if(continued) text('Booking details, continued',46,707,18,heading)
   }
