@@ -1,0 +1,20 @@
+.root { width: 100%; padding-block: .5rem; }
+.content { display: grid; gap: 1.5rem; }
+.bone { height: .75rem; width: 100%; background: #eee9e2; animation: breathe 1.8s ease-in-out infinite; }
+.heading { width: min(65%, 24rem); height: 2.3rem; margin-block: .5rem; }
+.short { width: 55%; }
+.title { width: 80%; height: 1.5rem; }
+.hero { height: clamp(16rem, 32vw, 26rem); }
+.strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #e9e5df; background: #fff; }
+.strip > div { display: grid; gap: 1rem; padding: 1.5rem; }
+.strip > div + div { border-left: 1px solid #e9e5df; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
+.card { display: grid; align-content: start; gap: 1.3rem; min-height: 13rem; border: 1px solid #e9e5df; background: #fff; padding: clamp(1.25rem, 3vw, 2rem); }
+.rows { border-top: 1px solid #e9e5df; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 2rem; padding-block: 1.5rem; border-bottom: 1px solid #e9e5df; }
+.row > div:first-child { display: grid; gap: 1rem; width: min(70%, 28rem); }
+.action { width: 7rem; height: 2.75rem; }
+.srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+@keyframes breathe { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .bone { animation: none; } }
+@media (max-width: 600px) { .grid { grid-template-columns: 1fr; } .strip > div { padding: 1rem .75rem; } .strip .bone { width: 100%; } }

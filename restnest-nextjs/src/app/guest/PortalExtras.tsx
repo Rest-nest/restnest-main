@@ -1,5 +1,7 @@
 'use client'
 
+import GuestSkeleton from './GuestSkeleton'
+
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { demoBookings, demoOffers, PortalOffer, PortalRequest, supportTopics } from '@/lib/guest-portal/catalog'
@@ -101,7 +103,7 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, stay
     <p className={styles.eyebrow}>{view === 'experiences' ? 'Make more of your stay' : view === 'invoices' ? 'Your RestNest stays' : 'Your RestNest host'}</p>
     <h2>{view === 'experiences' ? 'A stay, made yours.' : view === 'invoices' ? 'Your invoices.' : 'We’re here for you.'}</h2>
     <p className={styles.sectionLead}>{view === 'experiences' ? 'A private chef, a quiet moment, a day out. Make the stay your own.' : view === 'invoices' ? 'Your booking documents, together in one place.' : 'A comfortable stay starts with a little support.'}</p>
-    {loading && !requestOpen ? <p role="status">Loading…</p> : null}
+    {loading && !requestOpen ? <GuestSkeleton variant={view === 'invoices' ? 'history' : 'cards'} label="Loading your guest services" /> : null}
     {error && !requestOpen && !stayEnded ? <p role="alert" className={styles.error}>{error}</p> : null}
     {notice ? <div role="status" aria-live="polite" className={styles.supportNotice}>
       <span className={styles.supportNoticeIcon} aria-hidden="true">✓</span>
@@ -180,7 +182,7 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, stay
             <div><span>Check-in</span><strong>{invoiceDate(stay?.checkIn)}</strong></div>
             <div><span>Check-out</span><strong>{invoiceDate(stay?.checkOut)}</strong></div>
           </div>
-          {paymentLoading ? <p role="status" className={styles.invoiceStatus}>Loading payment details…</p> : null}
+          {paymentLoading ? <GuestSkeleton variant="payments" label="Loading payment details" /> : null}
           {paymentError ? <p role="alert" className={styles.error}>{paymentError}</p> : null}
           {payment ? <div className={styles.invoiceMoney}>
             <div><span>Total</span><strong>{payment.total == null ? 'Unavailable' : money(payment.total, payment.currency)}</strong></div>

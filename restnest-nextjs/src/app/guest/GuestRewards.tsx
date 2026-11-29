@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import styles from './guest.module.css'
 import rewardsStyles from './rewards.module.css'
+import GuestSkeleton from './GuestSkeleton'
 
 interface Rewards {
   balance: number
@@ -69,7 +70,7 @@ export default function GuestRewards() {
   const date = (value: string) => new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value))
   return <section className={styles.detailSection} aria-label="RestNest rewards">
     <div className={rewardsStyles.header}><div><p className={styles.eyebrow}>RestNest rewards</p><h2>Every stay brings more.</h2><p className={rewardsStyles.intro}>A little more to look forward to, with every completed stay.</p></div><button type="button" className={styles.rulesLink} onClick={() => setRulesOpen(true)}>View program rules ↗</button></div>
-    {!rewards && !error ? <p role="status">Loading your points…</p> : null}
+    {!rewards && !error ? <GuestSkeleton label="Loading your points" /> : null}
     {error ? <p role="alert" className={styles.error}>{error}</p> : null}
     {rewards ? <>
       <div className={rewardsStyles.wallet}>

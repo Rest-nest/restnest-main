@@ -4,14 +4,15 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import styles from './guest.module.css'
 import GuestImage from './GuestImage'
+import GuestSkeleton from './GuestSkeleton'
 import { demoBookings } from '@/lib/guest-portal/catalog'
 import GuestAccountMenu from './GuestAccountMenu'
 import type { GuestGuideData } from './GuestGuideExperience'
 
-const GuestRewards = dynamic(() => import('./GuestRewards'))
-const GuestPaymentsOverview = dynamic(() => import('./GuestPaymentsOverview'))
-const PortalExtras = dynamic(() => import('./PortalExtras').then(module => module.PortalExtras))
-const GuestGuideExperience = dynamic(() => import('./GuestGuideExperience'))
+const GuestRewards = dynamic(() => import('./GuestRewards'), { loading: () => <GuestSkeleton label="Loading your rewards" /> })
+const GuestPaymentsOverview = dynamic(() => import('./GuestPaymentsOverview'), { loading: () => <GuestSkeleton variant="payments" label="Loading payment details" /> })
+const PortalExtras = dynamic(() => import('./PortalExtras').then(module => module.PortalExtras), { loading: () => <GuestSkeleton label="Loading your guest services" /> })
+const GuestGuideExperience = dynamic(() => import('./GuestGuideExperience'), { loading: () => <GuestSkeleton variant="guide" label="Loading your property guide" /> })
 
 interface Stay {
   number: string
@@ -429,7 +430,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
           <p className={styles.stayNote}>Select a booking to view your stay. Past bookings remain available in your history.</p>
           <section className={styles.detailSection} aria-label="Booking history">
             <p className={styles.eyebrow}>Your RestNest stays</p><h2>My bookings</h2>
-            {sectionLoading ? <p role="status">Loading booking history…</p> : null}
+            {sectionLoading ? <GuestSkeleton variant="history" label="Loading booking history" /> : null}
             {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
             {bookings?.length === 0 ? <p>No bookings found for this email.</p> : null}
             {bookings?.map((booking) => <article key={booking.number} className={styles.bookingRow}>
@@ -481,7 +482,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
             {activeView === 'experiences' && !servicesAvailable ? <section className={styles.detailSection} aria-label="Concierge"><p className={styles.eyebrow}>Make yourself at home</p><h2>Concierge</h2><p>Online service requests are not available yet. Contact RestNest to discuss services for your stay.</p><button type="button" className={styles.primaryAction} onClick={() => setActiveView('help')}>Contact RestNest</button></section> : null}
             {activeView === 'guide' && !canOpenGuide ? <section className={styles.detailSection} aria-label="Property guide"><p className={styles.eyebrow}>Your home, thoughtfully prepared</p><h2>Stay guide</h2><p>{guideUnavailableReason}</p><button type="button" className={styles.primaryAction} onClick={() => setActiveView('help')}>Contact RestNest</button></section> : null}
             {activeView === 'guide' && canOpenGuide ? <section aria-label="Property guide">
-              {guideLoading ? <p role="status">Loading your property guide…</p> : null}
+              {guideLoading && !guide ? <GuestSkeleton variant="guide" label="Loading your property guide" /> : null}
               {guideError ? <p role="alert" className={styles.error}>{guideError}</p> : null}
               {guide ? <GuestGuideExperience key={guide.propertyName} guide={guide} access={step === 'demo' || process.env.NEXT_PUBLIC_GUEST_DOOR_CODES_ENABLED === 'true' ? arrivalAccess : null} demo={step === 'demo'} servicesEnabled={step === 'demo' || process.env.NEXT_PUBLIC_GUEST_SERVICES_ENABLED === 'true'} onExperiences={() => setActiveView('experiences')} onHelp={() => setActiveView('help')} /> : null}
               {accessError ? <p role="alert" className={styles.error}>{accessError}</p> : null}
@@ -490,7 +491,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
             {activeView === 'payments' && paymentsAvailable ? <section className={styles.detailSection} aria-label="Payments">
               <p className={styles.eyebrow}>Your reservation</p><h2>Payments & invoices</h2>
               <p className={styles.sectionLead}>Review your balance, payment activity and booking documents.</p>
-              {sectionLoading ? <p role="status">Loading payment details…</p> : null}
+              {sectionLoading && !payment ? <GuestSkeleton variant="payments" label="Loading payment details" /> : null}
               {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
               {payment ? <GuestPaymentsOverview payment={payment} demo={step === 'demo'} onHelp={() => setActiveView('help')} /> : null}
               {payment?.addOns?.length ? <div className={styles.addOnSection}><div><h3>Available booking add-ons</h3><p>These options are configured for the Hostaway Guest Portal. Availability and final pricing are confirmed there.</p></div><div className={styles.addOnGrid}>{payment.addOns.map(addOn => <article key={addOn.id} className={styles.addOnCard}><div><strong>{addOn.title}</strong>{addOn.description ? <p>{addOn.description}</p> : null}</div><span>{addOn.amountType?.toLowerCase().includes('percent') ? `${addOn.amount}%` : formatMoney(addOn.amount, addOn.currency)}{addOn.appliedPer ? ` · ${addOn.appliedPer}` : ''}</span></article>)}</div></div> : null}
@@ -499,7 +500,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
             </section> : null}
             {activeView === 'history' ? <section className={styles.detailSection} aria-label="Booking history">
               <p className={styles.eyebrow}>Your RestNest stays</p><h2>My bookings</h2>
-              {sectionLoading ? <p role="status">Loading booking history…</p> : null}
+              {sectionLoading ? <GuestSkeleton variant="history" label="Loading booking history" /> : null}
               {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
               {bookings?.length === 0 ? <p>No bookings found for this email.</p> : null}
               {bookings?.map((booking) => <article key={booking.number} className={styles.bookingRow}>
@@ -516,7 +517,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
           </>
         ) : (
           <>
-            {step === 'loading' ? <p role="status" className={styles.loading}>Loading your stay…</p> : null}
+            {step === 'loading' ? <GuestSkeleton variant="stay" /> : null}
             {step === 'identify' || step === 'verify' ? (
               <section className={styles.accessLayout} aria-label="Guest sign in">
                 <div className={styles.visual} role="img" aria-label="Illustrative lakeside living room at sunset">
