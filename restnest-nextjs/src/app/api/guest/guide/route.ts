@@ -65,23 +65,23 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'The guide is available after your booking is confirmed.' }, { status: 403, headers: noStoreHeaders() })
     }
 
-    const policy = await guestAccessPolicy()
+    // Reuse one listing snapshot within this request, including the release-window checks.
+    // Never cache guest content or access decisions across requests.
+    const db = guestGuideStore()
+    const [policy, propertyResult, listing] = await Promise.all([
+      guestAccessPolicy(),
+      db.from('properties').select('id,title,city,max_guests,featured_image_url').eq('hostaway_listing_id', reservation.listingMapId).maybeSingle(),
+      getListingGuestGuide(reservation.listingMapId),
+    ])
     if (policy.guide_hours != null) {
-      const availableAt = await bookingContentAvailableAt(reservation, policy.guide_hours)
+      const availableAt = await bookingContentAvailableAt(reservation, policy.guide_hours, listing)
       if (!availableAt || Date.now() < availableAt.getTime()) {
         return NextResponse.json({ error: 'Your property guide will be available closer to arrival.', availableAt: availableAt?.toISOString() ?? null }, { status: 403, headers: noStoreHeaders() })
       }
     }
-    const sensitiveContentVisible = await bookingSensitiveContentIsAvailable(
-      reservation,
-      policy.address_hours ?? 24,
-    )
-    const addressAvailableAt = await bookingContentAvailableAt(reservation, policy.address_hours ?? 24)
-
-    const db = guestGuideStore()
-    const [propertyResult, listing] = await Promise.all([
-      db.from('properties').select('id,title,city,max_guests,featured_image_url').eq('hostaway_listing_id', reservation.listingMapId).maybeSingle(),
-      getListingGuestGuide(reservation.listingMapId),
+    const [sensitiveContentVisible, addressAvailableAt] = await Promise.all([
+      bookingSensitiveContentIsAvailable(reservation, policy.address_hours ?? 24, new Date(), listing),
+      bookingContentAvailableAt(reservation, policy.address_hours ?? 24, listing),
     ])
     const { data: property, error: propertyError } = propertyResult
     if (propertyError) throw propertyError

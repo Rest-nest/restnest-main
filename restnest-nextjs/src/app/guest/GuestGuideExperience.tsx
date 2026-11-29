@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
+import GuestImage from './GuestImage'
 import styles from './guest-guide.module.css'
 import GuestHomeGuides from './GuestHomeGuides'
 import GuestArrivalDeparture from './GuestArrivalDeparture'
@@ -96,7 +97,7 @@ export default function GuestGuideExperience({ guide, access, demo, servicesEnab
   return <div ref={guideStart} className={styles.layout}>
     <div className={styles.content}>
       <section id="stay-guide-welcome" data-guide-section="welcome" tabIndex={-1} aria-label="Welcome" className={styles.guideSection}>
-        <div className={styles.hero}>{guide.heroImageUrl ? <img className={styles.heroImage} src={guide.heroImageUrl} alt="" aria-hidden="true" /> : null}<span className={styles.heroPill}>Your stay</span><p className={styles.heroEyebrow}>{location || 'RestNest hospitality'}</p><h2>Welcome, {firstName}.</h2><p>{guide.propertyName}</p></div>
+        <div className={styles.hero}>{guide.heroImageUrl ? <GuestImage className={styles.heroImage} src={guide.heroImageUrl} alt="" aria-hidden="true" fill sizes="(max-width: 700px) 100vw, (max-width: 1400px) 90vw, 1240px" loading="eager" fetchPriority="high" /> : null}<span className={styles.heroPill}>Your stay</span><p className={styles.heroEyebrow}>{location || 'RestNest hospitality'}</p><h2>Welcome, {firstName}.</h2><p>{guide.propertyName}</p></div>
         <div className={styles.bookingStrip}><div><small>CHECK-IN</small><strong>{dateLabel(guide.checkIn, guide.checkInTime)}</strong></div><div><small>CHECK-OUT</small><strong>{dateLabel(guide.checkOut, guide.checkOutTime)}</strong></div><div><small>YOUR STAY</small><strong>{nights && nights > 0 ? `${nights} ${nights === 1 ? 'night' : 'nights'}` : 'Dates to be confirmed'}</strong><span className={styles.timeZone}>{timeZone === 'America/Vancouver' ? 'Pacific time' : timeZone}</span></div></div>
         <div className={styles.grid}>
           <Card label="YOUR ARRIVAL ADDRESS" title="Property address">
@@ -131,7 +132,7 @@ export default function GuestGuideExperience({ guide, access, demo, servicesEnab
         {guide.recommendations.length ? <>
           <div className={styles.filters} aria-label="Recommendation categories">{categories.map(category => <button type="button" key={category} aria-pressed={filter === category} className={filter === category ? styles.selected : ''} onClick={() => setFilter(category)}>{category}</button>)}</div>
           <div className={styles.grid}>{recommendations.map((item, index) => <article key={`${item.title}-${index}`} className={`${styles.card} ${styles.placeCard}`}>
-            {item.imageUrl ? <img src={item.imageUrl} alt={item.imageAlt || item.title} loading="lazy" className={styles.placeImage} /> : null}
+            {item.imageUrl ? <GuestImage src={item.imageUrl} alt={item.imageAlt || item.title} width={1000} height={488} sizes="(max-width: 700px) 100vw, (max-width: 1400px) 45vw, 620px" loading="lazy" className={styles.placeImage} /> : null}
             <div className={styles.placeBody}>
               <span className={styles.tag}>{item.category}</span><h3>{item.title}</h3>
               <strong className={styles.whyLabel}>Why we’d suggest it</strong><p>{item.description}</p>

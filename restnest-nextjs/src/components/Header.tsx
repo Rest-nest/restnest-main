@@ -61,7 +61,7 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
     <header className={headerClasses} id="header">
       <div className="container mx-auto px-6 md:px-10 py-3 md:py-4 flex items-center justify-between">
         {/* Logo */}
-        <Link href="/" className="flex-shrink-0 z-10 transition-transform hover:scale-105 duration-300">
+        <Link prefetch={pathname === '/guest' ? false : undefined} href="/" className="flex-shrink-0 z-10 transition-transform hover:scale-105 duration-300">
           <Image
             id="header-logo"
             src={logoSrc}
@@ -78,6 +78,7 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
         {/* Main Navigation */}
         <nav className="hidden lg:flex items-center gap-2 absolute left-1/2 -translate-x-1/2">
           <Link
+            prefetch={pathname === '/guest' ? false : undefined}
             href="/"
             className={`${linkClasses('/')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
           >
@@ -85,6 +86,7 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
           </Link>
 
           <Link
+            prefetch={pathname === '/guest' ? false : undefined}
             href="/properties"
             className={`${linkClasses('/properties')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
           >
@@ -92,6 +94,7 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
           </Link>
 
           <Link
+            prefetch={pathname === '/guest' ? false : undefined}
             href="/experiences"
             className={`${linkClasses('/experiences')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
           >
@@ -99,6 +102,7 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
           </Link>
 
           <Link
+            prefetch={pathname === '/guest' ? false : undefined}
             href="/blog"
             className={`${linkClasses('/blog')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
           >
@@ -106,6 +110,7 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
           </Link>
 
           <Link
+            prefetch={pathname === '/guest' ? false : undefined}
             href="/contact"
             className={`${linkClasses('/contact')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
           >
@@ -116,6 +121,7 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
         {/* CTA Button */}
         <div className="flex items-center gap-4 ml-auto lg:ml-0">
           <Link
+            prefetch={pathname === '/guest' ? false : undefined}
             href="/properties"
             className="hidden lg:block bg-gold hover:bg-gold/90 text-white px-6 py-3 text-sm font-bold tracking-wider transition-all duration-300 shadow-md hover:shadow-lg uppercase border-2 border-gold hover:border-gold/90"
           >

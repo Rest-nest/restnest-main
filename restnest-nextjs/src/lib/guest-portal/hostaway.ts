@@ -123,6 +123,7 @@ export interface HostawayAdminListing {
 
 const HISTORY_STATUSES = new Set(['new', 'modified', 'cancelled'])
 let tokenCache: { value: string; expiresAt: number } | null = null
+let tokenRequest: Promise<string> | null = null
 const stagingEnabled = () => process.env.GUEST_PORTAL_STAGING_BOOKINGS === 'true'
 const isStagingReference = (value: string) => /^RN-STG-[A-F0-9]{10}$/.test(value)
 
@@ -191,6 +192,13 @@ async function getStagingReservations(email: string): Promise<GuestReservation[]
 
 export async function hostawayAccessToken(): Promise<string> {
   if (tokenCache && tokenCache.expiresAt > Date.now() + 300_000) return tokenCache.value
+  if (tokenRequest) return tokenRequest
+  tokenRequest = requestHostawayToken()
+  try { return await tokenRequest }
+  finally { tokenRequest = null }
+}
+
+async function requestHostawayToken(): Promise<string> {
   const id = process.env.HOSTAWAY_CLIENT_ID
   const secret = process.env.HOSTAWAY_CLIENT_SECRET
   if (!id || !secret) throw new Error('Hostaway server credentials are missing')
@@ -229,13 +237,13 @@ const matches = (booking: GuestReservation, email: string, number: string) =>
     inquiryId: process.env.GUEST_PORTAL_LOCAL_TEST_INQUIRY_ID,
   })
 
-export async function reservationCheckoutAt(reservation: GuestReservation): Promise<Date | null> {
+export async function reservationCheckoutAt(reservation: GuestReservation, listingTiming?: Pick<HostawayListingGuide, 'checkOutTime'>): Promise<Date | null> {
   if (reservation.isDatesUnspecified === 1 || !reservation.departureDate) return null
   let checkOutHour = reservationUtcHourToLocal(reservation.departureDate, reservation.checkOutTime)
   if (reservation.checkOutTime != null && checkOutHour == null) return null
   if (!Number.isInteger(checkOutHour)) {
     if (!reservation.listingMapId) return null
-    const listing = await hostawayGet<{ checkOutTime?: number | null }>(`listings/${reservation.listingMapId}`)
+    const listing = listingTiming ?? await hostawayGet<{ checkOutTime?: number | null }>(`listings/${reservation.listingMapId}`)
     checkOutHour = listing.checkOutTime ?? null
   }
   const expiry = stayAccessExpiresAt(reservation.departureDate, checkOutHour, reservation.isDatesUnspecified)
@@ -324,12 +332,15 @@ export async function getAuthorizedReservation(id: string, email: string, includ
 
 /** Only non-sensitive booking summaries for the already verified email. */
 export async function getGuestBookingHistory(email: string, afterId?: string): Promise<{ bookings: GuestReservation[]; nextCursor: string | null }> {
-  const staged = !afterId ? await getStagingReservations(email) : []
   const params = new URLSearchParams({ guestEmail: email, limit: '50' })
   if (afterId) params.set('afterId', afterId)
-  let reservations: GuestReservation[] = []
-  try { reservations = await hostawayGet<GuestReservation[]>(`reservations?${params}`) }
-  catch (error) { if (!stagingEnabled()) throw error }
+  const [staged, reservations] = await Promise.all([
+    !afterId ? getStagingReservations(email) : Promise.resolve([]),
+    hostawayGet<GuestReservation[]>(`reservations?${params}`).catch(error => {
+      if (!stagingEnabled()) throw error
+      return [] as GuestReservation[]
+    }),
+  ])
   return {
     bookings: [...staged, ...reservations.filter((reservation) =>
       (HISTORY_STATUSES.has(reservation.status ?? '') || matches(reservation, email, String(reservation.id))) && reservation.guestEmail?.trim().toLowerCase() === email,

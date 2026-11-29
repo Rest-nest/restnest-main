@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
     if (Date.now() < availableAt.getTime()) {
       return NextResponse.json({ status: 'locked', availableAt: availableAt.toISOString() }, { headers: noStoreHeaders() })
     }
-    const checkoutAt = await reservationCheckoutAt(reservation)
+    const checkoutAt = await reservationCheckoutAt(reservation, listingAccess ?? undefined)
     if (!checkoutAt || Date.now() >= checkoutAt.getTime()) {
       return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
     }

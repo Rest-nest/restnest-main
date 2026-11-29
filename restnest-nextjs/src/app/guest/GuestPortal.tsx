@@ -1,14 +1,17 @@
 'use client'
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import styles from './guest.module.css'
-import GuestRewards from './GuestRewards'
-import GuestPaymentsOverview from './GuestPaymentsOverview'
-import { PortalExtras } from './PortalExtras'
+import GuestImage from './GuestImage'
 import { demoBookings } from '@/lib/guest-portal/catalog'
 import GuestAccountMenu from './GuestAccountMenu'
-import GuestGuideExperience from './GuestGuideExperience'
 import type { GuestGuideData } from './GuestGuideExperience'
+
+const GuestRewards = dynamic(() => import('./GuestRewards'))
+const GuestPaymentsOverview = dynamic(() => import('./GuestPaymentsOverview'))
+const PortalExtras = dynamic(() => import('./PortalExtras').then(module => module.PortalExtras))
+const GuestGuideExperience = dynamic(() => import('./GuestGuideExperience'))
 
 interface Stay {
   number: string
@@ -102,6 +105,7 @@ function formatDate(value: string | null): string {
 
 export default function GuestPortal({ initialEmail = '', initialReservation = '' }: { initialEmail?: string; initialReservation?: string }) {
   const sessionVersion = useRef(0)
+  const guideRequest = useRef<{ version: number; promise: Promise<void> } | null>(null)
   const pageStart = useRef<HTMLElement>(null)
   const [step, setStep] = useState<'loading' | 'identify' | 'verify' | 'stay' | 'account' | 'demo'>('loading')
   const [email, setEmail] = useState(initialEmail)
@@ -134,12 +138,12 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
     return () => cancelAnimationFrame(frame)
   }, [activeView, step, stay?.number])
 
-  const loadAccountHistory = useCallback(async (entryStay?: Stay) => {
+  const loadAccountHistory = useCallback(async (entryStay?: Stay, initialResponse?: Promise<Response | null>) => {
     const version = sessionVersion.current
     if (entryStay) setStep('loading')
     setSectionLoading(true); setSectionError('')
     try {
-      const response = await fetch('/api/guest/history', { cache: 'no-store' })
+      const response = await initialResponse ?? await fetch('/api/guest/history', { cache: 'no-store' })
       const result = await response.json() as { bookings?: BookingSummary[]; nextCursor?: string | null; error?: string }
       if (version !== sessionVersion.current) return
       if (!response.ok || !result.bookings) throw new Error(result.error || 'Booking history is unavailable.')
@@ -176,6 +180,9 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
 
   useEffect(() => {
     let cancelled = false
+    // Both endpoints authenticate independently using the existing session cookie.
+    // Start history alongside the stay lookup while preserving the landing-page choice.
+    const historyResponse = fetch('/api/guest/history', { cache: 'no-store' }).catch(() => null)
     fetch('/api/guest/stay', { cache: 'no-store' })
       .then(async (response) => {
         if (response.ok) {
@@ -190,8 +197,8 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
       })
       .then((result) => {
         if (cancelled) return
-        if (result?.stay) { setStay(result.stay); setAccountName(result.stay.guestName); setActiveView('stay'); setStep('stay'); void loadAccountHistory(result.stay) }
-        else if (result?.account) { setAccountName(result.account.guestName); setActiveView('history'); setStep('account'); void loadAccountHistory() }
+        if (result?.stay) { setStay(result.stay); setAccountName(result.stay.guestName); setActiveView('stay'); setStep('stay'); void loadAccountHistory(result.stay, historyResponse) }
+        else if (result?.account) { setAccountName(result.account.guestName); setActiveView('history'); setStep('account'); void loadAccountHistory(undefined, historyResponse) }
         else setStep('identify')
       })
       .catch(() => { if (!cancelled) setStep('identify') })
@@ -307,25 +314,36 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
     if (!canOpenGuide) return
     if (step === 'demo') { setGuide({ ...DEMO_GUIDE, propertyName: stay?.listingName ?? DEMO_GUIDE.propertyName, checkIn: stay?.checkIn ?? null, checkOut: stay?.checkOut ?? null }); setArrivalAccess({ status: 'locked', availableAt: '2026-11-11T23:00:00.000Z' }); return }
     if (guide && process.env.NEXT_PUBLIC_GUEST_DOOR_CODES_ENABLED !== 'true') return
+    if (guideRequest.current?.version === version) return guideRequest.current.promise
     setGuideLoading(true); setGuideError('')
-    try {
-      if (!guide) {
+    setAccessError('')
+    const promise = (async () => {
+      const guideTask = (async () => {
+        if (guide) return
         const response = await fetch('/api/guest/guide', { cache: 'no-store' })
         const result = await response.json() as { guide?: Guide; error?: string }
         if (version !== sessionVersion.current) return
         if (!response.ok || !result.guide) throw new Error(result.error || 'Guide unavailable.')
         setGuide(result.guide)
-      }
-      if (process.env.NEXT_PUBLIC_GUEST_DOOR_CODES_ENABLED === 'true') {
+      })().catch(cause => {
+        if (version === sessionVersion.current) setGuideError(cause instanceof Error ? cause.message : 'Guide unavailable.')
+      })
+      const accessTask = (async () => {
+        if (process.env.NEXT_PUBLIC_GUEST_DOOR_CODES_ENABLED !== 'true') return
         const response = await fetch('/api/guest/access', { cache: 'no-store' })
         const result = await response.json() as ArrivalAccess & { error?: string }
         if (version !== sessionVersion.current) return
         if (response.ok) setArrivalAccess(result)
         else setAccessError(result.error || 'Arrival access is unavailable.')
-      }
-    } catch (cause) {
-      setGuideError(cause instanceof Error ? cause.message : 'Guide unavailable.')
-    } finally { setGuideLoading(false) }
+      })().catch(() => {
+        if (version === sessionVersion.current) setAccessError('Arrival access is unavailable.')
+      })
+      await Promise.all([guideTask, accessTask])
+      if (version === sessionVersion.current) setGuideLoading(false)
+    })()
+    guideRequest.current = { version, promise }
+    try { await promise }
+    finally { if (guideRequest.current?.promise === promise) guideRequest.current = null }
   }
 
   async function openSection(view: 'payments' | 'history', cursor?: string, force = false, destination: 'payments' | 'history' | 'invoices' = view) {
@@ -440,7 +458,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
             {activeView === 'invoices' || (activeView === 'experiences' && servicesAvailable) || activeView === 'help' ? <PortalExtras key={`${stay.number}-${step}`} view={activeView} demo={step === 'demo'} supportEnabled={process.env.NEXT_PUBLIC_GUEST_SUPPORT_ENABLED === 'true'} paymentsEnabled={step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true'} stay={stay} payment={payment} paymentLoading={sectionLoading} paymentError={activeView === 'invoices' ? sectionError : ''} onPayments={() => { void openSection('payments') }} /> : null}
             {activeView === 'stay' ? <section className={styles.stayCard} aria-label="Your reservation">
               <div className={styles.stayTop}>
-                {stay.listingImageUrl ? <img src={stay.listingImageUrl} alt="" aria-hidden="true" className={styles.stayImage} /> : null}
+                {stay.listingImageUrl ? <GuestImage src={stay.listingImageUrl} alt="" aria-hidden="true" className={styles.stayImage} fill sizes="(max-width: 700px) 100vw, (max-width: 1400px) 90vw, 1240px" loading="eager" fetchPriority="high" /> : null}
                 <div className={styles.stayTopCopy}>
                   <p className={`${styles.eyebrow} ${styles.eyebrowLight}`}>Welcome, {stay.guestName.split(' ')[0]}</p>
                   <h1>{stay.listingName}</h1><p>Reservation #{stay.number}</p>

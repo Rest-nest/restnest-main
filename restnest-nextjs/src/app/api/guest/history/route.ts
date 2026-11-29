@@ -16,9 +16,12 @@ export async function GET(request: NextRequest) {
     if (!session) return NextResponse.json({ error: 'Sign in to view booking history.' }, { status: 401, headers: noStoreHeaders() })
     const verified = await getVerifiedReservation(session.reservationId, session.email)
     if (!verified) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
-    const { bookings: emailReservations, nextCursor } = await getGuestBookingHistory(session.email, cursor)
     const db = guestPortalStore()
-    const { data: account, error: accountError } = await db.from('guest_accounts').select('id').eq('email', session.email).maybeSingle()
+    const [{ bookings: emailReservations, nextCursor }, accountResult] = await Promise.all([
+      getGuestBookingHistory(session.email, cursor),
+      db.from('guest_accounts').select('id').eq('email', session.email).maybeSingle(),
+    ])
+    const { data: account, error: accountError } = accountResult
     if (accountError) throw accountError
     if (!account) return NextResponse.json({ error: 'Your booking account is unavailable.' }, { status: 403, headers: noStoreHeaders() })
     const { data: links, error: linksError } = await db.from('guest_account_bookings').select('reservation_id').eq('account_id', account.id)
