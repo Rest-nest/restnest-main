@@ -1,4 +1,4 @@
-// Content generation provider abstraction.
+// Admin-owned content generation provider abstraction (restnest-main admin-server).
 // With no provider credentials the deterministic local generator produces a
 // clearly-labelled mock draft so the full editorial workflow can be exercised
 // without inventing live AI output or publishing anything automatically.
@@ -174,18 +174,26 @@ async function providerDraft(input: GenerateInput, warnings: string[]): Promise<
   let parsed: ProviderDraftPayload | null = null
   let tokenUsage = 0
   try {
-    const payload = await response.json()
+    const payload: unknown = await response.json()
     if (payload && typeof payload === 'object') {
-      const usage = (payload as Record<string, unknown>).usage
+      const record = payload as Record<string, unknown>
+      const usage = record.usage
       if (usage && typeof usage === 'object') {
         const totalTokens = (usage as Record<string, unknown>).total_tokens
         if (typeof totalTokens === 'number') tokenUsage = totalTokens
       }
-    }
-    const content = payload?.choices?.[0]?.message?.content
-    if (typeof content === 'string') {
-      const value: unknown = JSON.parse(content.replace(/^```json\s*|\s*```$/g, ''))
-      if (value && typeof value === 'object') parsed = value as ProviderDraftPayload
+      const choices = Array.isArray(record.choices) ? record.choices : []
+      const first = choices[0]
+      const message = first && typeof first === 'object'
+        ? (first as Record<string, unknown>).message
+        : undefined
+      const content = message && typeof message === 'object'
+        ? (message as Record<string, unknown>).content
+        : undefined
+      if (typeof content === 'string') {
+        const value: unknown = JSON.parse(content.replace(/^```json\s*|\s*```$/g, ''))
+        if (value && typeof value === 'object') parsed = value as ProviderDraftPayload
+      }
     }
   } catch {
     parsed = null

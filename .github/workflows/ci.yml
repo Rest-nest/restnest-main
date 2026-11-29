@@ -28,6 +28,10 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      - name: Admin-owned content engine typecheck
+        run: npm run content-engine:typecheck
+      - name: Admin-owned content engine tests
+        run: npm run content-engine:test
       - name: Lint (advisory — debt tracked in KNOWN_ISSUES.md)
         continue-on-error: true
         run: npm run lint

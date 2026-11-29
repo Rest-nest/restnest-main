@@ -1,3 +1,4 @@
+// Admin-owned draft pipeline (restnest-main admin-server).
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateDraft, type ResearchSource } from './provider'
 

@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "ESLINT_USE_FLAT_CONFIG=false eslint . --ext .js,.jsx,.ts,.tsx",
-    "test": "node --test src/lib/guest-portal/*.test.mjs src/lib/analytics/*.test.mjs src/lib/content/*.test.mjs src/lib/server/*.test.mjs"
+    "test": "node --test src/lib/guest-portal/*.test.mjs src/lib/analytics/*.test.mjs src/lib/server/*.test.mjs"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.0",

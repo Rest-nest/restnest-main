@@ -1,13 +1,23 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/server/admin'
-import { generateArticleFromTopic, loadSettings } from '@/lib/content/service'
+import { generateArticleFromTopic, loadSettings } from '../content/service.ts'
+import type { HandlerInput, HandlerResult } from '../http.ts'
 
-export const runtime = 'nodejs'
+export async function generateDraftForTopic({ auth, body }: HandlerInput): Promise<HandlerResult> {
+  const topicId = typeof body.topicId === 'string' ? body.topicId : ''
+  if (!topicId) return { status: 400, body: { error: 'topicId is required' } }
 
-export async function POST(request: NextRequest) {
-  const auth = await requireAdmin(request)
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status })
+  try {
+    const settings = await loadSettings(auth.client)
+    const result = await generateArticleFromTopic(auth.client, topicId, settings)
+    return { status: 201, body: result }
+  } catch (error) {
+    return {
+      status: 500,
+      body: { error: error instanceof Error ? error.message : 'Generation failed' },
+    }
+  }
+}
 
+export async function generateWeekly({ auth }: HandlerInput): Promise<HandlerResult> {
   const { data: settingsRow } = await auth.client
     .from('content_automation_settings')
     .select('weekly_target, generation_enabled')
@@ -15,7 +25,7 @@ export async function POST(request: NextRequest) {
     .maybeSingle()
 
   if (!settingsRow?.generation_enabled) {
-    return NextResponse.json({ skipped: 'generation disabled', generated: 0 })
+    return { body: { skipped: 'generation disabled', generated: 0 } }
   }
 
   const weekStart = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
@@ -28,7 +38,7 @@ export async function POST(request: NextRequest) {
   const target = Number(settingsRow.weekly_target || 5)
   const remaining = Math.max(0, target - Number(count || 0))
   if (remaining === 0) {
-    return NextResponse.json({ skipped: 'weekly target met', generated: 0 })
+    return { body: { skipped: 'weekly target met', generated: 0 } }
   }
 
   const { data: topics } = await auth.client
@@ -39,7 +49,7 @@ export async function POST(request: NextRequest) {
     .limit(remaining)
 
   if (!topics || topics.length === 0) {
-    return NextResponse.json({ skipped: 'no eligible topics', generated: 0 })
+    return { body: { skipped: 'no eligible topics', generated: 0 } }
   }
 
   const settings = await loadSettings(auth.client)
@@ -49,9 +59,12 @@ export async function POST(request: NextRequest) {
       const result = await generateArticleFromTopic(auth.client, topic.id, settings)
       results.push({ topicId: topic.id, articleId: result.articleId })
     } catch (error) {
-      results.push({ topicId: topic.id, error: error instanceof Error ? error.message : 'Generation failed' })
+      results.push({
+        topicId: topic.id,
+        error: error instanceof Error ? error.message : 'Generation failed',
+      })
     }
   }
 
-  return NextResponse.json({ generated: results.filter((r) => r.articleId).length, results })
+  return { body: { generated: results.filter((result) => result.articleId).length, results } }
 }

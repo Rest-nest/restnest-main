@@ -1,8 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/server/admin'
-import { loadSettings } from '@/lib/content/service'
-
-export const runtime = 'nodejs'
+import { loadSettings } from '../content/service.ts'
+import type { HandlerInput, HandlerResult } from '../http.ts'
 
 type SourceInput = { title?: string; url?: string; publisher?: string; claimSummary?: string }
 
@@ -26,66 +23,59 @@ function isApprovedDomain(url: string, domains: string[]): boolean {
   })
 }
 
-export async function GET(request: NextRequest) {
-  const auth = await requireAdmin(request)
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status })
-
+export async function listTopics({ auth }: HandlerInput): Promise<HandlerResult> {
   const { data, error } = await auth.client
     .from('content_topics')
     .select('id, title, target_keyword, status, planned_date, created_at, opportunity_score')
     .order('created_at', { ascending: false })
     .limit(100)
 
-  if (error) return NextResponse.json({ error: 'Could not load topics' }, { status: 500 })
-  return NextResponse.json({ topics: data || [] })
+  if (error) return { status: 500, body: { error: 'Could not load topics' } }
+  return { body: { topics: data || [] } }
 }
 
-export async function POST(request: NextRequest) {
-  const auth = await requireAdmin(request)
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status })
-
-  let body: {
-    title?: string
-    description?: string
-    targetKeyword?: string
-    supportingKeywords?: string[]
-    searchIntent?: string
-    sources?: SourceInput[]
-  }
-  try {
-    body = await request.json()
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
-  }
-
-  if (!body.title?.trim()) {
-    return NextResponse.json({ error: 'title is required' }, { status: 400 })
-  }
+export async function createTopic({ auth, body }: HandlerInput): Promise<HandlerResult> {
+  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  if (!title) return { status: 400, body: { error: 'title is required' } }
 
   const settings = await loadSettings(auth.client)
   const approvedDomains = settings.approved_source_domains || []
+  const supportingKeywords = Array.isArray(body.supportingKeywords)
+    ? body.supportingKeywords.filter((item): item is string => typeof item === 'string').slice(0, 20)
+    : []
+
   const { data: topic, error } = await auth.client
     .from('content_topics')
     .insert({
-      title: body.title.trim().slice(0, 200),
-      description: (body.description || '').slice(0, 2000),
-      target_keyword: body.targetKeyword?.trim() || null,
-      supporting_keywords: Array.isArray(body.supportingKeywords) ? body.supportingKeywords.slice(0, 20) : [],
-      search_intent: body.searchIntent?.trim() || null,
+      title: title.slice(0, 200),
+      description: (typeof body.description === 'string' ? body.description : '').slice(0, 2000),
+      target_keyword: typeof body.targetKeyword === 'string' && body.targetKeyword.trim()
+        ? body.targetKeyword.trim()
+        : null,
+      supporting_keywords: supportingKeywords,
+      search_intent: typeof body.searchIntent === 'string' && body.searchIntent.trim()
+        ? body.searchIntent.trim()
+        : null,
       status: 'IDEA',
     })
     .select('id')
     .single()
 
-  if (error || !topic) {
-    return NextResponse.json({ error: 'Could not create topic' }, { status: 500 })
-  }
+  if (error || !topic) return { status: 500, body: { error: 'Could not create topic' } }
 
   const warnings: string[] = []
   const sources = Array.isArray(body.sources) ? body.sources.slice(0, 10) : []
-  const rows: Array<{ topic_id: string; source_title: string; source_url: string; publisher: string | null; claim_summary: string | null; verification_status: string }> = []
+  const rows: Array<{
+    topic_id: string
+    source_title: string
+    source_url: string
+    publisher: string | null
+    claim_summary: string | null
+    verification_status: string
+  }> = []
 
-  for (const source of sources) {
+  for (const candidate of sources) {
+    const source = (candidate && typeof candidate === 'object' ? candidate : {}) as SourceInput
     const url = safeUrl(source.url)
     if (!url) {
       warnings.push('A research source was skipped because its URL was invalid.')
@@ -110,5 +100,5 @@ export async function POST(request: NextRequest) {
     if (sourceError) warnings.push('Research sources could not be saved.')
   }
 
-  return NextResponse.json({ topicId: topic.id, warnings, approvedDomains }, { status: 201 })
+  return { status: 201, body: { topicId: topic.id, warnings, approvedDomains } }
 }

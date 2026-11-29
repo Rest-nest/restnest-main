@@ -1,11 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { revalidatePath } from 'next/cache'
-import { requireAdmin } from '@/lib/server/admin'
-import { assertTransition, type ContentState } from '@/lib/content/state-machine'
-
-export const runtime = 'nodejs'
-
-type RouteContext = { params: Promise<{ id: string }> }
+import { assertTransition, type ContentState } from '../content/state-machine.ts'
+import type { HandlerInput, HandlerResult } from '../http.ts'
+import { revalidateBlog } from '../revalidation.ts'
 
 type ArticleRow = {
   id: string
@@ -19,21 +14,68 @@ type ArticleRow = {
   published_at: string | null
 }
 
+type TransitionBody = {
+  action?: string
+  comments?: string
+  title?: string
+  body?: string
+  scheduledAt?: string
+}
+
 const ACTIONS = new Set(['submit', 'request_revision', 'reject', 'revise', 'approve', 'schedule', 'publish'])
 
-export async function POST(request: NextRequest, context: RouteContext) {
-  const auth = await requireAdmin(request)
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status })
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
 
-  const { id } = await context.params
-  let body: { action?: string; comments?: string; title?: string; body?: string; scheduledAt?: string }
-  try {
-    body = await request.json()
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
+export async function listArticles({ auth }: HandlerInput): Promise<HandlerResult> {
+  const { data, error } = await auth.client
+    .from('content_articles')
+    .select(`
+      id, title, slug, status, source_type, language, created_at, updated_at,
+      approved_by, approved_at, published_at, blog_post_id,
+      generated_by_job_id, content_generation_jobs (provider, model, status),
+      content_topics (title, target_keyword),
+      content_reviews (status, reviewed_at)
+    `)
+    .order('updated_at', { ascending: false })
+    .limit(100)
+
+  if (error) return { status: 500, body: { error: 'Could not load articles' } }
+  return { body: { articles: data || [] } }
+}
+
+export async function getArticle({ auth, params }: HandlerInput): Promise<HandlerResult> {
+  const { data, error } = await auth.client
+    .from('content_articles')
+    .select(`
+      id, title, slug, excerpt, body, status, source_type, language,
+      meta_title, meta_description, target_keyword, supporting_keywords,
+      topic_id, approved_by, approved_at, published_at, blog_post_id,
+      scheduled_at, updated_at, image_license,
+      content_generation_jobs (provider, model, status),
+      content_topics (title, target_keyword),
+      content_reviews (status, comments, reviewed_at),
+      content_article_revisions (revision_number, change_summary, created_at)
+    `)
+    .eq('id', params.id)
+    .single()
+
+  if (error || !data) return { status: 404, body: { error: 'Article not found' } }
+  return { body: { article: data } }
+}
+
+export async function transitionArticle({ auth, params, body }: HandlerInput): Promise<HandlerResult> {
+  const id = params.id
+  const input: TransitionBody = {
+    action: text(body.action),
+    comments: text(body.comments),
+    title: text(body.title),
+    body: text(body.body),
+    scheduledAt: text(body.scheduledAt),
   }
-  if (!body.action || !ACTIONS.has(body.action)) {
-    return NextResponse.json({ error: 'Unsupported action' }, { status: 400 })
+  if (!input.action || !ACTIONS.has(input.action)) {
+    return { status: 400, body: { error: 'Unsupported action' } }
   }
 
   const { data: articleData, error: articleError } = await auth.client
@@ -43,7 +85,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     .single()
 
   if (articleError || !articleData) {
-    return NextResponse.json({ error: 'Article not found' }, { status: 404 })
+    return { status: 404, body: { error: 'Article not found' } }
   }
   const article = articleData as ArticleRow
 
@@ -54,16 +96,20 @@ export async function POST(request: NextRequest, context: RouteContext) {
     .maybeSingle()
 
   if (settings?.approval_required === false) {
-    return NextResponse.json({ error: 'ADR-004 requires human approval; settings cannot disable it' }, { status: 409 })
+    return {
+      status: 409,
+      body: { error: 'ADR-004 requires human approval; settings cannot disable it' },
+    }
   }
 
-  const action = body.action
+  const action = input.action
   const actor = action === 'submit' || action === 'schedule' ? 'automation' : 'human'
   const hasApproval = Boolean(article.approved_by && article.approved_at)
   const reviewerId = actor === 'human' ? auth.user.id : null
   const now = new Date().toISOString()
   let to: ContentState = article.status
   const updates: Record<string, unknown> = { updated_at: now }
+  let revalidation: Awaited<ReturnType<typeof revalidateBlog>> | undefined
 
   try {
     if (action === 'submit') {
@@ -83,7 +129,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         article_id: id,
         reviewer_id: reviewerId,
         status: 'revision_requested',
-        comments: body.comments || null,
+        comments: input.comments || null,
       })
     } else if (action === 'reject') {
       assertTransition(article.status, 'REJECTED', 'human', { reviewerId })
@@ -92,12 +138,12 @@ export async function POST(request: NextRequest, context: RouteContext) {
         article_id: id,
         reviewer_id: reviewerId,
         status: 'rejected',
-        comments: body.comments || null,
+        comments: input.comments || null,
       })
     } else if (action === 'revise') {
       assertTransition(article.status, 'DRAFT', 'human', { reviewerId })
       to = 'DRAFT'
-      if (body.title?.trim() || body.body?.trim()) {
+      if (input.title?.trim() || input.body?.trim()) {
         const { data: revisions } = await auth.client
           .from('content_article_revisions')
           .select('revision_number')
@@ -105,15 +151,15 @@ export async function POST(request: NextRequest, context: RouteContext) {
           .order('revision_number', { ascending: false })
           .limit(1)
         const next = Number(revisions?.[0]?.revision_number || 0) + 1
-        updates.title = body.title?.trim() || article.title
-        updates.body = body.body || article.body
+        updates.title = input.title?.trim() || article.title
+        updates.body = input.body || article.body
         await auth.client.from('content_article_revisions').insert({
           article_id: id,
           revision_number: next,
           title: updates.title,
           body: updates.body,
           editor_id: reviewerId,
-          change_summary: body.comments || 'Human revision',
+          change_summary: input.comments || 'Human revision',
         })
       }
     } else if (action === 'approve') {
@@ -125,27 +171,32 @@ export async function POST(request: NextRequest, context: RouteContext) {
         article_id: id,
         reviewer_id: reviewerId,
         status: 'approved',
-        comments: body.comments || null,
+        comments: input.comments || null,
       })
     } else if (action === 'schedule') {
       assertTransition(article.status, 'SCHEDULED', 'automation', { hasApproval })
       to = 'SCHEDULED'
-      updates.scheduled_at = body.scheduledAt && !Number.isNaN(Date.parse(body.scheduledAt))
-        ? new Date(body.scheduledAt).toISOString()
+      updates.scheduled_at = input.scheduledAt && !Number.isNaN(Date.parse(input.scheduledAt))
+        ? new Date(input.scheduledAt).toISOString()
         : now
     } else if (action === 'publish') {
       if (!hasApproval) {
-        return NextResponse.json({ error: 'Article has no human approval' }, { status: 409 })
+        return { status: 409, body: { error: 'Article has no human approval' } }
       }
       if (article.status === 'APPROVED') {
         assertTransition('APPROVED', 'SCHEDULED', 'human', { hasApproval })
       }
-      assertTransition(article.status === 'APPROVED' ? 'SCHEDULED' : article.status, 'PUBLISHED', 'human', { hasApproval })
+      assertTransition(
+        article.status === 'APPROVED' ? 'SCHEDULED' : article.status,
+        'PUBLISHED',
+        'human',
+        { hasApproval }
+      )
       to = 'PUBLISHED'
       updates.published_at = now
 
       if (!article.blog_post_id) {
-        return NextResponse.json({ error: 'Article is not linked to a blog_posts row' }, { status: 409 })
+        return { status: 409, body: { error: 'Article is not linked to a blog_posts row' } }
       }
 
       const { error: blogError } = await auth.client
@@ -160,7 +211,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         .eq('id', article.blog_post_id)
 
       if (blogError) {
-        return NextResponse.json({ error: 'Could not publish blog post' }, { status: 500 })
+        return { status: 500, body: { error: 'Could not publish blog post' } }
       }
 
       await auth.client.from('content_publication_jobs').insert({
@@ -171,9 +222,6 @@ export async function POST(request: NextRequest, context: RouteContext) {
         published_at: now,
         idempotency_key: `publish-${id}-${now}`,
       })
-
-      revalidatePath('/blog')
-      revalidatePath(`/blog/${article.slug}`)
     }
 
     updates.status = to
@@ -183,14 +231,18 @@ export async function POST(request: NextRequest, context: RouteContext) {
       .eq('id', id)
 
     if (updateError) {
-      return NextResponse.json({ error: 'Could not update article' }, { status: 500 })
+      return { status: 500, body: { error: 'Could not update article' } }
     }
 
-    return NextResponse.json({ ok: true, articleId: id, status: to, actor })
+    if (action === 'publish') {
+      revalidation = await revalidateBlog(article.slug)
+    }
+
+    return { body: { ok: true, articleId: id, status: to, actor, revalidation } }
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Transition failed' },
-      { status: 409 }
-    )
+    return {
+      status: 409,
+      body: { error: error instanceof Error ? error.message : 'Transition failed' },
+    }
   }
 }

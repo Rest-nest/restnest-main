@@ -1,17 +1,17 @@
 /**
- * Client for the server-side automation endpoints hosted by the public
- * Next.js site. The signed-in admin's Supabase access token is sent as a
- * Bearer token; the service-role key never reaches the browser.
+ * Client for the admin-owned content engine in admin-server/. The signed-in
+ * admin's Supabase access token is sent as a Bearer token; the service-role key
+ * never reaches the browser.
  *
- * Env: VITE_AUTOMATION_API_ORIGIN — set explicitly to the Next.js origin this
- * admin build is allowed to call. It is intentionally separate from
+ * Env: VITE_AUTOMATION_API_ORIGIN — set explicitly to the admin engine origin
+ * this build is allowed to call. It is intentionally separate from
  * VITE_PUBLIC_SITE_URL so a staging build cannot silently target production.
  */
 
 import { supabase } from '@/lib/supabase';
 
 // Deliberately separate from VITE_PUBLIC_SITE_URL: opening these features must
-// never silently target production from a staging build.
+// never silently target production from a staging build. There is no default.
 const apiOrigin = (import.meta.env.VITE_AUTOMATION_API_ORIGIN as string | undefined)?.replace(/\/+$/, '');
 
 export class AutomationApiError extends Error {

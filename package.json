@@ -7,7 +7,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint src --ext .ts,.tsx",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "content-engine:dev": "tsx watch admin-server/src/main.ts",
+    "content-engine:start": "tsx admin-server/src/main.ts",
+    "content-engine:test": "node --test admin-server/src/content/*.test.mjs",
+    "content-engine:typecheck": "tsc --noEmit -p admin-server/tsconfig.json"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",

@@ -344,7 +344,7 @@ export function ContentAutomationManager() {
                   )}
                   {detail.blog_post_id && detail.published_at && (
                     <p className="text-xs text-green-700">
-                      Published {new Date(detail.published_at).toLocaleString()}; the blog cache was revalidated.
+                      Published {new Date(detail.published_at).toLocaleString()}; the public blog refreshes on its normal ISR cycle when on-demand revalidation is not configured.
                     </p>
                   )}
                 </CardContent>

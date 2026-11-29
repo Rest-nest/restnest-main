@@ -61,3 +61,7 @@ AI-generated articles require explicit human approval. No background job or mode
 ### ADR-005 — Production release boundary ([full ADR](docs/adr/ADR-005.md))
 
 Staging automation is authorized. Production deployment, DNS changes, cutover and production data migration require explicit approval.
+
+### ADR-006 — Admin-owned content engine ([full ADR](docs/adr/ADR-006.md))
+
+All blog-engine code lives in `admin-server/` under the admin application in `restnest-main`. The public Next.js site keeps read-side blog rendering and generic revalidation only.

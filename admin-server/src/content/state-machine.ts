@@ -1,4 +1,4 @@
-// Explicit content state machine for ADR-004.
+// Admin-owned explicit content state machine for ADR-004 (restnest-main admin-server).
 // Automation may prepare, request review and publish an already human-approved
 // scheduled article. It may never approve a draft or publish an unapproved one.
 

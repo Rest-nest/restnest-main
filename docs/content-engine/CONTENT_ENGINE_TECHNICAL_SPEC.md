@@ -73,7 +73,11 @@ Enforce foreign keys, unique slugs, revision uniqueness per article and idempote
 
 Only authorized human reviewers may approve. Automation may not directly transition a draft to approved or published. Every transition records actor, timestamp and reason.
 
-## 4. API routes
+## 4. Implementation ownership
+
+The editorial engine is owned by the admin application in `admin-server/` in `Rest-nest/restnest-main`. The public Next.js application contains only read-side blog rendering and the generic `/api/revalidate` endpoint. The admin engine calls that endpoint after publication with a server-only secret; no provider key, service-role key or editorial route is hosted by the public site.
+
+## 5. API routes
 
 - `GET/POST /api/admin/content/topics`
 - `GET/POST /api/admin/content/articles`
@@ -91,7 +95,7 @@ Only authorized human reviewers may approve. Automation may not directly transit
 
 Public APIs expose only published content. Enforce role authorization and audit logs.
 
-## 5. Weekly automation
+## 6. Weekly automation
 
 At the start of each editorial week:
 - Inspect backlog and previous coverage.
