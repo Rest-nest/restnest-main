@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react'
 import DatePicker from 'react-datepicker'
 import 'react-datepicker/dist/react-datepicker.css'
 import HostawayCalendar from '@/components/HostawayCalendar'
@@ -36,18 +37,19 @@ export default function PropertyBookingForm({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [priceLoading, setPriceLoading] = useState(false)
-  const [calendarRefreshing, setCalendarRefreshing] = useState(false)
   const [checkInDate, setCheckInDate] = useState<Date | null>(null)
   const [checkOutDate, setCheckOutDate] = useState<Date | null>(null)
   const [guests, setGuests] = useState(1)
   const [guestName, setGuestName] = useState('')
   const [guestEmail, setGuestEmail] = useState('')
   const [guestPhone, setGuestPhone] = useState('')
-  const [hostawayPricePerNight, setHostawayPricePerNight] = useState(defaultPrice || 0)
   const [priceBreakdown, setPriceBreakdown] = useState<PriceBreakdown | null>(null)
   const [pricingError, setPricingError] = useState<string | null>(null)
   const [isDesktopViewport, setIsDesktopViewport] = useState(false)
   const [stagingCheckoutEnabled, setStagingCheckoutEnabled] = useState(false)
+  const formId = useId()
+  const mobileBodyRef = useRef<HTMLDivElement | null>(null)
+  const mobileTitleRef = useRef<HTMLHeadingElement | null>(null)
   const bookingFormRef = useRef<HTMLFormElement | null>(null)
   const guestNameRef = useRef<HTMLInputElement | null>(null)
   const guestEmailRef = useRef<HTMLInputElement | null>(null)
@@ -69,8 +71,7 @@ export default function PropertyBookingForm({
 
   const nights = useMemo(() => {
     if (!checkInDate || !checkOutDate) return 0
-    const diffTime = checkOutDate.getTime() - checkInDate.getTime()
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24))
+    const diffDays = (Date.parse(formatDateLocal(checkOutDate)) - Date.parse(formatDateLocal(checkInDate))) / 86400000
     return diffDays > 0 ? diffDays : 0
   }, [checkInDate, checkOutDate])
 
@@ -164,7 +165,7 @@ export default function PropertyBookingForm({
         checkInDate
         && checkOutDate
         && nights > 0
-        && (!isHostawayBooking || (!priceLoading && !calendarRefreshing && priceBreakdown && !pricingError))
+        && (!isHostawayBooking || (!priceLoading && priceBreakdown && !pricingError))
       )
     }
     return true
@@ -181,8 +182,13 @@ export default function PropertyBookingForm({
     setBookingStep(1)
     setPriceBreakdown(null)
     setPricingError(null)
-    setHostawayPricePerNight(defaultPrice || 0)
     setErrorMessage(null)
+  }
+
+  const resetMobileScroll = () => {
+    if (!mobileBodyRef.current) return
+    mobileBodyRef.current.scrollTop = 0
+    mobileTitleRef.current?.focus({ preventScroll: true })
   }
 
   const handleNextStep = () => {
@@ -191,6 +197,7 @@ export default function PropertyBookingForm({
 
     if (canProceedToNextStep() && bookingStep < 2) {
       setBookingStep(bookingStep + 1)
+      resetMobileScroll()
     }
   }
 
@@ -198,6 +205,7 @@ export default function PropertyBookingForm({
     setErrorMessage(null)
     if (bookingStep > 1) {
       setBookingStep(bookingStep - 1)
+      resetMobileScroll()
     }
   }
 
@@ -312,6 +320,18 @@ export default function PropertyBookingForm({
   const mobileButtonLabel = isHostawayBooking ? 'Book Now' : 'Request to Book'
   const bookingSummaryLabel = defaultPrice ? `From $${defaultPrice.toLocaleString('en-US')}/night` : bookingTitle
 
+  const bookingAction = (
+    <button
+      type="submit"
+      form={formId}
+      disabled={bookingStep === 1 ? !canProceedToNextStep() : submitting}
+      className="flex min-h-11 w-full items-center justify-center gap-2 bg-gold px-3 py-3 text-center text-sm font-semibold text-white transition-colors hover:bg-gold/90 disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      {bookingStep === 1 ? 'Continue to Contact Details' : submitting ? 'Processing...' : submitButtonLabel}
+      {!submitting && <span aria-hidden="true">→</span>}
+    </button>
+  )
+
   const bookingContent = (
     <div
       id="booking-section"
@@ -341,7 +361,7 @@ export default function PropertyBookingForm({
       </div>
 
       {isHostawayBooking && stagingCheckoutEnabled && <div className="mb-4 border border-gold/25 bg-gold/5 px-4 py-3 text-xs leading-relaxed text-dark/65">
-        Staging checkout · completes the full RestNest flow without creating a live Hostaway reservation or Stripe charge.
+        Test checkout · no real booking or charge.
       </div>}
       {successMessage ? (
         <div className="animate-fadeIn py-8 text-center">
@@ -361,15 +381,48 @@ export default function PropertyBookingForm({
         </div>
       ) : (
         <form
+          id={formId}
           ref={bookingFormRef}
-          onSubmit={(e) => e.preventDefault()}
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (bookingStep === 1) handleNextStep()
+            else if (!submitting) void handleBookingSubmit()
+          }}
           className="space-y-4"
         >
           <input type="hidden" name="propertyId" value={propertyId} />
 
           {bookingStep === 1 && (
             <>
-              <div className="bg-gold/5 border border-gold/20 p-4 mb-5 max-lg:bg-gradient-to-br max-lg:from-gold/5 max-lg:to-gold/10 max-lg:p-5 max-lg:rounded-2xl">
+              <div>
+                <label htmlFor="guests" className="block text-sm font-semibold text-dark mb-2.5 flex items-center gap-2">
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="w-5 h-5 text-gold">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z" />
+                  </svg>
+                  Number of Guests <span className="text-red-500">*</span>
+                </label>
+                <select
+                  id="guests"
+                  name="guests"
+                  value={guests}
+                  onChange={(e) => {
+                    setPriceBreakdown(null)
+                    setPricingError(null)
+                    setGuests(parseInt(e.target.value, 10))
+                    setErrorMessage(null)
+                    setSuccessMessage(null)
+                  }}
+                  className="w-full h-11 border-2 border-dark/20 px-4 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:text-base max-lg:focus:ring-2 max-lg:focus:ring-gold/30 hover:border-gold/50 bg-white"
+                  required
+                >
+                  {Array.from({ length: maxGuests || 1 }, (_, i) => i + 1).map((num) => (
+                    <option key={num} value={num}>
+                      {num} {num === 1 ? 'guest' : 'guests'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="border border-gold/20 bg-gold/5 p-2.5 sm:p-4">
                 <p className="text-xs font-semibold text-gold uppercase tracking-wide mb-3 flex items-center gap-1">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor" className="w-4 h-4">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
@@ -383,15 +436,13 @@ export default function PropertyBookingForm({
                     externalCheckIn={checkInDate}
                     externalCheckOut={checkOutDate}
                     onDateSelect={(checkIn, checkOut) => {
+                      setPriceBreakdown(null)
+                      setPricingError(null)
                       setCheckInDate(checkIn)
                       setCheckOutDate(checkOut)
                       setErrorMessage(null)
                       setSuccessMessage(null)
                     }}
-                    onPriceUpdate={(pricePerNight) => {
-                      setHostawayPricePerNight(pricePerNight)
-                    }}
-                    onRefreshChange={setCalendarRefreshing}
                   />
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -400,6 +451,7 @@ export default function PropertyBookingForm({
                         Check-In <span className="text-red-500">*</span>
                       </label>
                       <DatePicker
+                        id="check-in"
                         selected={checkInDate}
                         onChange={(date) => {
                           setCheckInDate(date)
@@ -412,7 +464,7 @@ export default function PropertyBookingForm({
                         minDate={today}
                         dateFormat="MMM dd, yyyy"
                         placeholderText="Arrival date"
-                        className="w-full h-11 border-2 border-dark/20 px-3 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:h-14 max-lg:px-4 max-lg:py-3 max-lg:text-base max-lg:rounded-lg max-lg:font-medium max-lg:focus:ring-4 max-lg:focus:ring-gold/10 hover:border-gold/50 bg-white"
+                        className="w-full h-11 border-2 border-dark/20 px-3 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:text-base max-lg:focus:ring-2 max-lg:focus:ring-gold/30 hover:border-gold/50 bg-white"
                         wrapperClassName="w-full"
                         required
                         autoComplete="off"
@@ -423,6 +475,7 @@ export default function PropertyBookingForm({
                         Check-Out <span className="text-red-500">*</span>
                       </label>
                       <DatePicker
+                        id="check-out"
                         selected={checkOutDate}
                         onChange={(date) => {
                           setCheckOutDate(date)
@@ -432,7 +485,7 @@ export default function PropertyBookingForm({
                         minDate={getMinCheckOutDate()}
                         dateFormat="MMM dd, yyyy"
                         placeholderText={checkInDate ? 'Departure date' : 'Select arrival first'}
-                        className="w-full h-11 border-2 border-dark/20 px-3 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:h-14 max-lg:px-4 max-lg:py-3 max-lg:text-base max-lg:rounded-lg max-lg:font-medium max-lg:focus:ring-4 max-lg:focus:ring-gold/10 hover:border-gold/50 disabled:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60 bg-white"
+                        className="w-full h-11 border-2 border-dark/20 px-3 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:text-base max-lg:focus:ring-2 max-lg:focus:ring-gold/30 hover:border-gold/50 disabled:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60 bg-white"
                         wrapperClassName="w-full"
                         disabled={!checkInDate}
                         required
@@ -453,7 +506,7 @@ export default function PropertyBookingForm({
                       </span>
                     </div>
                     <span className="text-sm font-semibold text-gold max-lg:text-lg max-lg:font-bold">
-                      {priceLoading || calendarRefreshing ? 'Calculating...' : `${displayCurrency === 'CAD' ? 'CA$' : '$'}${displayPrice.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`}
+                      {priceLoading ? 'Calculating...' : `${displayCurrency === 'CAD' ? 'CA$' : '$'}${displayPrice.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`}
                     </span>
                   </div>
                 )}
@@ -479,32 +532,6 @@ export default function PropertyBookingForm({
                 )}
               </div>
 
-              <div>
-                <label htmlFor="guests" className="block text-sm font-semibold text-dark mb-2.5 flex items-center gap-2">
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="w-5 h-5 text-gold">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z" />
-                  </svg>
-                  Number of Guests <span className="text-red-500">*</span>
-                </label>
-                <select
-                  id="guests"
-                  name="guests"
-                  value={guests}
-                  onChange={(e) => {
-                    setGuests(parseInt(e.target.value, 10))
-                    setErrorMessage(null)
-                    setSuccessMessage(null)
-                  }}
-                  className="w-full h-11 border-2 border-dark/20 px-4 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:h-14 max-lg:px-4 max-lg:py-3 max-lg:text-base max-lg:rounded-lg max-lg:font-medium max-lg:focus:ring-4 max-lg:focus:ring-gold/10 hover:border-gold/50 bg-white"
-                  required
-                >
-                  {Array.from({ length: maxGuests || 1 }, (_, i) => i + 1).map((num) => (
-                    <option key={num} value={num}>
-                      {num} {num === 1 ? 'guest' : 'guests'}
-                    </option>
-                  ))}
-                </select>
-              </div>
 
               {errorMessage && (
                 <div className="bg-red-50 border border-red-200 p-4 text-red-600 text-sm">
@@ -512,17 +539,7 @@ export default function PropertyBookingForm({
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={handleNextStep}
-                disabled={!canProceedToNextStep()}
-                className="w-full bg-gold hover:bg-gold/90 text-white py-4 transition-all duration-300 text-sm font-semibold tracking-wide disabled:opacity-50 disabled:cursor-not-allowed shadow-lg hover:shadow-xl uppercase flex items-center justify-center gap-2 max-lg:rounded-lg max-lg:bg-gradient-to-r max-lg:from-gold max-lg:to-gold/90 max-lg:py-5 max-lg:text-base max-lg:font-bold max-lg:shadow-xl max-lg:active:scale-[0.98]"
-              >
-                Continue to Contact Details
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="w-5 h-5">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
-                </svg>
-              </button>
+              {isDesktopViewport && bookingAction}
             </>
           )}
 
@@ -565,6 +582,7 @@ export default function PropertyBookingForm({
                 </label>
                 <input
                   type="text"
+                  autoComplete="name"
                   id="name"
                   name="name"
                   ref={guestNameRef}
@@ -574,7 +592,7 @@ export default function PropertyBookingForm({
                     setErrorMessage(null)
                   }}
                   placeholder="Enter your full name"
-                  className="w-full h-11 border-2 border-dark/20 px-4 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:h-14 max-lg:px-4 max-lg:py-3 max-lg:text-base max-lg:rounded-lg max-lg:font-medium max-lg:focus:ring-4 max-lg:focus:ring-gold/10 hover:border-gold/50"
+                  className="w-full h-11 border-2 border-dark/20 px-4 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:text-base max-lg:focus:ring-2 max-lg:focus:ring-gold/30 hover:border-gold/50"
                   required
                 />
               </div>
@@ -585,6 +603,7 @@ export default function PropertyBookingForm({
                 </label>
                 <input
                   type="email"
+                  autoComplete="email"
                   id="email"
                   name="email"
                   ref={guestEmailRef}
@@ -594,7 +613,7 @@ export default function PropertyBookingForm({
                     setErrorMessage(null)
                   }}
                   placeholder="your@email.com"
-                  className="w-full h-11 border-2 border-dark/20 px-4 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:h-14 max-lg:px-4 max-lg:py-3 max-lg:text-base max-lg:rounded-lg max-lg:font-medium max-lg:focus:ring-4 max-lg:focus:ring-gold/10 hover:border-gold/50"
+                  className="w-full h-11 border-2 border-dark/20 px-4 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:text-base max-lg:focus:ring-2 max-lg:focus:ring-gold/30 hover:border-gold/50"
                   required
                 />
               </div>
@@ -605,6 +624,7 @@ export default function PropertyBookingForm({
                 </label>
                 <input
                   type="tel"
+                  autoComplete="tel"
                   id="phone"
                   name="phone"
                   ref={guestPhoneRef}
@@ -614,27 +634,15 @@ export default function PropertyBookingForm({
                     setErrorMessage(null)
                   }}
                   placeholder={isHostawayBooking ? '+1 (555) 000-0000' : '(optional)'}
-                  className="w-full h-11 border-2 border-dark/20 px-4 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:h-14 max-lg:px-4 max-lg:py-3 max-lg:text-base max-lg:rounded-lg max-lg:font-medium max-lg:focus:ring-4 max-lg:focus:ring-gold/10 hover:border-gold/50"
+                  className="w-full h-11 border-2 border-dark/20 px-4 py-2 focus:outline-none focus:border-gold transition-all text-sm lg:text-sm max-lg:text-base max-lg:focus:ring-2 max-lg:focus:ring-gold/30 hover:border-gold/50"
                   required={isHostawayBooking}
                 />
               </div>
 
-              {isHostawayBooking ? (
-                <div className="bg-blue-50 border border-blue-200 p-4 text-sm">
-                  <div className="flex items-start gap-3">
-                    <svg className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                    </svg>
-                    <div>
-                      <p className="font-semibold text-blue-900 mb-1">Secure payment</p>
-                      <p className="text-blue-700">You’ll continue to RestNest’s staging checkout to complete this test booking.</p>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-gold/10 border border-gold/20 p-4 text-sm text-dark/80">
-                  Our concierge team will review your request and contact you to confirm availability and details.
-                </div>
+              {!isHostawayBooking && (
+                <p className="border border-gold/20 bg-gold/5 p-3 text-sm text-dark/80">
+                  Our concierge team will review your request and contact you to confirm availability.
+                </p>
               )}
 
               {errorMessage && (
@@ -643,14 +651,7 @@ export default function PropertyBookingForm({
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={handleBookingSubmit}
-                disabled={submitting}
-                className="w-full bg-gold hover:bg-gold/90 text-white py-4 transition-all duration-300 text-sm font-semibold tracking-wide disabled:opacity-50 disabled:cursor-not-allowed shadow-lg hover:shadow-xl uppercase max-lg:rounded-lg max-lg:bg-gradient-to-r max-lg:from-gold max-lg:to-gold/90 max-lg:py-5 max-lg:text-base max-lg:font-bold max-lg:shadow-xl max-lg:active:scale-[0.98]"
-              >
-                {submitting ? 'Processing...' : submitButtonLabel}
-              </button>
+              {isDesktopViewport && bookingAction}
 
               <p className="text-xs text-dark/50 text-center leading-relaxed">
                 By submitting this form, you agree to our Terms of Service and Privacy Policy.
@@ -685,7 +686,7 @@ export default function PropertyBookingForm({
       </div>
 
       {!isDesktopViewport && (
-        <div className="lg:hidden fixed inset-x-0 bottom-0 z-[90] border-t border-gold/20 bg-white p-4 shadow-[0_-10px_30px_rgba(0,0,0,0.08)]">
+        <div className="lg:hidden fixed inset-x-0 bottom-0 z-[90] border-t border-gold/20 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(0,0,0,0.08)]">
           <button
             type="button"
             onClick={() => setMobileBookingOpen(true)}
@@ -703,31 +704,47 @@ export default function PropertyBookingForm({
         </div>
       )}
 
-      {!isDesktopViewport && mobileBookingOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 bg-black/60">
-          <div className="absolute inset-0" onClick={() => setMobileBookingOpen(false)} />
-          <div className="absolute inset-x-0 bottom-0 max-h-[85vh] overflow-hidden rounded-t-3xl bg-white shadow-2xl animate-fadeIn z-20">
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-gold/10 bg-gradient-to-b from-white to-white/95 px-5 py-5">
-              <div className="min-w-0 pr-4">
-                <h3 className="truncate text-xl font-bold text-dark">{bookingTitle}</h3>
-                <p className="text-sm text-dark/60">{propertyTitle}</p>
+      {!isDesktopViewport && (
+        <Dialog open={mobileBookingOpen} onClose={setMobileBookingOpen} className="relative z-[95] lg:hidden">
+          <div aria-hidden="true" className="fixed inset-0 bg-black/60" />
+          <div className="fixed inset-0 flex items-end justify-center">
+            <DialogPanel className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl">
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-dark/10 px-4 py-3">
+                <div className="min-w-0">
+                  {!successMessage && (
+                    <p className="text-xs font-semibold text-dark/65">Step {bookingStep} of 2</p>
+                  )}
+                  <DialogTitle as="h2" ref={mobileTitleRef} tabIndex={-1} className="text-xl font-medium text-dark outline-none">
+                    {successMessage ? bookingTitle : bookingStep === 1 ? 'Dates & guests' : 'Contact details'}
+                  </DialogTitle>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close booking"
+                  onClick={() => setMobileBookingOpen(false)}
+                  className="flex size-11 shrink-0 items-center justify-center rounded-full bg-dark/5 text-xl text-dark hover:bg-dark/10"
+                >
+                  <span aria-hidden="true">×</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setMobileBookingOpen(false)}
-                className="rounded-full bg-dark/5 p-3 text-dark transition-colors hover:bg-dark/10 active:scale-95"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2.5" stroke="currentColor" className="h-5 w-5">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
 
-            <div className="max-h-[calc(85vh-88px)] overflow-y-auto p-5 pb-28">
-              {bookingContent}
-            </div>
+              <div ref={mobileBodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
+                {bookingContent}
+              </div>
+
+              {!successMessage && (
+                <div className="shrink-0 border-t border-gold/20 bg-white px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                  {bookingStep === 1 && !canProceedToNextStep() && (
+                    <p className="mb-1.5 text-center text-xs text-dark/70" aria-live="polite">
+                      {!checkInDate ? 'Choose your check-in date.' : !checkOutDate ? 'Choose your check-out date.' : pricingError ? 'Choose different dates to continue.' : 'Checking the total for your stay.'}
+                    </p>
+                  )}
+                  {bookingAction}
+                </div>
+              )}
+            </DialogPanel>
           </div>
-        </div>
+        </Dialog>
       )}
     </>
   )

@@ -1,426 +1,244 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { formatDateLocal, getCalendar, type CalendarDay } from '@/lib/hostaway-client'
 
 interface HostawayCalendarProps {
   listingId: number
   defaultPrice?: number
   onDateSelect: (checkIn: Date | null, checkOut: Date | null) => void
-  onPriceUpdate?: (pricePerNight: number) => void
-  externalCheckIn?: Date | null
-  externalCheckOut?: Date | null
-  onRefreshChange?: (isRefreshing: boolean) => void
+  externalCheckIn: Date | null
+  externalCheckOut: Date | null
 }
 
-type SelectionMode = 'checkIn' | 'checkOut'
+const monthsPerRequest = 4
+const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' })
+const dateLabel = new Intl.DateTimeFormat('en-US', { dateStyle: 'full' })
+
+function shiftMonth(date: Date, offset = 0) {
+  return new Date(date.getFullYear(), date.getMonth() + offset, 1)
+}
+
+function parseDay(value: string) {
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(year, month - 1, day)
+}
 
 export default function HostawayCalendar({
   listingId,
   defaultPrice = 0,
   onDateSelect,
-  onPriceUpdate,
   externalCheckIn,
   externalCheckOut,
-  onRefreshChange,
 }: HostawayCalendarProps) {
-  const [calendar, setCalendar] = useState<CalendarDay[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [initialMonth] = useState(() => shiftMonth(externalCheckIn || new Date()))
+  const [requestedMonth, setRequestedMonth] = useState(initialMonth)
+  const [viewedMonth, setViewedMonth] = useState<Date | null>(externalCheckIn ? initialMonth : null)
+  const [dates, setDates] = useState(new Map<string, CalendarDay>())
+  const [loadedMonths, setLoadedMonths] = useState(new Set<string>())
+  const [retry, setRetry] = useState(0)
+  const [fetchError, setFetchError] = useState<string | null>(null)
   const [selectionError, setSelectionError] = useState<string | null>(null)
-  const [currentMonth, setCurrentMonth] = useState(new Date())
-  const [selectedCheckIn, setSelectedCheckIn] = useState<Date | null>(null)
-  const [selectedCheckOut, setSelectedCheckOut] = useState<Date | null>(null)
-  const [selectionMode, setSelectionMode] = useState<SelectionMode>('checkIn')
-  const [refreshTrigger, setRefreshTrigger] = useState(0)
-  const [selectedCheckInMinStay, setSelectedCheckInMinStay] = useState(1)
 
-  const fetchCalendarData = useCallback(async () => {
-    try {
-      setLoading(true)
-      setError(null)
-
-      const startDate = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1)
-      const endDate = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 2, 0)
-
-      const data = await getCalendar(
-        listingId,
-        formatDateLocal(startDate),
-        formatDateLocal(endDate),
-        defaultPrice
-      )
-
-      setCalendar(data)
-    } catch (err) {
-      setError('Unable to load availability. Please try again.')
-      console.error('Calendar fetch error:', err)
-    } finally {
-      setLoading(false)
-    }
-  }, [currentMonth, defaultPrice, listingId])
+  const today = formatDateLocal(new Date())
+  const checkIn = externalCheckIn ? formatDateLocal(externalCheckIn) : null
+  const checkOut = externalCheckOut ? formatDateLocal(externalCheckOut) : null
+  const selectingCheckout = Boolean(checkIn && !checkOut)
+  const currentMonth = viewedMonth || initialMonth
+  const monthStart = formatDateLocal(currentMonth)
+  const nextMonth = shiftMonth(currentMonth, 1)
+  const nextMonthStart = formatDateLocal(nextMonth)
+  const requestedMonthKey = formatDateLocal(requestedMonth)
+  const monthLoaded = loadedMonths.has(monthStart)
+  const loading = !monthLoaded && fetchError !== requestedMonthKey
+  const error = !monthLoaded && fetchError === requestedMonthKey
+  const monthDays = Array.from(dates.values()).filter(day => day.date >= monthStart && day.date < nextMonthStart && day.date >= today && day.isAvailable)
+  const minStay = checkIn ? dates.get(checkIn)?.minimumStay ?? 1 : null
+  const nextAvailableDay = Array.from(dates.values())
+    .filter(day => day.date >= nextMonthStart && day.isAvailable)
+    .sort((a, b) => a.date.localeCompare(b.date))[0]
 
   useEffect(() => {
-    fetchCalendarData()
-  }, [fetchCalendarData])
+    let active = true
+    const lastDay = new Date(requestedMonth.getFullYear(), requestedMonth.getMonth() + monthsPerRequest, 0)
 
-  useEffect(() => {
-    if (externalCheckIn !== selectedCheckIn) {
-      setSelectedCheckIn(externalCheckIn || null)
-      if (!externalCheckIn) {
-        setSelectedCheckInMinStay(1)
-      }
-      if (externalCheckIn && !externalCheckOut) {
-        setSelectionMode('checkOut')
-      }
-    }
-
-    if (externalCheckOut !== selectedCheckOut) {
-      setSelectedCheckOut(externalCheckOut || null)
-      if (externalCheckOut) {
-        setSelectionMode('checkIn')
-        setRefreshTrigger((prev) => prev + 1)
-      }
-    }
-  }, [externalCheckIn, externalCheckOut, selectedCheckIn, selectedCheckOut])
-
-  useEffect(() => {
-    if (refreshTrigger > 0) {
-      onRefreshChange?.(true)
-      setLoading(true)
-      const timer = setTimeout(() => {
-        fetchCalendarData().finally(() => {
-          onRefreshChange?.(false)
-          if (selectedCheckIn && selectedCheckOut && onPriceUpdate) {
-            setTimeout(() => {
-              const startStr = formatDateLocal(selectedCheckIn)
-              const endStr = formatDateLocal(selectedCheckOut)
-              const selectedDays = calendar.filter((day) => day.date >= startStr && day.date < endStr)
-
-              if (selectedDays.length > 0) {
-                const prices = selectedDays.map((day) => day.price).filter((price) => price > 0 && price < 10000)
-                if (prices.length > 0) {
-                  const avgPrice = prices.reduce((sum, price) => sum + price, 0) / prices.length
-                  const finalPrice = Math.round(avgPrice)
-                  onPriceUpdate(finalPrice > 0 && finalPrice < 10000 ? finalPrice : defaultPrice)
-                } else {
-                  onPriceUpdate(defaultPrice)
-                }
-              }
-            }, 50)
+    getCalendar(listingId, requestedMonthKey, formatDateLocal(lastDay), defaultPrice)
+      .then(data => {
+        if (!active) return
+        setDates(previous => {
+          const updated = new Map(previous)
+          for (const date of previous.keys()) {
+            if (date >= requestedMonthKey && date <= formatDateLocal(lastDay)) updated.delete(date)
           }
+          for (const day of data) updated.set(day.date, day)
+          return updated
         })
-      }, 100)
+        setLoadedMonths(previous => {
+          const updated = new Set(previous)
+          for (let offset = 0; offset < monthsPerRequest; offset++) {
+            updated.add(formatDateLocal(shiftMonth(requestedMonth, offset)))
+          }
+          return updated
+        })
+        const firstAvailable = data
+          .filter(day => day.date >= today && day.isAvailable)
+          .sort((a, b) => a.date.localeCompare(b.date))[0]
+        setViewedMonth(previous => previous || (firstAvailable ? shiftMonth(parseDay(firstAvailable.date)) : initialMonth))
+      })
+      .catch(() => {
+        if (active) setFetchError(requestedMonthKey)
+      })
 
-      return () => {
-        clearTimeout(timer)
-        onRefreshChange?.(false)
-      }
-    }
-  }, [calendar, defaultPrice, fetchCalendarData, onPriceUpdate, onRefreshChange, refreshTrigger, selectedCheckIn, selectedCheckOut])
+    return () => { active = false }
+  }, [defaultPrice, initialMonth, listingId, requestedMonth, requestedMonthKey, retry, today])
 
-  useEffect(() => {
-    if (selectedCheckIn && selectedCheckOut && onPriceUpdate) {
-      const startStr = formatDateLocal(selectedCheckIn)
-      const endStr = formatDateLocal(selectedCheckOut)
-      const selectedDays = calendar.filter((day) => day.date >= startStr && day.date < endStr)
-
-      if (selectedDays.length > 0) {
-        const prices = selectedDays.map((day) => day.price).filter((price) => price > 0 && price < 10000)
-        if (prices.length > 0) {
-          const avgPrice = prices.reduce((sum, price) => sum + price, 0) / prices.length
-          const finalPrice = Math.round(avgPrice)
-          onPriceUpdate(finalPrice > 0 && finalPrice < 10000 ? finalPrice : defaultPrice)
-        } else {
-          onPriceUpdate(defaultPrice)
-        }
-      }
-    }
-  }, [calendar, defaultPrice, onPriceUpdate, selectedCheckIn, selectedCheckOut])
-
-  useEffect(() => {
-    if (selectionError) {
-      const timer = setTimeout(() => setSelectionError(null), 3000)
-      return () => clearTimeout(timer)
-    }
-  }, [selectionError])
-
-  const handleDateClick = (day: CalendarDay) => {
-    if (!day.isAvailable) {
-      setSelectionError('This date is not available')
-      return
-    }
-
+  function showMonth(month: Date) {
+    setViewedMonth(month)
     setSelectionError(null)
+    if (!loadedMonths.has(formatDateLocal(month))) {
+      setFetchError(null)
+      setRequestedMonth(month)
+    }
+  }
 
-    const [year, month, dayNum] = day.date.split('-').map(Number)
-    const clickedDate = new Date(year, month - 1, dayNum)
-
-    if (selectionMode === 'checkIn') {
-      const minStay = day.minimumStay || 1
-      setSelectedCheckInMinStay(minStay)
-      setSelectedCheckIn(clickedDate)
-      setSelectedCheckOut(null)
-      setSelectionMode('checkOut')
+  function selectDay(day: CalendarDay) {
+    setSelectionError(null)
+    const clickedDate = parseDay(day.date)
+    if (!externalCheckIn || !checkIn || checkOut || day.date <= checkIn) {
       onDateSelect(clickedDate, null)
       return
     }
 
-    const checkInStr = formatDateLocal(selectedCheckIn!)
-
-    if (day.date <= checkInStr) {
-      const minStay = day.minimumStay || 1
-      setSelectedCheckInMinStay(minStay)
-      setSelectedCheckIn(clickedDate)
-      setSelectedCheckOut(null)
-      setSelectionMode('checkOut')
-      onDateSelect(clickedDate, null)
-      return
-    }
-
-    const nights = Math.round((clickedDate.getTime() - selectedCheckIn!.getTime()) / (1000 * 60 * 60 * 24))
-    if (nights < selectedCheckInMinStay) {
-      setSelectionError(`Minimum stay is ${selectedCheckInMinStay} night${selectedCheckInMinStay > 1 ? 's' : ''}`)
-      return
-    }
-
-    const daysInRange = calendar.filter((d) => d.date >= checkInStr && d.date < day.date)
-    const unavailableDays = daysInRange.filter((d) => !d.isAvailable)
-    if (unavailableDays.length > 0) {
-      setSelectionError('Some dates in this range are unavailable')
-      return
-    }
-
-    setSelectedCheckOut(clickedDate)
-    setSelectionMode('checkIn')
-    onDateSelect(selectedCheckIn, clickedDate)
-  }
-
-  const handlePrevMonth = () => {
-    const today = new Date()
-    const prevMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1)
-
-    if (
-      prevMonth.getFullYear() < today.getFullYear() ||
-      (prevMonth.getFullYear() === today.getFullYear() && prevMonth.getMonth() < today.getMonth())
-    ) {
-      return
-    }
-
-    setCurrentMonth(prevMonth)
-  }
-
-  const handleNextMonth = () => {
-    setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1))
-  }
-
-  const handleRetry = () => {
-    setCurrentMonth(new Date())
-    fetchCalendarData()
-  }
-
-  const handleClearSelection = () => {
-    setSelectedCheckIn(null)
-    setSelectedCheckOut(null)
-    setSelectionMode('checkIn')
-    setSelectionError(null)
-    setSelectedCheckInMinStay(1)
-    onDateSelect(null, null)
-  }
-
-  const availableDays = calendar.filter((day) => day.isAvailable && day.price > 0)
-  const minPrice = availableDays.length > 0 ? Math.min(...availableDays.map((day) => day.price)) : defaultPrice
-  const minStay = selectedCheckIn
-    ? selectedCheckInMinStay
-    : availableDays.length > 0
-      ? Math.min(...availableDays.map((day) => day.minimumStay))
-      : 1
-
-  const isInRange = (dateStr: string) => {
-    if (!selectedCheckIn || !selectedCheckOut) return false
-    const checkInStr = formatDateLocal(selectedCheckIn)
-    const checkOutStr = formatDateLocal(selectedCheckOut)
-    return dateStr > checkInStr && dateStr < checkOutStr
-  }
-
-  const generateCalendarDays = () => {
-    const year = currentMonth.getFullYear()
-    const month = currentMonth.getMonth()
-    const firstDay = new Date(year, month, 1)
-    const lastDay = new Date(year, month + 1, 0)
-    const startPadding = firstDay.getDay()
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
-
-    const days: (CalendarDay | null)[] = []
-
-    for (let i = 0; i < startPadding; i++) {
-      days.push(null)
-    }
-
-    for (let day = 1; day <= lastDay.getDate(); day++) {
-      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-      const calendarDay = calendar.find((d) => d.date === dateStr)
-      const currentDate = new Date(year, month, day)
-
-      if (calendarDay) {
-        days.push(currentDate < today ? { ...calendarDay, isAvailable: false } : calendarDay)
-      } else {
-        days.push({
-          date: dateStr,
-          isAvailable: currentDate >= today,
-          price: defaultPrice,
-          minimumStay: 1,
-        })
+    const cursor = new Date(externalCheckIn)
+    let nights = 0
+    while (formatDateLocal(cursor) < day.date) {
+      if (!dates.get(formatDateLocal(cursor))?.isAvailable) {
+        setSelectionError('Choose a stay with no unavailable nights in between.')
+        return
       }
+      nights += 1
+      cursor.setDate(cursor.getDate() + 1)
+    }
+    if (nights < (minStay ?? 1)) {
+      setSelectionError('Choose at least ' + minStay + ' nights for this check-in date.')
+      return
     }
 
-    return days
+    onDateSelect(externalCheckIn, clickedDate)
   }
 
-  const calendarDays = generateCalendarDays()
-
-  if (loading) {
-    return (
-      <div className="animate-pulse bg-dark/5 border-2 border-dark/10 p-6 flex flex-col items-center justify-center min-h-[320px]">
-        <div className="w-8 h-8 border-2 border-gold border-t-transparent rounded-full animate-spin mb-4" />
-        <span className="text-dark/60 text-sm">Loading availability...</span>
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div className="bg-red-50 border-2 border-red-200 p-6 text-center">
-        <svg className="w-12 h-12 mx-auto mb-4 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-        </svg>
-        <p className="text-red-600 mb-4 font-medium">{error}</p>
-        <div className="flex gap-3 justify-center">
-          <a href="/contact" className="px-4 py-2 border-2 border-red-300 text-red-600 hover:bg-red-100 transition-colors text-sm font-medium">
-            Contact Us
-          </a>
-          <button onClick={handleRetry} className="px-4 py-2 bg-red-600 text-white hover:bg-red-700 transition-colors text-sm font-medium">
-            Try Again
-          </button>
-        </div>
-      </div>
-    )
-  }
+  const daysInMonth = new Date(nextMonth.getFullYear(), nextMonth.getMonth(), 0).getDate()
+  const canGoBack = monthStart > formatDateLocal(shiftMonth(new Date()))
+  const selectionPrompt = selectingCheckout
+    ? 'Select check-out' + (minStay && minStay > 1 ? ' ? ' + minStay + '-night minimum' : '')
+    : checkOut ? 'Stay dates selected' : 'Select check-in'
 
   return (
-    <div className="border-2 border-dark/10 bg-white">
-      <div className="flex items-center justify-between p-4 border-b border-dark/10 bg-gold/5">
+    <div className="border border-dark/15 bg-white">
+      <div className="flex items-center justify-between border-b border-dark/10 bg-gold/5 px-1">
         <button
-          onClick={handlePrevMonth}
-          className="p-2 hover:bg-gold/10 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-          disabled={currentMonth.getMonth() === new Date().getMonth() && currentMonth.getFullYear() === new Date().getFullYear()}
+          type="button"
+          onClick={() => showMonth(shiftMonth(currentMonth, -1))}
+          className="flex size-11 items-center justify-center text-xl hover:bg-gold/10 disabled:opacity-30"
+          disabled={!canGoBack || loading}
           aria-label="Previous month"
         >
-          <svg className="w-5 h-5 text-dark" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-          </svg>
+          <span aria-hidden="true">?</span>
         </button>
-        <h3 className="font-semibold text-dark">
-          {currentMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
-        </h3>
-        <button onClick={handleNextMonth} className="p-2 hover:bg-gold/10 transition-colors" aria-label="Next month">
-          <svg className="w-5 h-5 text-dark" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-          </svg>
+        <h3 className="text-base font-semibold text-dark" aria-live="polite">{monthLabel.format(currentMonth)}</h3>
+        <button
+          type="button"
+          onClick={() => showMonth(nextMonth)}
+          className="flex size-11 items-center justify-center text-xl hover:bg-gold/10 disabled:opacity-30"
+          disabled={loading}
+          aria-label="Next month"
+        >
+          <span aria-hidden="true">?</span>
         </button>
       </div>
 
-      <div className={`px-4 py-2 border-b border-dark/10 text-center ${selectionError ? 'bg-red-50' : 'bg-gold/5'}`}>
-        {selectionError ? (
-          <p className="text-xs text-red-600 font-medium">{selectionError}</p>
-        ) : (
-          <p className="text-xs text-dark/70">
-            {selectionMode === 'checkIn'
-              ? 'Select your check-in date'
-              : `Select check-out (min. ${minStay} night${minStay > 1 ? 's' : ''})`}
-          </p>
-        )}
-      </div>
-
-      <div className="grid grid-cols-7 border-b border-dark/10">
-        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
-          <div key={day} className="text-center text-xs font-semibold text-dark/50 py-2 uppercase tracking-wide">
-            {day}
-          </div>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-7 p-2 gap-1">
-        {calendarDays.map((day, index) => {
-          if (!day) {
-            return <div key={`empty-${index}`} className="aspect-square" />
-          }
-
-          const [year, month, dayNum] = day.date.split('-').map(Number)
-          const dateObj = new Date(year, month - 1, dayNum)
-          const isCheckIn = selectedCheckIn && day.date === formatDateLocal(selectedCheckIn)
-          const isCheckOut = selectedCheckOut && day.date === formatDateLocal(selectedCheckOut)
-          const inRange = isInRange(day.date)
-
-          return (
-            <button
-              key={day.date}
-              onClick={() => handleDateClick(day)}
-              disabled={!day.isAvailable}
-              aria-label={`${day.isAvailable ? 'Available' : 'Unavailable'}: ${dateObj.toLocaleDateString()}, $${day.price}`}
-              tabIndex={day.isAvailable ? 0 : -1}
-              className={`
-                aspect-square flex flex-col items-center justify-center text-sm transition-all relative
-                ${day.isAvailable ? 'hover:bg-gold/20 cursor-pointer' : 'bg-dark/5 text-dark/30 cursor-not-allowed'}
-                ${isCheckIn || isCheckOut ? 'bg-gold text-white font-semibold' : ''}
-                ${inRange ? 'bg-gold/20' : ''}
-              `}
-            >
-              <span className="font-medium">{dayNum}</span>
-              {day.isAvailable && day.price > 0 && !isCheckIn && !isCheckOut && (
-                <span className="text-[10px] text-dark/50">${day.price}</span>
-              )}
-              {(isCheckIn || isCheckOut) && (
-                <span className="text-[9px] uppercase tracking-wide">{isCheckIn ? 'In' : 'Out'}</span>
-              )}
-            </button>
-          )
-        })}
-      </div>
-
-      <div className="p-4 border-t border-dark/10 bg-dark/5">
-        <div className="flex justify-between items-center mb-3">
-          <div>
-            <p className="text-xs text-dark/50 uppercase tracking-wide mb-1">Starting from</p>
-            <p className="text-lg font-semibold text-gold">${minPrice}<span className="text-sm text-dark/50 font-normal">/night</span></p>
-          </div>
-          <div className="text-right">
-            <p className="text-xs text-dark/50 uppercase tracking-wide mb-1">Minimum Stay</p>
-            <p className="text-lg font-semibold text-dark">{minStay} <span className="text-sm text-dark/50 font-normal">night{minStay > 1 ? 's' : ''}</span></p>
+      {loading ? (
+        <div className="p-3" role="status">
+          <span className="sr-only">Loading availability</span>
+          <div className="grid grid-cols-7 gap-1.5 motion-safe:animate-pulse" aria-hidden="true">
+            {Array.from({ length: 35 }, (_, index) => <div key={index} className="h-9 bg-dark/5" />)}
           </div>
         </div>
-
-        <div className="flex flex-wrap gap-4 text-xs pt-3 border-t border-dark/10">
-          <div className="flex items-center gap-1.5">
-            <span className="w-4 h-4 bg-white border border-dark/20" />
-            <span className="text-dark/60">Available</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-4 h-4 bg-dark/10" />
-            <span className="text-dark/60">Unavailable</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-4 h-4 bg-gold" />
-            <span className="text-dark/60">Selected</span>
-          </div>
+      ) : error ? (
+        <div className="p-4 text-center text-sm" role="status">
+          <p>Availability couldn?t be loaded for this month.</p>
+          <button type="button" className="mt-2 min-h-10 font-semibold underline" onClick={() => {
+            setFetchError(null)
+            setRetry(previous => previous + 1)
+          }}>Try again</button>
         </div>
-
-        {(selectedCheckIn || selectedCheckOut) && (
-          <button onClick={handleClearSelection} className="mt-3 w-full text-center text-sm text-gold hover:text-gold/80 underline">
-            Clear selection
-          </button>
-        )}
-      </div>
+      ) : (
+        <>
+          <div className="border-b border-dark/10 px-3 py-2">
+            <p className="text-sm font-semibold text-dark">{selectionPrompt}</p>
+            <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-dark/75">
+              <li className="flex items-center gap-1"><span className="size-2.5 border border-dark/30 bg-white" aria-hidden="true" />Available</li>
+              <li className="flex items-center gap-1"><span className="size-2.5 border border-dark/10 bg-dark/10" aria-hidden="true" />Unavailable</li>
+              <li className="flex items-center gap-1"><span className="size-2.5 bg-gold" aria-hidden="true" />Selected</li>
+            </ul>
+          </div>
+          {monthDays.length === 0 ? (
+            <div className="p-4 text-sm text-dark/80" role="status">
+              <p>No dates available in {monthLabel.format(currentMonth)}.</p>
+              {nextAvailableDay && (
+                <button type="button" className="mt-1 min-h-10 font-semibold underline" onClick={() => showMonth(shiftMonth(parseDay(nextAvailableDay.date)))}>
+                  Jump to next available dates
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="p-2">
+              <div className="mb-1 grid grid-cols-7 text-center text-xs text-dark/65" aria-hidden="true">
+                {weekdays.map(day => <span key={day}>{day}</span>)}
+              </div>
+              <div className="grid grid-cols-7 gap-1">
+                {Array.from({ length: currentMonth.getDay() }, (_, index) => <span key={index} />)}
+                {Array.from({ length: daysInMonth }, (_, index) => {
+                  const dayNumber = index + 1
+                  const date = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), dayNumber)
+                  const key = formatDateLocal(date)
+                  const day = dates.get(key)
+                  const available = Boolean(day?.isAvailable && key >= today)
+                  const endpoint = key === checkIn ? 'Check-in' : key === checkOut ? 'Check-out' : null
+                  const inRange = Boolean(checkIn && checkOut && key > checkIn && key < checkOut)
+                  const style = endpoint ? 'bg-gold font-semibold text-white' : inRange ? 'bg-gold/20' : available ? 'border-dark/10 hover:border-gold hover:bg-gold/10' : 'bg-dark/5 text-dark/55 line-through'
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={!available}
+                      aria-pressed={Boolean(endpoint || inRange)}
+                      aria-label={dateLabel.format(date) + ', ' + (endpoint || (available ? 'available' : 'unavailable'))}
+                      onClick={() => { if (day) selectDay(day) }}
+                      className={'flex min-h-9 flex-col items-center justify-center border border-transparent px-0.5 text-sm leading-tight lg:min-h-10 ' + style}
+                    >
+                      {dayNumber}
+                      {endpoint ? <small className="text-[9px] uppercase">{endpoint === 'Check-in' ? 'In' : 'Out'}</small>
+                        : available && day && day.price > 0 && <small className="text-[9px] text-dark/70">${day.price.toLocaleString('en-US')}</small>}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+          {selectionError && <p className="px-3 pb-2 text-xs text-red-700" role="alert">{selectionError}</p>}
+          {checkIn && (
+            <div className="flex flex-wrap items-center justify-between gap-x-2 border-t border-dark/10 px-3 text-xs text-dark/75">
+              <span>{parseDay(checkIn).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}{checkOut ? ' ? ' + parseDay(checkOut).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ' ? Check-in'}</span>
+              <button type="button" className="min-h-10 font-semibold underline" onClick={() => {
+                setSelectionError(null)
+                onDateSelect(null, null)
+              }}>Clear dates</button>
+            </div>
+          )}
+        </>
+      )}
     </div>
   )
 }

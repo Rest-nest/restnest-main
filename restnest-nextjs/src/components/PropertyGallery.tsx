@@ -280,6 +280,8 @@ function SingleImageViewer({
 
 export default function PropertyGallery({ images, propertyTitle, propertyId, sections = [] }: PropertyGalleryProps) {
   const [galleryModalOpen, setGalleryModalOpen] = useState(false)
+  const lightboxCloseRef = useRef<HTMLButtonElement>(null)
+  const lightboxTriggerRef = useRef<HTMLElement | null>(null)
   const [singleImageViewOpen, setSingleImageViewOpen] = useState(false)
   const [currentIndex, setCurrentIndex] = useState(0)
   const [returnToGalleryOnClose, setReturnToGalleryOnClose] = useState(false)
@@ -1066,7 +1068,10 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
     setSingleImageViewOpen(false)
     setReturnToGalleryOnClose(false)
 
-    if (!shouldReturnToGallery) return
+    if (!shouldReturnToGallery) {
+      lightboxTriggerRef.current?.focus({ preventScroll: true })
+      return
+    }
 
     pendingScrollSlugRef.current = currentImageSlug
     applyActiveSectionToTabs(currentImageSlug)
@@ -1076,7 +1081,8 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
     })
   }
 
-  const openImageView = (index: number) => {
+  const openImageView = (index: number, trigger?: HTMLElement) => {
+    lightboxTriggerRef.current = trigger || (document.activeElement instanceof HTMLElement ? document.activeElement : null)
     const imageCategory = normalizeCategorySlug(images[index]?.category)
     if (imageCategory) {
       startTransition(() => {
@@ -1090,6 +1096,10 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
     setGalleryModalOpen(false)
     trackGalleryViewed(propertyTitle, propertyId)
   }
+
+  useEffect(() => {
+    if (singleImageViewOpen) lightboxCloseRef.current?.focus({ preventScroll: true })
+  }, [singleImageViewOpen])
 
   const openGalleryModal = (targetSlug?: string) => {
     const nextSlug = targetSlug || modalSections[0]?.slug || ''
@@ -1263,24 +1273,25 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
     <>
       <div className="property-gallery">
         {/* ── Mobile hero slider ── */}
-        <div className="lg:hidden mt-5 mb-9 relative">
+        <div className="relative mb-5 lg:hidden">
           {isMounted && isMobileViewport ? (
             <>
               <div
                 ref={mobileHeroScrollRef}
-                className="relative -m-5 w-screen overflow-x-auto scrollbar-hide snap-x snap-mandatory scroll-smooth overscroll-x-contain scroll-px-5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden lg:mx-0"
+                className="relative -mx-4 md:-mx-8 overflow-x-auto scrollbar-hide snap-x snap-mandatory scroll-smooth overscroll-x-contain scroll-px-5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden lg:mx-0"
               >
-                <div className="flex w-fit items-start self-stretch gap-2 px-5">
+                <div className="flex w-fit items-start self-stretch gap-2 px-4 md:px-8">
               {images.slice(0, Math.min(images.length, 3)).map((image, index) => (
                 <div
                   key={image.id}
                   data-mobile-hero-slide
-                  className="relative my-4 h-[112vw] max-h-[55vh] w-[89vw] shrink-0 snap-start"
+                  className="relative my-2 h-[92vw] max-h-[48svh] w-[89vw] shrink-0 snap-start"
                 >
                   <button
                     type="button"
-                    onClick={() => openImageView(index)}
-                    className="w-full h-full p-0 bg-transparent border-none"
+                    onClick={(event) => openImageView(index, event.currentTarget)}
+                    aria-label={"Open photo " + (index + 1) + " full screen"}
+                    className="relative h-full w-full border-none bg-transparent p-0"
                   >
                     <Image
                       src={getSupabaseTransformedImageUrl(image.image_url, {
@@ -1300,6 +1311,7 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
                       fetchPriority={index === 0 ? 'high' : 'low'}
                       decoding="async"
                     />
+                    <span aria-hidden="true" className="absolute bottom-3 left-3 bg-black/70 px-3 py-1.5 text-xs font-medium text-white">Full screen</span>
                   </button>
                 </div>
               ))}
@@ -1307,7 +1319,7 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
               {images.length > 3 && (
                 <div
                   data-mobile-hero-slide
-                  className="relative my-4 h-[112vw] max-h-[55vh] w-[89vw] shrink-0 snap-start"
+                  className="relative my-2 h-[92vw] max-h-[48svh] w-[89vw] shrink-0 snap-start"
                 >
                   <button
                     type="button"
@@ -1343,15 +1355,18 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
                 </div>
               </div>
 
-              <div className="absolute bottom-5 left-[calc(88vw+0.5rem)] -translate-x-full pointer-events-none z-10">
-                <div className="rounded-full bg-dark/85 px-3 py-1.5 text-xs font-medium tracking-wide text-white shadow-lg">
-                  {Math.min(mobileHeroIndex + 1, images.length)}/{images.length}
-                </div>
+              <div className="mt-2 flex items-center justify-between gap-3 text-sm text-dark/75">
+                <span>Photo {Math.min(mobileHeroIndex + 1, images.length)} of {images.length}</span>
+                {images.length > 1 && (
+                  <button type="button" onClick={() => openGalleryModal()} className="min-h-10 border border-dark/15 bg-white px-3 font-semibold text-dark hover:border-gold">
+                    All photos
+                  </button>
+                )}
               </div>
             </>
           ) : (
             <div className="-mx-5 px-5">
-              <div className="my-4 h-[112vw] max-h-[55vh] rounded-xl bg-gray-100 shadow-[0_4px_8px_0px_rgba(0,0,0,0.08)]" />
+              <div className="my-2 h-[92vw] max-h-[48svh] rounded-xl bg-gray-100 shadow-[0_4px_8px_0px_rgba(0,0,0,0.08)]" />
             </div>
           )}
         </div>
@@ -1751,7 +1766,21 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
       {/* ══════════════ SINGLE IMAGE VIEWER ══════════════ */}
       {isMounted && singleImageViewOpen && createPortal(
         <div
-          className="fixed inset-0 bg-black/95 z-[110] transition-opacity duration-300"
+          role="dialog"
+          aria-modal="true"
+          aria-label={propertyTitle + ' photos'}
+          className="fixed inset-0 z-[110] bg-black/95"
+          onKeyDown={(event) => {
+            if (event.key !== 'Tab') return
+            const controls = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button'))
+            if (event.shiftKey && document.activeElement === controls[0]) {
+              event.preventDefault()
+              controls.at(-1)?.focus()
+            } else if (!event.shiftKey && document.activeElement === controls.at(-1)) {
+              event.preventDefault()
+              controls[0]?.focus()
+            }
+          }}
           onTouchStart={(e) => {
             const touch = e.touches[0]
             ;(e.currentTarget as HTMLDivElement).dataset.touchStartX = String(touch.clientX)
@@ -1765,28 +1794,15 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
             }
           }}
         >
+          <span aria-live="polite" className="pointer-events-none absolute inset-x-16 top-[max(1rem,env(safe-area-inset-top))] z-10 text-center text-sm text-white">
+            {currentIndex + 1} / {images.length}
+          </span>
           <button
             type="button"
+            ref={lightboxCloseRef}
+            aria-label="Close full-screen photo"
             onClick={closeSingleImageView}
-            className="absolute bottom-6 left-1/2 -translate-x-1/2 bg-black/70 hover:bg-gold/90 transition-all duration-300 text-white py-2.5 px-5 flex items-center gap-2 z-10 shadow-lg hover:shadow-xl group"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              fill="none"
-              viewBox="0 0 24 24"
-              strokeWidth="2"
-              stroke="currentColor"
-              className="w-5 h-5 group-hover:rotate-90 transition-transform duration-300"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-            <span className="text-sm font-medium">Close (ESC)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={closeSingleImageView}
-            className="absolute top-4 md:top-6 right-4 md:right-6 bg-black/70 hover:bg-gold/90 transition-all duration-300 text-white p-3 flex items-center justify-center z-10 shadow-lg hover:shadow-xl group"
+            className="absolute top-[max(0.75rem,env(safe-area-inset-top))] right-3 md:right-6 bg-black/70 hover:bg-gold/90 transition-all duration-300 text-white p-3 flex items-center justify-center z-10 shadow-lg hover:shadow-xl group"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -1802,8 +1818,9 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
 
           <button
             type="button"
+            aria-label="Previous photo"
             onClick={showPreviousImage}
-            className="absolute left-4 top-1/2 -translate-y-1/2 text-white hover:text-gold transition-colors bg-black/40 hover:bg-black/60 p-2 z-10"
+            className="absolute left-4 top-1/2 -translate-y-1/2 text-white hover:text-gold transition-colors bg-black/40 hover:bg-black/60 flex size-11 items-center justify-center z-10"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -1819,8 +1836,9 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
 
           <button
             type="button"
+            aria-label="Next photo"
             onClick={showNextImage}
-            className="absolute right-4 top-1/2 -translate-y-1/2 text-white hover:text-gold transition-colors bg-black/40 hover:bg-black/60 p-2 z-10"
+            className="absolute right-4 top-1/2 -translate-y-1/2 text-white hover:text-gold transition-colors bg-black/40 hover:bg-black/60 flex size-11 items-center justify-center z-10"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -1835,14 +1853,14 @@ export default function PropertyGallery({ images, propertyTitle, propertyId, sec
           </button>
 
           <div
-            className="absolute inset-0 flex items-center justify-center p-4 md:p-8"
+            className="absolute inset-0 flex items-center justify-center px-0 pt-12 pb-5 md:p-8"
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 closeSingleImageView()
               }
             }}
           >
-            <div className="relative w-full h-full max-w-full max-h-[85vh]">
+            <div className="relative w-full h-full max-w-full md:max-h-[85vh]">
               {bufferedLightboxIndexes.map((imageIndex) => (
                 <SingleImageViewer
                   key={images[imageIndex]?.image_url || imageIndex}
