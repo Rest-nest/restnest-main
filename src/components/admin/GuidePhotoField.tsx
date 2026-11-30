@@ -1,8 +1,8 @@
 import { useId, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 
-export function GuidePhotoField({ value, onChange, onBusyChange }: {
-  value: string; onChange: (url: string) => void; onBusyChange?: (busy: boolean) => void;
+export function GuidePhotoField({ value, onChange, onBusyChange, inputClassName }: {
+  value: string; onChange: (url: string) => void; onBusyChange?: (busy: boolean) => void; inputClassName?: string;
 }) {
   const id = useId();
   const [busy, setBusy] = useState(false);
@@ -42,6 +42,6 @@ export function GuidePhotoField({ value, onChange, onBusyChange }: {
     {busy ? <p role="status" className="text-sm text-[#806a4d]">Uploading photo…</p> : null}
     {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
     <label htmlFor={`${id}-url`} className="block text-sm">Or use a photo URL</label>
-    <input id={`${id}-url`} type="url" placeholder="https://" disabled={busy} value={value} onChange={event => onChange(event.target.value)} className="w-full rounded-lg border border-gray-300 bg-white p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#ac9576]" />
+    <input id={`${id}-url`} type="url" placeholder="https://" disabled={busy} value={value} onChange={event => onChange(event.target.value)} className={inputClassName || "w-full rounded-lg border border-gray-300 bg-white p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#ac9576]"} />
   </div>;
 }
