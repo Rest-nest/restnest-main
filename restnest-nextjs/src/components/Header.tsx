@@ -17,6 +17,9 @@ function Header({ transparent = false, disableMegaMenus = true, enableGuestSignI
 
   // Auto-detect if we should be transparent (only on home page)
   const shouldBeTransparent = transparent || pathname === '/'
+  const isOverHero = shouldBeTransparent && !isScrolled
+  const showGuestSignIn = enableGuestSignIn && pathname !== '/guest'
+  const navLinkSpacing = showGuestSignIn ? 'px-3 xl:px-5' : 'px-5'
 
   useEffect(() => {
     if (!shouldBeTransparent) return
@@ -67,9 +70,9 @@ function Header({ transparent = false, disableMegaMenus = true, enableGuestSignI
             id="header-logo"
             src={logoSrc}
             alt="RestNest - Luxury Vacation Rentals"
-            width={180}
+            width={44}
             height={44}
-            sizes="180px"
+            sizes="44px"
             className="h-10 md:h-11 w-auto"
             style={{ width: 'auto' }}
             priority
@@ -77,11 +80,11 @@ function Header({ transparent = false, disableMegaMenus = true, enableGuestSignI
         </Link>
 
         {/* Main Navigation */}
-        <nav className="hidden lg:flex items-center gap-2 absolute left-1/2 -translate-x-1/2">
+        <nav className={`hidden lg:flex items-center gap-2 ${showGuestSignIn ? 'flex-1 justify-center' : 'absolute left-1/2 -translate-x-1/2'}`}>
           <Link
             prefetch={pathname === '/guest' ? false : undefined}
             href="/"
-            className={`${linkClasses('/')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
+            className={`${linkClasses('/')} ${navLinkSpacing} py-2.5 font-semibold text-sm tracking-wide uppercase`}
           >
             Home
           </Link>
@@ -89,7 +92,7 @@ function Header({ transparent = false, disableMegaMenus = true, enableGuestSignI
           <Link
             prefetch={pathname === '/guest' ? false : undefined}
             href="/properties"
-            className={`${linkClasses('/properties')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
+            className={`${linkClasses('/properties')} ${navLinkSpacing} py-2.5 font-semibold text-sm tracking-wide uppercase`}
           >
             Properties
           </Link>
@@ -97,7 +100,7 @@ function Header({ transparent = false, disableMegaMenus = true, enableGuestSignI
           <Link
             prefetch={pathname === '/guest' ? false : undefined}
             href="/experiences"
-            className={`${linkClasses('/experiences')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
+            className={`${linkClasses('/experiences')} ${navLinkSpacing} py-2.5 font-semibold text-sm tracking-wide uppercase`}
           >
             Experiences
           </Link>
@@ -105,7 +108,7 @@ function Header({ transparent = false, disableMegaMenus = true, enableGuestSignI
           <Link
             prefetch={pathname === '/guest' ? false : undefined}
             href="/blog"
-            className={`${linkClasses('/blog')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
+            className={`${linkClasses('/blog')} ${navLinkSpacing} py-2.5 font-semibold text-sm tracking-wide uppercase`}
           >
             Journal
           </Link>
@@ -113,24 +116,35 @@ function Header({ transparent = false, disableMegaMenus = true, enableGuestSignI
           <Link
             prefetch={pathname === '/guest' ? false : undefined}
             href="/contact"
-            className={`${linkClasses('/contact')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
+            className={`${linkClasses('/contact')} ${navLinkSpacing} py-2.5 font-semibold text-sm tracking-wide uppercase`}
           >
             Contact
           </Link>
         </nav>
 
         {/* CTA Button */}
-        <div className="flex items-center gap-4 ml-auto lg:ml-0">
+        <div className={`flex items-center ml-auto lg:ml-0 ${showGuestSignIn ? 'shrink-0 gap-3 xl:gap-4' : 'gap-4'}`}>
           <Link
             prefetch={pathname === '/guest' ? false : undefined}
             href="/properties"
-            className="hidden lg:block bg-gold hover:bg-gold/90 text-white px-6 py-3 text-sm font-bold tracking-wider transition-all duration-300 shadow-md hover:shadow-lg uppercase border-2 border-gold hover:border-gold/90"
+            className={`hidden lg:block bg-gold hover:bg-gold/90 text-white py-3 text-sm font-bold tracking-wider transition-all duration-300 shadow-md hover:shadow-lg uppercase border-2 border-gold hover:border-gold/90 ${showGuestSignIn ? 'whitespace-nowrap px-4 xl:px-6' : 'px-6'}`}
           >
             Book Your Stay
           </Link>
-          {enableGuestSignIn && pathname !== '/guest' ? <Link href="/guest" prefetch={false}
-            className={`whitespace-nowrap text-sm font-semibold ${linkClasses('/guest')}`}>Guest sign in</Link> : null}
-          <div id="guest-account-slot" />
+          {showGuestSignIn ? (
+            <Link
+              href="/guest"
+              prefetch={false}
+              className={`inline-flex items-center justify-center whitespace-nowrap border-2 px-3 py-2.5 text-sm font-bold tracking-wider transition-colors duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 lg:px-4 lg:py-3 xl:px-6 ${
+                isOverHero
+                  ? 'border-white text-white hover:bg-white hover:text-dark focus-visible:outline-white'
+                  : 'border-gold text-dark hover:bg-gold/10 focus-visible:outline-gold'
+              }`}
+            >
+              Guest sign in
+            </Link>
+          ) : null}
+          <div id="guest-account-slot" className={showGuestSignIn ? 'empty:hidden' : undefined} />
         </div>
 
         {/* Mobile Menu Button */}
