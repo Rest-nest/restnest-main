@@ -5,7 +5,7 @@ import { checkoutOrigin } from '@/lib/checkout/config'
 import { checkoutProperty } from '@/lib/checkout/property'
 
 export const dynamic = 'force-dynamic'
-export const metadata = { title: 'Staging checkout | RestNest', robots: { index: false, follow: false } }
+export const metadata = { title: 'Checkout | RestNest', robots: { index: false, follow: false } }
 
 export default async function CheckoutPage({ searchParams }: { searchParams: Promise<{ property?: string }> }) {
   const origin = checkoutOrigin()

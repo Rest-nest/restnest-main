@@ -120,9 +120,8 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
 
   return <div className="mx-auto max-w-6xl px-4 py-12 md:px-8 md:py-16">
     <Link href="/properties" className="text-sm text-dark/70 underline underline-offset-4 transition-colors hover:text-dark focus-visible:outline-dark focus-visible:outline-2 focus-visible:outline-offset-2">← Back to properties</Link>
-    <p className="mt-10 text-xs uppercase tracking-[0.25em] text-gold">RestNest · staging checkout</p>
+    <p className="mt-10 text-xs uppercase tracking-[0.25em] text-gold">RestNest · checkout</p>
     <h1 className="mt-3 text-3xl font-light text-dark md:text-5xl">Your next stay, all in one place.</h1>
-    <p className="mt-4 text-dark/70">{propertyTitle}</p>
     <ol className="mt-8 flex flex-wrap gap-4 border-b border-gold/20 pb-6 text-sm md:gap-8" aria-label="Checkout steps">
       {['Review', 'Payment'].map((label, index) => <li key={label} className="flex items-center gap-2" aria-current={index === activeStep ? 'step' : undefined}>
         <span className={`flex h-8 w-8 shrink-0 items-center justify-center border-2 text-xs font-semibold ${index <= activeStep ? 'border-gold bg-gold text-white' : 'border-dark/20 text-dark/50'}`}>{index + 1}</span>
@@ -151,7 +150,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
               <dd className="mt-1.5 font-medium text-dark">{attempt.quote.guests} {attempt.quote.guests === 1 ? 'guest' : 'guests'}</dd>
             </div>
           </dl> : null}
-          {attempt.state === 'quoted' ? <div className="mt-6 space-y-5"><p className="text-sm leading-relaxed">A pending booking is now visible in the staging dashboard. Review the total before continuing to the test payment.</p>
+          {attempt.state === 'quoted' ? <div className="mt-6 space-y-5"><p className="text-sm leading-relaxed">Review your stay and total, then choose a payment method.</p>
             {rewards?.status === 'available' ? <div className="space-y-2 border border-gold/25 bg-gold/5 p-4 text-sm">
               <p className="font-semibold">RestNest Rewards</p>
               <p>{rewards.balance.toLocaleString('en-CA')} points available</p>
@@ -170,17 +169,27 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
             </div>
             {!rewards || rewards.status === 'sign_in' ? <Link href={guestSignIn} className="inline-block text-sm underline underline-offset-4">Returning guest? Sign in</Link> : null}</div> : null}
           {attempt.paymentProvider === 'etransfer' && attempt.state === 'pending' ? <div className="mt-6 space-y-4 border border-gold/25 bg-gold/5 p-5 text-sm">
-            <p className="font-semibold">Interac e-transfer ? Staging</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-semibold">Interac e-Transfer</h3>
+              <span className="border border-gold/30 px-2 py-1 text-xs font-medium text-dark/70">Staging</span>
+            </div>
+            <p className="border border-gold/25 bg-white p-3 leading-relaxed">
+              <strong>Do not send money for this booking.</strong> The details below show how a guest would pay on a live booking.
+            </p>
+            <ol className="list-decimal space-y-1.5 pl-5 leading-relaxed text-dark/75">
+              <li>Open your banking app and choose Interac e-Transfer.</li>
+              <li>Enter the recipient and exact amount shown below.</li>
+              <li>Include the booking reference in the transfer message so RestNest can match it to your stay.</li>
+            </ol>
             <dl className="space-y-2">
               <div className="flex flex-wrap justify-between gap-2"><dt>Recipient</dt><dd className="break-all font-medium">Reservations@restnest.ca</dd></div>
               <div className="flex justify-between gap-2"><dt>Amount</dt><dd className="font-medium">{money(attempt.remainingCents)} CAD</dd></div>
               <div className="flex flex-wrap justify-between gap-2"><dt>Reference</dt><dd className="font-medium">{testReference(attempt.reservationId)}</dd></div>
             </dl>
-            <p className="text-dark/70">For this test, leave the transfer unsent. The booking stays pending until a staging admin confirms it.</p>
+            <p className="leading-relaxed text-dark/70">Your booking stays pending until RestNest confirms the transfer.</p>
             <button type="button" className="underline underline-offset-4" disabled={busy} onClick={() => void run('status?id=' + encodeURIComponent(attempt.id))}>Check payment status</button>
           </div> : null}
           {attempt.paymentProvider !== 'etransfer' && ['ready', 'requires_action', 'pending'].includes(attempt.state) ? <div className="mt-6 space-y-5">
-            <p className="text-sm leading-relaxed text-dark/70">Complete this payment securely with Stripe Sandbox. Test card details are handled by Stripe and are never stored by RestNest.</p>
             <StripeTestPayment attempt={attempt} onAttempt={setAttempt} />
           </div> : null}
           {attempt.message ? <p className="mt-6 border border-gold/20 bg-gold/5 p-4 text-sm leading-relaxed">{attempt.message}</p> : null}
@@ -208,11 +217,10 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
               <div><p className="text-xs text-dark/55">Amount paid</p><p className="mt-1 text-xl font-semibold">{money(attempt.paidCents)}</p></div>
               <div className="sm:text-right"><p className="text-xs text-dark/55">Balance remaining</p><p className="mt-1 text-xl font-semibold">{money(attempt.remainingCents)}</p></div>
             </div>
-            <div className="border-t border-gold/20 bg-gold/5 px-5 py-4 text-xs leading-relaxed text-dark/65 md:px-7"><strong className="text-dark">{attempt.paymentProvider === 'etransfer' ? 'Staging e-transfer confirmed.' : 'Stripe Sandbox payment completed.'}</strong> The booking is confirmed and paid in the staging dashboard. No live Hostaway reservation was created.</div>
             <div className="border-t border-gold/20 px-5 py-5 md:px-7"><Link className={`${button} inline-flex items-center justify-center`} href={`/guest?email=${encodeURIComponent(attempt.guest.email)}&reservation=${encodeURIComponent(testReference(attempt.reservationId))}`}>View booking</Link></div>
           </div> : null}
           {attempt.state !== 'paid' && attempt.paymentProvider !== 'etransfer' ? <p className="mt-5 text-xs text-dark/50">Quote expires: {new Date(attempt.expiresAt).toLocaleTimeString()}</p> : null}
-          {!(attempt.paymentProvider === 'etransfer' && attempt.state === 'pending') ? <button className="mt-6 text-sm text-dark underline underline-offset-4" disabled={busy} onClick={startOver}>{attempt.state === 'paid' ? 'Create another test booking' : 'Edit stay details'}</button> : null}
+          {!(attempt.paymentProvider === 'etransfer' && attempt.state === 'pending') ? <button className="mt-6 text-sm text-dark underline underline-offset-4" disabled={busy} onClick={startOver}>{attempt.state === 'paid' ? 'Start another booking' : 'Edit stay details'}</button> : null}
         </div>}
         {error ? <p role="alert" className="mt-6 border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p> : null}
         {savedId && (error || !attempt) ? <button disabled={busy} className={`${button} mt-5`} onClick={() => void run(`status?id=${encodeURIComponent(savedId)}`)}>Retry status of existing attempt</button> : null}
@@ -221,7 +229,6 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
       <aside className="h-fit self-start border border-gold/30 bg-gold/5 p-6 text-dark rounded-none md:sticky md:top-6 md:p-8">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-dark/70">Your stay</p><h2 className="mt-3 text-2xl font-light">{attempt?.quote.title ?? propertyTitle}</h2>
         {attempt ? <><dl className="mt-8 space-y-4 text-sm">{attempt.quote.components.map(component => <div key={component.title} className="flex justify-between gap-4"><dt className="text-dark/70">{component.title}</dt><dd>{money(component.cents)}</dd></div>)}</dl><div className="mt-6 flex justify-between gap-4 border-t border-gold/30 pt-6"><span>Total CAD</span><strong className="text-xl text-dark">{money(attempt.quote.totalCents)}</strong></div></> : <p className="mt-6 text-sm leading-relaxed text-dark/70">Your selected dates and guest details will appear here before payment.</p>}
-        <p className="mt-8 border-t border-gold/20 pt-6 text-xs leading-relaxed text-dark/70">Staging only. Stripe runs in test mode and Hostaway remains read-only.</p>
       </aside>
     </div>
   </div>

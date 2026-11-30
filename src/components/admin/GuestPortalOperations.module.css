@@ -27,10 +27,19 @@
 .workspace tbody tr:hover { background: #f9fafb; }
 .workspace tbody tr:last-child td { border-bottom: 0; }
 .workspace :global(.overflow-x-auto) { border: 1px solid var(--portal-line); border-radius: 9px; }
+.bookingPayment { display: grid; justify-items: start; gap: .45rem; white-space: nowrap; }
+.bookingPayment strong { color: #1d2939; font-size: .9rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.paymentBadge { border: 1px solid #dfe5ee; border-radius: 999px; padding: .2rem .55rem; background: #f8fafc; color: #475467; font-size: .75rem; font-weight: 500; }
+.paymentBadge[data-status='pending'] { border-color: #e5d9bf; background: #faf5e9; color: #765818; }
+.paymentBadge[data-status='paid'] { border-color: #c7e7d9; background: #eef8f4; color: #146047; }
+.confirmTransfer { padding: .55rem .85rem; background: #344054; color: #fff; font-size: .8125rem; font-weight: 600; white-space: nowrap; }
+.confirmTransfer:hover:not(:disabled) { background: #1d2939; }
+.confirmTransfer:disabled { opacity: .55; }
 .workspace dl > div { padding: 1rem; background: #f8fafc; border: 1px solid var(--portal-line); border-radius: 9px; }
 .filterButton, .filterActive { min-height: 40px; padding: .5rem .85rem; border: 1px solid var(--portal-line); border-radius: 8px; background: #fff; color: #475467; font-size: .8125rem; font-weight: 500; }
 .filterButton:hover { background: #f3f4f6; }
 .filterActive { border-color: #667085; background: #f3f4f6; color: #344054; }
+.filterCount { display: inline-block; min-width: 1.35rem; margin-inline-start: .35rem; border-radius: 999px; padding: .1rem .35rem; background: #faf5e9; color: #765818; font-size: .75rem; text-align: center; font-variant-numeric: tabular-nums; }
 .pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; padding: 1rem .25rem .25rem; color: #667085; }
 .paginationSummary { min-width: 180px; font-size: .8125rem; }
 .paginationSummary strong { color: #344054; font-weight: 600; }

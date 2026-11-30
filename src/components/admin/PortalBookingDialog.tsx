@@ -10,8 +10,8 @@ export interface PortalBookingRow {
   platform: string; paymentMethod?: string; notes: string; deposit: number; depositPaid: boolean;
 }
 
-export function PortalBookingDialog({ booking, preview, onClose, onSave, onResolveTransfer }: {
-  booking: PortalBookingRow; preview: boolean; onClose: () => void;
+export function PortalBookingDialog({ booking, preview, transferPending, onClose, onSave, onResolveTransfer }: {
+  booking: PortalBookingRow; preview: boolean; transferPending: boolean; onClose: () => void;
   onResolveTransfer: (resolution: 'received' | 'cancelled') => Promise<void>;
   onSave: (values: Partial<Booking>) => Promise<void>;
 }) {
@@ -26,9 +26,6 @@ export function PortalBookingDialog({ booking, preview, onClose, onSave, onResol
     return () => { element?.close(); focused?.focus(); };
   }, []);
   const field = 'mt-2 w-full rounded-lg border border-gray-300 bg-white p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#667085]';
-  const transferPending = !preview && booking.platform === 'restnest_staging' && booking.paymentMethod === 'etransfer'
-    && booking.status === 'tentative' && booking.payment === 'pending';
-
   async function resolveTransfer(resolution: 'received' | 'cancelled') {
     const prompt = resolution === 'received' ? 'Mark this staging e-transfer as received?' : 'Cancel this staging e-transfer and booking?';
     if (busy || !window.confirm(prompt)) return;

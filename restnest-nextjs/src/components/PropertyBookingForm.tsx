@@ -360,9 +360,6 @@ export default function PropertyBookingForm({
         )}
       </div>
 
-      {isHostawayBooking && stagingCheckoutEnabled && <div className="mb-4 border border-gold/25 bg-gold/5 px-4 py-3 text-xs leading-relaxed text-dark/65">
-        Test checkout · no real booking or charge.
-      </div>}
       {successMessage ? (
         <div className="animate-fadeIn py-8 text-center">
           <div className="w-20 h-20 mx-auto mb-6 bg-green-50 flex items-center justify-center border-4 border-green-100">
