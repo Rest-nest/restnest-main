@@ -27,7 +27,7 @@ GUEST_HOSTAWAY_SYNC_SECRET=use-a-different-random-server-only-value-at-least-32-
 2. Confirm the server-only Hostaway, Supabase service-role, OTP, origin, and email-provider variables are configured.
 3. Build the Next.js application after adding the `NEXT_PUBLIC_` variables because they are embedded at build time.
 4. Verify email sign-in, reservation linking, booking history, guide access, the 24-hour sensitive-information window, payments, services, support, and rewards before sharing the test link.
-5. Schedule an authenticated `POST /api/guest/rewards/sync` with `Authorization: Bearer <GUEST_REWARDS_SYNC_SECRET>` after checkout processing. Repeating the sync is safe and does not duplicate points.
+5. Schedule `node scripts/sync-guest-rewards.mjs` after checkout processing. It authenticates `POST /api/guest/rewards/sync` and follows every `nextCursor`; a single POST processes only one account batch. See [rewards operations](GUEST_REWARDS_OPERATIONS.md) for separate Coolify staging and Plesk production setup. Repeating the sync is safe and does not duplicate points.
 6. Schedule `POST /api/guest/hostaway-sync` with its own bearer secret so Hostaway guests and bookings remain separated from unconverted CRM prospects. Synced bookings carry a stable Hostaway ID and are upserted rather than duplicated.
 
 ## Required database migrations

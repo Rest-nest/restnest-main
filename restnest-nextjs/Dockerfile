@@ -55,6 +55,8 @@ COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/sync-guest-rewards.mjs ./scripts/sync-guest-rewards.mjs
+
 USER nextjs
 
 EXPOSE 3000

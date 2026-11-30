@@ -26,3 +26,9 @@ test('missing or invalid accommodation never falls back to the booking total', (
   }
   assert.equal(eligibleAccommodationAmount(stagingReservation({ base_price: 0, total_price: 150 })), 0)
 })
+
+test('staging preserves cancellation and never promotes pending bookings to confirmed', () => {
+  for (const [status, expected] of [['cancelled', 'cancelled'], ['tentative', 'inquiry'], ['confirmed', 'new']]) {
+    assert.equal(stagingReservation({ status, payment_status: 'paid' }).status, expected)
+  }
+})

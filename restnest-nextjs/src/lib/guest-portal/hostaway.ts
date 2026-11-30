@@ -155,7 +155,7 @@ function stagingReservation(row: StagingBookingRow): GuestReservation {
     arrivalDate: row.check_in_date, departureDate: row.check_out_date,
     checkInTime: 16, checkOutTime: 10, isDatesUnspecified: 0,
     listingMapId: row.property?.hostaway_listing_id ?? null,
-    status: row.status === 'confirmed' ? 'new' : 'modified',
+    status: row.status === 'cancelled' ? 'cancelled' : row.status === 'confirmed' ? 'new' : 'inquiry',
     currency: row.currency || 'CAD', totalPrice: row.total_price ?? 0,
     remainingBalance: row.payment_status === 'paid' ? 0 : row.total_price ?? 0,
     paymentStatus: row.payment_status, channelId: 2000, channelName: 'RestNest Staging',
