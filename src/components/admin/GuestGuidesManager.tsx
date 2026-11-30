@@ -29,6 +29,8 @@ interface Guide {
   emergency_contact: string;
 }
 
+const primaryAction = 'min-h-10 gap-2 bg-[#344054] text-white hover:bg-[#1d2939]';
+
 const emptyGuide = (propertyId: string): Guide => ({
   property_id: propertyId, area_id: null, address: '', check_in_instructions: '',
   check_out_instructions: '', house_rules: '', wifi_name: '', wifi_password: '', emergency_contact: '',
@@ -162,7 +164,7 @@ export function GuestGuidesManager() {
           <form onSubmit={addArea} className="flex flex-wrap items-center gap-3 mb-5 rounded-lg border border-gray-200 bg-gray-50 p-4">
             <label className="sr-only" htmlFor="new-guide-area">New area name</label>
             <input id="new-guide-area" className={`${fieldClass} min-w-0 flex-1 basis-48`} value={areaName} onChange={event => setAreaName(event.target.value)} maxLength={80} placeholder="New area, e.g. Kelowna" required />
-            <Button type="submit" disabled={saving} className="min-h-10 shrink-0 gap-2"><Plus className="h-4 w-4" aria-hidden="true" />Add area</Button>
+            <Button type="submit" disabled={saving} className={`${primaryAction} shrink-0`}><Plus className="h-4 w-4" aria-hidden="true" />Add area</Button>
           </form>
           <label className={labelClass} htmlFor="guide-area">Edit area</label>
           <select id="guide-area" className={fieldClass} value={areaId} onChange={event => { setAreaId(event.target.value); setEditingId(null); setTitle(''); setDescription(''); setUrl(''); setImageUrl(''); setImageAlt(''); }}>
@@ -186,7 +188,7 @@ export function GuestGuidesManager() {
             <GuidePhotoField inputClassName={fieldClass} value={imageUrl} onChange={setImageUrl} onBusyChange={setPhotoUploading} />
             <div><label className={labelClass} htmlFor="recommendation-photo-alt">Photo description</label><input id="recommendation-photo-alt" className={fieldClass} value={imageAlt} onChange={event => setImageAlt(event.target.value)} maxLength={240} /></div>
             {/^https:\/\//i.test(imageUrl) ? <img src={imageUrl} alt={imageAlt || title || 'Recommendation photo preview'} className="aspect-[2/1] w-full rounded-lg border border-gray-200 object-cover" /> : null}
-            <div className="flex flex-wrap items-center gap-3 border-t border-gray-200 pt-4"><Button type="submit" disabled={saving || photoUploading || !areaId} className="min-h-10 gap-2">{editingId ? <Save className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}{editingId ? 'Save recommendation' : 'Add recommendation'}</Button>
+            <div className="flex flex-wrap items-center gap-3 border-t border-gray-200 pt-4"><Button type="submit" disabled={saving || photoUploading || !areaId} className={primaryAction}>{editingId ? <Save className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}{editingId ? 'Save recommendation' : 'Add recommendation'}</Button>
             {editingId ? <Button type="button" variant="outline" className="min-h-10 gap-2" onClick={() => { setEditingId(null); setTitle(''); setDescription(''); setUrl(''); setImageUrl(''); setImageAlt(''); }}><X className="h-4 w-4" aria-hidden="true" />Cancel</Button> : null}</div>
           </form>
         </section>
@@ -203,7 +205,7 @@ export function GuestGuidesManager() {
               { title: 'House essentials', description: 'Keep the house rules and connection details together.', fields: [['house_rules', 'House rules'], ['wifi_name', 'Wi-Fi network'], ['wifi_password', 'Wi-Fi password']] },
               { title: 'Help & safety', description: 'Provide a contact guests can use when they need help.', fields: [['emergency_contact', 'Emergency contact']] },
             ] as const).map(group => <fieldset key={group.title} className="min-w-0 space-y-4 border-t border-gray-200 pt-5"><legend className="pr-3 text-base font-semibold text-gray-900">{group.title}</legend><p className="text-sm leading-6 text-gray-500">{group.description}</p><div className="grid gap-4 sm:grid-cols-2">{group.fields.map(([key, label]) => <div key={key} className={key === 'wifi_name' || key === 'wifi_password' ? '' : 'sm:col-span-2'}><label className={labelClass} htmlFor={`guide-${key}`}>{label}</label>{key === 'house_rules' || key.includes('instructions') ? <textarea id={`guide-${key}`} className={`${fieldClass} resize-y`} rows={3} maxLength={4000} value={guideDraft[key]} onChange={event => setGuideDraft({ ...guideDraft, [key]: event.target.value })} /> : <input id={`guide-${key}`} className={fieldClass} maxLength={500} value={guideDraft[key]} onChange={event => setGuideDraft({ ...guideDraft, [key]: event.target.value })} />}</div>)}</div></fieldset>)}
-            <div className="border-t border-gray-200 pt-4"><Button type="submit" disabled={saving} className="min-h-10 gap-2"><Save className="h-4 w-4" aria-hidden="true" />Save property guide</Button></div>
+            <div className="border-t border-gray-200 pt-4"><Button type="submit" disabled={saving} className={primaryAction}><Save className="h-4 w-4" aria-hidden="true" />Save property guide</Button></div>
           </form> : <p className="mt-4 text-sm text-gray-500">Select a property to edit its guide.</p>}
         </section>
       </div>
