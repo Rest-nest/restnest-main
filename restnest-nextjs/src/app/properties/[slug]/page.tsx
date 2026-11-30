@@ -8,6 +8,7 @@ import PropertyDetailTabs from '@/components/PropertyDetailTabs'
 import { getLocationDetails, type PropertyImageCategoryConfig } from '@/lib/supabase-server'
 import { getSupabaseTransformedImageUrl } from '@/lib/image-url'
 import { getEntityMetadata } from '@/lib/seo'
+import AmenityCategoryIcon from './AmenityCategoryIcon'
 
 interface PropertyPageProps {
   params: Promise<{ slug: string }>
@@ -387,21 +388,34 @@ export default async function PropertyPage({ params }: PropertyPageProps) {
 
             {/* Amenities */}
             {amenityGroups.size > 0 && (
-              <section className="mb-8 border-b border-dark/10 pb-8">
-                <h2 className="mb-4 text-2xl font-light md:text-3xl">Property Amenities</h2>
-                <div className="grid gap-3 sm:grid-cols-2">
+              <section aria-labelledby="property-amenities" className="mb-8">
+                <h2 id="property-amenities" className="mb-4 text-2xl font-light md:text-3xl">
+                  Property Amenities
+                </h2>
+                <div className="divide-y divide-dark/10 border border-dark/10 bg-white">
                   {Array.from(amenityGroups, ([category, amenities]) => (
-                    <section key={category} className="border border-dark/10 bg-gold/5 p-4 md:p-5">
-                      <h3 className="mb-3 text-base font-semibold text-dark">{category}</h3>
-                      <ul className="grid gap-2 text-sm text-dark/80">
+                    <details key={category} name="property-amenities" className="group open:bg-gold/5">
+                      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 py-2.5 text-dark hover:bg-gold/5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-dark sm:gap-4 sm:px-5 [&::-webkit-details-marker]:hidden">
+                        <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center border border-gold/30 bg-gold/10 text-gold">
+                          <AmenityCategoryIcon category={category} />
+                        </span>
+                        <span className="min-w-0 flex-1 break-words text-sm font-semibold sm:text-base">{category}</span>
+                        <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-dark/70">
+                          {amenities.length} {amenities.length === 1 ? 'item' : 'items'}
+                        </span>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="size-4 shrink-0 text-dark/70 group-open:rotate-180 motion-safe:transition-transform">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" />
+                        </svg>
+                      </summary>
+                      <ul className="mx-4 grid gap-x-8 gap-y-2.5 border-t border-gold/20 py-4 text-sm leading-relaxed text-dark/80 sm:mx-5 sm:grid-cols-2">
                         {amenities.map((amenity) => (
                           <li key={amenity.id} className="flex items-start gap-2.5">
-                            <span aria-hidden="true" className="shrink-0 text-gold">{amenity.icon || "✓"}</span>
-                            <span>{amenity.name}</span>
+                            <span aria-hidden="true" className="shrink-0 text-gold">{amenity.icon || '✓'}</span>
+                            <span className="min-w-0 break-words">{amenity.name}</span>
                           </li>
                         ))}
                       </ul>
-                    </section>
+                    </details>
                   ))}
                 </div>
               </section>

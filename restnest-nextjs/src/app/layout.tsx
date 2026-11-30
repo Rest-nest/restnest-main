@@ -4,7 +4,6 @@ import Script from 'next/script'
 import Header from '@/components/Header'
 import { checkoutMode } from '@/lib/checkout/config'
 import Footer from '@/components/Footer'
-import MobileMenu from '@/components/MobileMenu'
 import ScrollToTop from '@/components/ScrollToTop'
 import GlobalEnhancements from '@/components/GlobalEnhancements'
 import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, SITE_URL } from '@/lib/seo'
@@ -172,7 +171,6 @@ export default function RootLayout({
       </head>
       <body className="bg-white font-sans text-dark overflow-x-hidden">
         <GlobalEnhancements showDiscountPopup={showDiscountPopup} />
-        <MobileMenu />
         <div className="noise-overlay"></div>
         <Header enableGuestSignIn={checkoutMode() === 'staging'} />
         {children}

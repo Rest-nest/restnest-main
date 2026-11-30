@@ -131,7 +131,7 @@ export default function HostawayCalendar({
   const daysInMonth = new Date(nextMonth.getFullYear(), nextMonth.getMonth(), 0).getDate()
   const canGoBack = monthStart > formatDateLocal(shiftMonth(new Date()))
   const selectionPrompt = selectingCheckout
-    ? 'Select check-out' + (minStay && minStay > 1 ? ' ? ' + minStay + '-night minimum' : '')
+    ? 'Select check-out' + (minStay && minStay > 1 ? ' · ' + minStay + '-night minimum' : '')
     : checkOut ? 'Stay dates selected' : 'Select check-in'
 
   return (
@@ -140,21 +140,25 @@ export default function HostawayCalendar({
         <button
           type="button"
           onClick={() => showMonth(shiftMonth(currentMonth, -1))}
-          className="flex size-11 items-center justify-center text-xl hover:bg-gold/10 disabled:opacity-30"
+          className="flex size-11 items-center justify-center text-dark enabled:hover:bg-gold/10 disabled:opacity-30"
           disabled={!canGoBack || loading}
           aria-label="Previous month"
         >
-          <span aria-hidden="true">?</span>
+          <svg className="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="m15 19-7-7 7-7" />
+          </svg>
         </button>
         <h3 className="text-base font-semibold text-dark" aria-live="polite">{monthLabel.format(currentMonth)}</h3>
         <button
           type="button"
           onClick={() => showMonth(nextMonth)}
-          className="flex size-11 items-center justify-center text-xl hover:bg-gold/10 disabled:opacity-30"
+          className="flex size-11 items-center justify-center text-dark enabled:hover:bg-gold/10 disabled:opacity-30"
           disabled={loading}
           aria-label="Next month"
         >
-          <span aria-hidden="true">?</span>
+          <svg className="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="m9 5 7 7-7 7" />
+          </svg>
         </button>
       </div>
 
@@ -167,7 +171,7 @@ export default function HostawayCalendar({
         </div>
       ) : error ? (
         <div className="p-4 text-center text-sm" role="status">
-          <p>Availability couldn?t be loaded for this month.</p>
+          <p>Availability could not be loaded for this month.</p>
           <button type="button" className="mt-2 min-h-10 font-semibold underline" onClick={() => {
             setFetchError(null)
             setRetry(previous => previous + 1)
@@ -230,7 +234,7 @@ export default function HostawayCalendar({
           {selectionError && <p className="px-3 pb-2 text-xs text-red-700" role="alert">{selectionError}</p>}
           {checkIn && (
             <div className="flex flex-wrap items-center justify-between gap-x-2 border-t border-dark/10 px-3 text-xs text-dark/75">
-              <span>{parseDay(checkIn).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}{checkOut ? ' ? ' + parseDay(checkOut).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ' ? Check-in'}</span>
+              <span>{parseDay(checkIn).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}{checkOut ? ' – ' + parseDay(checkOut).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ' · Check-in'}</span>
               <button type="button" className="min-h-10 font-semibold underline" onClick={() => {
                 setSelectionError(null)
                 onDateSelect(null, null)
