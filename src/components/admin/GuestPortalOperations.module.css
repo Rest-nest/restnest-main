@@ -77,6 +77,7 @@
 .requestMessage p { color: #344054; font-size: .875rem; line-height: 1.65; white-space: pre-line; }
 .bookingDialog { width: min(760px, calc(100vw - 2rem)); max-height: calc(100dvh - 3rem); overflow-y: auto; border: 1px solid #d0d5dd; border-radius: 16px; padding: clamp(1.25rem, 3vw, 2rem); background: #fff; color: #292b2d; box-shadow: 0 24px 80px #29241d26; }
 .bookingDialog::backdrop { background: #26231e80; backdrop-filter: blur(4px); }
+.transferDialog { width: min(440px, calc(100vw - 2rem)); }
 @media (max-width: 760px) {
   .sectionHeader { padding: 1.25rem; }
   .workspace :global(.restnest-card) { padding: 1.25rem; }

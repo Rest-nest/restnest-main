@@ -104,6 +104,86 @@ function formatDate(value: string | null): string {
     : new Intl.DateTimeFormat('en-CA', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date)
 }
 
+function bookingStatusLabel(status?: string | null) {
+  switch (status) {
+    case 'inquiry': return 'Awaiting confirmation'
+    case 'cancelled': return 'Cancelled'
+    case 'new':
+    case 'modified': return 'Confirmed'
+    case 'upcoming': return 'Upcoming'
+    case 'past': return 'Past stay'
+    default: return 'Status to be confirmed'
+  }
+}
+
+function BookingHistoryRow({ booking, busy, onOpen }: {
+  booking: BookingSummary
+  busy: boolean
+  onOpen: (number: string) => void
+}) {
+  return (
+    <article className={styles.bookingRow}>
+      <div className={styles.bookingSummary}>
+        <span className={styles.bookingBadge}>{bookingStatusLabel(booking.status)}</span>
+        <h3>{booking.listingName}</h3>
+        <p>{formatDate(booking.checkIn)} – {formatDate(booking.checkOut)}</p>
+      </div>
+      <div className={styles.bookingReference}>
+        <span>Reservation number</span>
+        <strong>#{booking.number}</strong>
+      </div>
+      {booking.canAccess !== false && booking.status !== 'cancelled' ? (
+        <button type="button" className={`${styles.signOut} ${styles.bookingAction}`} disabled={busy}
+          onClick={() => onOpen(booking.number)} aria-label={`Open stay at ${booking.listingName}, reservation ${booking.number}`}>
+          Open stay <span aria-hidden="true">→</span>
+        </button>
+      ) : null}
+    </article>
+  )
+}
+
+const BOOKINGS_PER_PAGE = 6
+
+function BookingHistory({ bookings, busy, loading, error, onOpen }: {
+  bookings: BookingSummary[] | null
+  busy: boolean
+  loading: boolean
+  error: string
+  onOpen: (number: string) => void
+}) {
+  const [requestedPage, setRequestedPage] = useState(1)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const totalPages = Math.ceil((bookings?.length ?? 0) / BOOKINGS_PER_PAGE)
+  const page = Math.min(requestedPage, Math.max(1, totalPages))
+  const start = (page - 1) * BOOKINGS_PER_PAGE
+
+  function changePage(nextPage: number) {
+    setRequestedPage(nextPage)
+    heading.current?.focus({ preventScroll: true })
+    heading.current?.scrollIntoView({ block: 'start' })
+  }
+
+  return (
+    <section className={styles.detailSection} aria-label="Booking history" aria-busy={loading}>
+      <p className={styles.eyebrow}>Your RestNest stays</p>
+      <h2 ref={heading} tabIndex={-1} className={styles.bookingHistoryHeading}>My bookings</h2>
+      {loading && !bookings ? <GuestSkeleton variant="history" label="Loading booking history" /> : null}
+      {error ? <p role="alert" className={styles.error}>{error}</p> : null}
+      {bookings?.length === 0 && !loading ? <p>No bookings found for this email.</p> : null}
+      {bookings?.slice(start, start + BOOKINGS_PER_PAGE).map(booking => (
+        <BookingHistoryRow key={booking.number} booking={booking} busy={busy} onOpen={onOpen} />
+      ))}
+      {totalPages > 1 ? (
+        <nav className={styles.bookingPagination} aria-label="Booking history pages">
+          <button type="button" className={styles.signOut} disabled={loading || page === 1} onClick={() => changePage(page - 1)}>Previous</button>
+          <span aria-live="polite">Page {page} of {totalPages}</span>
+          <button type="button" className={styles.signOut} disabled={loading || page === totalPages} onClick={() => changePage(page + 1)}>Next</button>
+        </nav>
+      ) : null}
+    </section>
+  )
+}
+
 export default function GuestPortal({ initialEmail = '', initialReservation = '', returnTo, openPayments }: { initialEmail?: string; initialReservation?: string; returnTo?: string; openPayments?: boolean }) {
   const sessionVersion = useRef(0)
   const guideRequest = useRef<{ version: number; promise: Promise<void> } | null>(null)
@@ -119,7 +199,6 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
   const [activeView, setActiveView] = useState<'stay' | 'guide' | 'payments' | 'history' | 'rewards' | 'invoices' | 'experiences' | 'help'>('stay')
   const [payment, setPayment] = useState<PaymentSummary | null>(null)
   const [bookings, setBookings] = useState<BookingSummary[] | null>(null)
-  const [historyCursor, setHistoryCursor] = useState<string | null>(null)
   const [sectionError, setSectionError] = useState('')
   const [sectionLoading, setSectionLoading] = useState(false)
   const [guide, setGuide] = useState<Guide | null>(null)
@@ -145,25 +224,13 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
     setSectionLoading(true); setSectionError('')
     try {
       const response = await initialResponse ?? await fetch('/api/guest/history', { cache: 'no-store' })
-      const result = await response.json() as { bookings?: BookingSummary[]; nextCursor?: string | null; error?: string }
+      const result = await response.json() as { bookings?: BookingSummary[]; error?: string }
       if (version !== sessionVersion.current) return
       if (!response.ok || !result.bookings) throw new Error(result.error || 'Booking history is unavailable.')
       setBookings(result.bookings)
-      setHistoryCursor(result.nextCursor ?? null)
       if (entryStay) {
-        const available = new Set(result.bookings.filter(booking => booking.canAccess).map(booking => booking.number))
+        const available = new Set(result.bookings.filter(booking => booking.status !== 'cancelled').map(booking => booking.number))
         available.add(entryStay.number)
-        let cursor = result.nextCursor
-        const seen = new Set<string>()
-        while (available.size < 2 && cursor && !seen.has(cursor)) {
-          seen.add(cursor)
-          const pageResponse = await fetch(`/api/guest/history?afterId=${encodeURIComponent(cursor)}`, { cache: 'no-store' })
-          const page = await pageResponse.json() as { bookings?: BookingSummary[]; nextCursor?: string | null }
-          if (version !== sessionVersion.current) return
-          if (!pageResponse.ok || !page.bookings) throw new Error('Booking history is unavailable.')
-          for (const booking of page.bookings) if (booking.canAccess) available.add(booking.number)
-          cursor = page.nextCursor
-        }
         setActiveView(available.size === 1 ? 'stay' : 'history')
       }
     } catch (cause) {
@@ -217,7 +284,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
       started = true
       sessionVersion.current += 1
       const version = sessionVersion.current
-      setGuide(null); setArrivalAccess(null); setPayment(null); setStay(null); setBookings(null); setHistoryCursor(null)
+      setGuide(null); setArrivalAccess(null); setPayment(null); setStay(null); setBookings(null)
       setStep('loading')
       try {
         const response = await fetch('/api/guest/account', { cache: 'no-store' })
@@ -268,7 +335,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
       if (!response.ok) throw new Error(result.error || 'Verification failed.')
       if (returnTo) { window.location.assign(returnTo); return }
       sessionVersion.current += 1
-      setGuide(null); setPayment(null); setBookings(null); setHistoryCursor(null); setArrivalAccess(null)
+      setGuide(null); setPayment(null); setBookings(null); setArrivalAccess(null)
       const stayResponse = await fetch('/api/guest/stay', { cache: 'no-store' })
       if (stayResponse.ok) {
         const data = await stayResponse.json() as { reservation: Stay }
@@ -295,7 +362,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
   async function signOut() {
     if (step === 'demo') {
       sessionVersion.current += 1
-      setPayment(null); setBookings(null); setHistoryCursor(null); setSectionError(''); setSectionLoading(false)
+      setPayment(null); setBookings(null); setSectionError(''); setSectionLoading(false)
       setStay(null); setGuide(null); setArrivalAccess(null); setActiveView('stay'); setError(''); setStep('identify')
       return
     }
@@ -304,7 +371,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
       const response = await fetch('/api/guest/logout', { method: 'POST' })
       if (!response.ok) throw new Error('Could not sign out. Please try again.')
       sessionVersion.current += 1
-      setStay(null); setGuide(null); setArrivalAccess(null); setBookings(null); setHistoryCursor(null); setPayment(null); setActiveView('stay'); setChallengeId(''); setEmail(''); setCode(''); setMessage('')
+      setStay(null); setGuide(null); setArrivalAccess(null); setBookings(null); setPayment(null); setActiveView('stay'); setChallengeId(''); setEmail(''); setCode(''); setMessage('')
       setStep('identify')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not sign out.')
@@ -349,7 +416,8 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
     finally { if (guideRequest.current?.promise === promise) guideRequest.current = null }
   }
 
-  async function openSection(view: 'payments' | 'history', cursor?: string, force = false, destination: 'payments' | 'history' | 'invoices' = view) {
+  async function openSection(destination: 'payments' | 'history' | 'invoices') {
+    const view = destination === 'invoices' ? 'payments' : destination
     const version = sessionVersion.current
     setActiveView(destination)
     setSectionError('')
@@ -357,26 +425,20 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
     if (step === 'demo') {
       if (view === 'payments') { const booking = demoBookings.find(item => item.number === stay?.number) ?? demoBookings[0]; setPayment({ currency: 'CAD', total: booking.total, balance: booking.balance }) }
       else setBookings([
-        { number: 'DEMO-2604', listingName: 'Ch?teau Okanagan', checkIn: '2026-11-12', checkOut: '2026-11-17', current: true },
-        { number: 'DEMO-2508', listingName: 'Whistler Retreat', checkIn: '2025-08-02', checkOut: '2025-08-09', current: false },
+        { number: 'DEMO-2604', listingName: 'Ch?teau Okanagan', checkIn: '2026-11-12', checkOut: '2026-11-17', current: true, status: 'upcoming' },
+        { number: 'DEMO-2508', listingName: 'Whistler Retreat', checkIn: '2025-08-02', checkOut: '2025-08-09', current: false, status: 'past' },
       ])
       return
     }
-    if (!force && ((view === 'payments' && payment) || (view === 'history' && bookings && !cursor))) return
+    if (view === 'history') return loadAccountHistory()
+    if (payment) return
     setSectionLoading(true)
     try {
-      const response = await fetch(`/api/guest/${view}${cursor ? `?afterId=${encodeURIComponent(cursor)}` : ''}`, { cache: 'no-store' })
+      const response = await fetch('/api/guest/payments', { cache: 'no-store' })
       const result = await response.json()
       if (version !== sessionVersion.current) return
       if (!response.ok) throw new Error(result.error || 'Details are temporarily unavailable.')
-      if (view === 'payments') setPayment(result.payment as PaymentSummary)
-      else {
-        setBookings((previous) => {
-          const merged = cursor ? [...(previous ?? []), ...result.bookings as BookingSummary[]] : result.bookings as BookingSummary[]
-          return [...new Map(merged.map((booking) => [booking.number, booking])).values()]
-        })
-        setHistoryCursor(result.nextCursor ?? null)
-      }
+      setPayment(result.payment as PaymentSummary)
     } catch (cause) {
       setSectionError(cause instanceof Error ? cause.message : 'Details are temporarily unavailable.')
     } finally { setSectionLoading(false) }
@@ -422,7 +484,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
 
   return (
     <main ref={pageStart} className={`${styles.page} ${step === 'stay' || step === 'demo' || step === 'account' ? styles.dashboard : ''}`}>
-      {step === 'stay' || step === 'demo' || step === 'account' ? <GuestAccountMenu name={stay?.guestName ?? accountName} busy={busy} onSignOut={signOut} onInvoices={step === 'stay' || step === 'demo' ? () => { void openSection('payments', undefined, false, 'invoices') } : undefined} onHistory={() => { void openSection('history') }} /> : null}
+      {step === 'stay' || step === 'demo' || step === 'account' ? <GuestAccountMenu name={stay?.guestName ?? accountName} busy={busy} onSignOut={signOut} onInvoices={step === 'stay' || step === 'demo' ? () => { void openSection('invoices') } : undefined} onHistory={() => { void openSection('history') }} /> : null}
       <div className={styles.shell}>
         {step === 'account' ? <>
           <div className={styles.stayHeader}>
@@ -430,17 +492,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
           </div>
           <div className={styles.rule} />
           <p className={styles.stayNote}>Select a booking to view your stay. Past bookings remain available in your history.</p>
-          <section className={styles.detailSection} aria-label="Booking history">
-            <p className={styles.eyebrow}>Your RestNest stays</p><h2>My bookings</h2>
-            {sectionLoading ? <GuestSkeleton variant="history" label="Loading booking history" /> : null}
-            {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
-            {bookings?.length === 0 ? <p>No bookings found for this email.</p> : null}
-            {bookings?.map((booking) => <article key={booking.number} className={styles.bookingRow}>
-              <div className={styles.bookingSummary}><span className={styles.bookingBadge}>{booking.status === 'cancelled' ? 'Cancelled' : booking.current ? 'Verified booking' : 'RestNest stay'}</span><h3>{booking.listingName}</h3><p>{formatDate(booking.checkIn)} – {formatDate(booking.checkOut)}</p></div>
-              <div className={styles.bookingReference}><span>Reservation number</span><strong>#{booking.number}</strong></div>{booking.status !== 'cancelled' ? <button type="button" className={`${styles.signOut} ${styles.bookingAction}`} disabled={busy} onClick={() => { void selectBooking(booking.number) }} aria-label={`Open stay at ${booking.listingName}, reservation ${booking.number}`}>Open stay <span aria-hidden="true">→</span></button> : null}
-            </article>)}
-            {historyCursor ? <button type="button" className={styles.signOut} disabled={sectionLoading} onClick={() => openSection('history', historyCursor)}>Load more stays</button> : null}
-          </section>
+          <BookingHistory bookings={bookings} busy={busy} loading={sectionLoading} error={sectionError} onOpen={selectBooking} />
           <GuestRewards />
         </> : (step === 'stay' || step === 'demo') && stay ? (
           <>
@@ -466,7 +518,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
                   <p className={`${styles.eyebrow} ${styles.eyebrowLight}`}>Welcome, {stay.guestName.split(' ')[0]}</p>
                   <h1>{stay.listingName}</h1><p>Reservation #{stay.number}</p>
                 </div>
-                {step !== 'demo' ? <span className={styles.reservationStatus}>{stay.status === 'inquiry' ? 'Inquiry / Awaiting confirmation' : stay.status === 'cancelled' ? 'Cancelled' : ['new', 'modified'].includes(stay.status ?? '') ? 'Confirmed reservation' : 'Status to be confirmed'}</span> : null}
+                {step !== 'demo' ? <span className={styles.reservationStatus}>{bookingStatusLabel(stay.status)}</span> : null}
               </div>
               <div className={styles.stayDates}>
                 <div><p className={styles.eyebrow}>Check-in</p><p>{formatDate(stay.checkIn)}</p></div>
@@ -500,17 +552,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
               {payment && payment.addOnsAvailable === false ? <p className={styles.stayNote}>Booking add-ons could not be loaded from Hostaway. Open the secure Hostaway portal or contact your host to confirm availability.</p> : null}
               {payment?.rentalAgreementUrl ? <a className={styles.signOut} href={payment.rentalAgreementUrl} target="_blank" rel="noopener noreferrer">Download signed rental agreement</a> : payment?.rentalAgreementStatus === 'not_signed' ? <p className={styles.stayNote}>Your rental agreement is awaiting signature. Contact RestNest for the signing link.</p> : null}
             </section> : null}
-            {activeView === 'history' ? <section className={styles.detailSection} aria-label="Booking history">
-              <p className={styles.eyebrow}>Your RestNest stays</p><h2>My bookings</h2>
-              {sectionLoading ? <GuestSkeleton variant="history" label="Loading booking history" /> : null}
-              {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
-              {bookings?.length === 0 ? <p>No bookings found for this email.</p> : null}
-              {bookings?.map((booking) => <article key={booking.number} className={styles.bookingRow}>
-                <div className={styles.bookingSummary}><span className={styles.bookingBadge}>{booking.status === 'cancelled' ? 'Cancelled' : booking.current ? 'Verified booking' : 'RestNest stay'}</span><h3>{booking.listingName}</h3><p>{formatDate(booking.checkIn)} – {formatDate(booking.checkOut)}</p></div>
-                <div className={styles.bookingReference}><span>Reservation number</span><strong>#{booking.number}</strong></div>{booking.status !== 'cancelled' ? <button type="button" className={`${styles.signOut} ${styles.bookingAction}`} disabled={busy} onClick={() => { void selectBooking(booking.number) }} aria-label={`Open stay at ${booking.listingName}, reservation ${booking.number}`}>Open stay <span aria-hidden="true">→</span></button> : null}
-              </article>)}
-              {historyCursor ? <button type="button" className={styles.signOut} disabled={sectionLoading} onClick={() => openSection('history', historyCursor)}>Load more stays</button> : null}
-            </section> : null}
+            {activeView === 'history' ? <BookingHistory bookings={bookings} busy={busy} loading={sectionLoading} error={sectionError} onOpen={selectBooking} /> : null}
             {activeView === 'rewards' ? <GuestRewards key={stay.number} /> : null}
             {error ? <p role="alert" className={styles.error}>{error}</p> : null}
             {activeView === 'stay' && step !== 'demo' && stay.status === 'inquiry' ? <p className={styles.stayNote}>Your booking inquiry is awaiting confirmation. The dates shown are requested dates; please check your booking confirmation before making travel plans.</p> : null}

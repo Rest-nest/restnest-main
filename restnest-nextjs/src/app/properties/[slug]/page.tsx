@@ -399,7 +399,7 @@ export default async function PropertyPage({ params }: PropertyPageProps) {
                         <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center border border-gold/30 bg-gold/10 text-gold">
                           <AmenityCategoryIcon category={category} />
                         </span>
-                        <span className="min-w-0 flex-1 break-words text-sm font-semibold sm:text-base">{category}</span>
+                        <span className="min-w-0 flex-1 break-words text-sm font-medium sm:text-base">{category}</span>
                         <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-dark/70">
                           {amenities.length} {amenities.length === 1 ? 'item' : 'items'}
                         </span>

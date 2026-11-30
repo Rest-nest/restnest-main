@@ -42,6 +42,66 @@ const bookingStatusFilters = [
   ['tentative', 'Tentative'],
 ] as const;
 type BookingFilter = typeof bookingStatusFilters[number][0] | 'awaiting-confirmation';
+type TransferResolution = 'received' | 'cancelled';
+type TransferAction = { booking: PortalBookingRow; resolution: TransferResolution };
+
+function TransferConfirmation({ action, pending, onClose, onConfirm }: {
+  action: TransferAction;
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: () => Promise<void>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const [error, setError] = useState('');
+  const { booking, resolution } = action;
+  const receiving = resolution === 'received';
+
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    cancelButton.current?.focus();
+    return () => { element?.close(); };
+  }, []);
+
+  async function confirm() {
+    if (pending) return;
+    setError('');
+    try {
+      await onConfirm();
+    } catch {
+      setError('Could not update the e-transfer. Check the booking before retrying.');
+    }
+  }
+
+  return <dialog
+    ref={dialog}
+    className={`${styles.bookingDialog} ${styles.transferDialog}`}
+    aria-labelledby="transfer-confirmation-title"
+    aria-describedby="transfer-confirmation-description"
+    onCancel={event => { event.preventDefault(); if (!pending) onClose(); }}
+  >
+    <h2 id="transfer-confirmation-title" className="font-serif text-2xl">
+      {receiving ? 'Confirm e-transfer' : 'Cancel e-transfer'}
+    </h2>
+    <p id="transfer-confirmation-description" className="mt-2 text-sm leading-6 text-gray-600">
+      {receiving
+        ? 'This marks the payment as received and confirms the staging booking.'
+        : 'This cancels the pending e-transfer and its staging booking.'}
+    </p>
+    <dl className="my-5 space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm">
+      <div className="flex flex-wrap justify-between gap-x-4"><dt className="text-gray-600">Booking</dt><dd className="font-medium">#{booking.number}</dd></div>
+      <div className="flex flex-wrap justify-between gap-x-4"><dt className="text-gray-600">Amount</dt><dd className="font-medium tabular-nums">{money(booking.total, booking.currency)} {booking.currency}</dd></div>
+    </dl>
+    {error ? <p role="alert" className="mb-4 text-sm text-red-700">{error}</p> : null}
+    <footer className="flex flex-wrap justify-end gap-2">
+      <button ref={cancelButton} type="button" disabled={pending} className={secondary} onClick={onClose}>Go back</button>
+      <button type="button" disabled={pending} className={`rounded-lg ${styles.confirmTransfer}`} onClick={() => void confirm()}>
+        {pending ? 'Saving…' : receiving ? 'Confirm receipt' : 'Cancel transfer'}
+      </button>
+    </footer>
+  </dialog>;
+}
 
 function isPendingStagingTransfer(booking: PortalBookingRow) {
   return booking.platform === 'restnest_staging' && booking.paymentMethod === 'etransfer'
@@ -58,6 +118,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   const guestTableTop = useRef<HTMLElement>(null);
   const requestListTop = useRef<HTMLElement>(null);
   const [selectedBooking, setSelectedBooking] = useState<PortalBookingRow | null>(null);
+  const [transferAction, setTransferAction] = useState<TransferAction | null>(null);
   const [resolvingTransferId, setResolvingTransferId] = useState<string | null>(null);
   const [selectedGuestId, setSelectedGuestId] = useState<string | null>(null);
   const [previewEdits, setPreviewEdits] = useState<Record<string, Partial<PortalBookingRow>>>({});
@@ -125,7 +186,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     page === 1 || page === guestPageCount || Math.abs(page - currentGuestPage) <= 1,
   );
   const selectedGuest = selectedGuestId ? guestGroups.get(selectedGuestId) : null;
-  async function resolveTransfer(booking: PortalBookingRow, resolution: 'received' | 'cancelled') {
+  async function resolveTransfer(booking: PortalBookingRow, resolution: TransferResolution) {
     if (demo || resolvingTransferId || !isPendingStagingTransfer(booking)) {
       throw new Error('This e-transfer cannot be updated right now.');
     }
@@ -138,22 +199,13 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
       });
       if (error) throw error;
       await refetch();
+      setTransferAction(null);
       setSelectedBooking(current => current?.id === booking.id ? null : current);
       setNotice(resolution === 'received'
         ? `Staging e-transfer confirmed for #${booking.number}.`
         : `Staging e-transfer cancelled for #${booking.number}.`);
     } finally {
       setResolvingTransferId(null);
-    }
-  }
-
-  async function confirmTransferFromRow(booking: PortalBookingRow) {
-    if (!window.confirm(`Mark the staging e-transfer for #${booking.number} (${money(booking.total, booking.currency)}) as received?`)) return;
-
-    try {
-      await resolveTransfer(booking, 'received');
-    } catch {
-      setError(`Could not confirm the e-transfer for #${booking.number}. Check the booking before retrying.`);
     }
   }
 
@@ -334,7 +386,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
                     type="button"
                     className={styles.confirmTransfer}
                     disabled={resolvingTransferId !== null}
-                    onClick={() => void confirmTransferFromRow(row)}
+                    onClick={() => setTransferAction({ booking: row, resolution: 'received' })}
                     aria-label={`Confirm e-transfer for booking ${row.number}`}
                   >
                     {resolvingTransferId === row.id ? 'Confirming…' : 'Confirm e-transfer'}
@@ -416,7 +468,13 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
       transferPending={!demo && isPendingStagingTransfer(selectedBooking)}
       onClose={() => setSelectedBooking(null)}
       onSave={saveSelectedBooking}
-      onResolveTransfer={resolution => resolveTransfer(selectedBooking, resolution)}
+      onRequestTransferResolution={resolution => setTransferAction({ booking: selectedBooking, resolution })}
+    /> : null}
+    {transferAction ? <TransferConfirmation
+      action={transferAction}
+      pending={resolvingTransferId !== null}
+      onClose={() => setTransferAction(null)}
+      onConfirm={() => resolveTransfer(transferAction.booking, transferAction.resolution)}
     /> : null}
   </div>;
 }

@@ -8,6 +8,8 @@ export interface GuestReservation {
   id: number | string
   reservationId?: string | null
   confirmationCode?: string | null
+  reservationDate?: string | null
+  isStagingEtransfer?: boolean
   guestName?: string | null
   guestFirstName?: string | null
   guestLastName?: string | null
@@ -129,6 +131,8 @@ const isStagingReference = (value: string) => /^RN-STG-[A-F0-9]{10}$/.test(value
 
 type StagingBookingRow = {
   confirmation_code: string
+  created_at: string | null
+  payment_method: string | null
   check_in_date: string
   check_out_date: string
   guests_adults: number | null
@@ -150,6 +154,8 @@ function stagingReservation(row: StagingBookingRow): GuestReservation {
     id: row.confirmation_code,
     reservationId: row.confirmation_code,
     confirmationCode: row.confirmation_code,
+    reservationDate: row.created_at,
+    isStagingEtransfer: row.payment_method === 'etransfer',
     guestName: `${first} ${last}`.trim(), guestFirstName: first, guestLastName: last,
     guestEmail: row.guest?.email ?? null, guestPhone: row.guest?.phone ?? null,
     arrivalDate: row.check_in_date, departureDate: row.check_out_date,
@@ -165,7 +171,7 @@ function stagingReservation(row: StagingBookingRow): GuestReservation {
   }
 }
 
-const stagingSelect = `confirmation_code,check_in_date,check_out_date,guests_adults,guests_children,total_price,base_price,currency,payment_status,status,booking_property_title,
+const stagingSelect = `confirmation_code,created_at,payment_method,check_in_date,check_out_date,guests_adults,guests_children,total_price,base_price,currency,payment_status,status,booking_property_title,
   guest:guest_id(first_name,last_name,email,phone),property:property_id(title,hostaway_listing_id)`
 
 async function getStagingReservation(email: string, reference: string): Promise<GuestReservation | null> {
@@ -184,10 +190,17 @@ async function getStagingReservations(email: string): Promise<GuestReservation[]
   const guest = await db.from('guests').select('id').eq('email', email.trim().toLowerCase()).maybeSingle()
   if (guest.error) throw guest.error
   if (!guest.data?.id) return []
-  const { data, error } = await db.from('bookings').select(stagingSelect).eq('guest_id', guest.data.id)
-    .eq('platform', 'restnest_staging').order('check_in_date', { ascending: false }).limit(50)
-  if (error) throw error
-  return ((data || []) as unknown as StagingBookingRow[]).map(stagingReservation)
+  const bookings: GuestReservation[] = []
+  const batchSize = 100
+  for (let offset = 0; ; offset += batchSize) {
+    const { data, error } = await db.from('bookings').select(stagingSelect).eq('guest_id', guest.data.id)
+      .eq('platform', 'restnest_staging').order('created_at', { ascending: false }).order('id')
+      .range(offset, offset + batchSize - 1)
+    if (error) throw error
+    const rows = (data ?? []) as unknown as StagingBookingRow[]
+    for (const row of rows) bookings.push(stagingReservation(row))
+    if (rows.length < batchSize) return bookings
+  }
 }
 
 export async function hostawayAccessToken(): Promise<string> {

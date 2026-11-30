@@ -10,9 +10,9 @@ export interface PortalBookingRow {
   platform: string; paymentMethod?: string; notes: string; deposit: number; depositPaid: boolean;
 }
 
-export function PortalBookingDialog({ booking, preview, transferPending, onClose, onSave, onResolveTransfer }: {
+export function PortalBookingDialog({ booking, preview, transferPending, onClose, onSave, onRequestTransferResolution }: {
   booking: PortalBookingRow; preview: boolean; transferPending: boolean; onClose: () => void;
-  onResolveTransfer: (resolution: 'received' | 'cancelled') => Promise<void>;
+  onRequestTransferResolution: (resolution: 'received' | 'cancelled') => void;
   onSave: (values: Partial<Booking>) => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -26,15 +26,6 @@ export function PortalBookingDialog({ booking, preview, transferPending, onClose
     return () => { element?.close(); focused?.focus(); };
   }, []);
   const field = 'mt-2 w-full rounded-lg border border-gray-300 bg-white p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#667085]';
-  async function resolveTransfer(resolution: 'received' | 'cancelled') {
-    const prompt = resolution === 'received' ? 'Mark this staging e-transfer as received?' : 'Cancel this staging e-transfer and booking?';
-    if (busy || !window.confirm(prompt)) return;
-    setBusy(true); setError('');
-    try { await onResolveTransfer(resolution); }
-    catch { setError('Could not update the e-transfer. Check the booking before retrying.'); }
-    finally { setBusy(false); }
-  }
-
   async function save(event: FormEvent) {
     event.preventDefault(); setError('');
     if (transferPending) return;
@@ -67,8 +58,8 @@ export function PortalBookingDialog({ booking, preview, transferPending, onClose
       <p className="flex gap-2 rounded-lg bg-[#f3f4f6] p-3 text-xs leading-6 text-gray-600"><CalendarDays size={18} className="shrink-0 mt-1" />{preview ? 'Changes affect this preview only.' : 'Updates are saved to the booking record.'} Guest identity is managed in the guest directory.</p>
       {error ? <p role="alert" className="mt-4 text-sm text-red-700">{error}</p> : null}
       {transferPending ? <div className="mt-6 flex flex-wrap gap-3">
-        <button type="button" disabled={busy} className="rounded-lg bg-[#344054] px-5 py-3 text-sm font-semibold text-white" onClick={() => void resolveTransfer('received')}>Confirm e-transfer</button>
-        <button type="button" disabled={busy} className="rounded-lg border border-gray-300 px-4 py-3 text-sm" onClick={() => void resolveTransfer('cancelled')}>Cancel transfer</button>
+        <button type="button" disabled={busy} className="rounded-lg bg-[#344054] px-5 py-3 text-sm font-semibold text-white" onClick={() => onRequestTransferResolution('received')}>Confirm e-transfer</button>
+        <button type="button" disabled={busy} className="rounded-lg border border-gray-300 px-4 py-3 text-sm" onClick={() => onRequestTransferResolution('cancelled')}>Cancel transfer</button>
       </div> : <footer className="mt-6 flex justify-end gap-3"><button type="button" disabled={busy} onClick={onClose} className="rounded-lg border border-gray-300 px-4 py-3 text-sm">Cancel</button><button disabled={busy} className="rounded-lg bg-[#344054] px-5 py-3 text-sm font-semibold text-white">{busy ? 'Saving…' : 'Save booking'}</button></footer>}
     </form>
   </dialog>;

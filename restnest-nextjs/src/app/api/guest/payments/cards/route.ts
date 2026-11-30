@@ -10,7 +10,7 @@ async function cards(request: NextRequest) {
   const origin = checkoutOrigin()
   const settings = stripeSettings()
   if (!origin || !settings || request.headers.get('host') !== new URL(origin).host) return respond({ error: 'Card management is unavailable.' }, 404)
-  if (request.method === 'POST' && request.headers.get('origin') !== origin) return respond({ error: 'Invalid origin.' }, 403)
+  if (request.method !== 'GET' && request.headers.get('origin') !== origin) return respond({ error: 'Invalid origin.' }, 403)
   try {
     const guest = await guestSession(request)
     if (!guest) return respond({ error: 'Sign in to manage cards.' }, 401)
@@ -20,7 +20,29 @@ async function cards(request: NextRequest) {
     if (request.method === 'GET') {
       if (!customer) return respond({ cards: [] })
       const result = await stripe.paymentMethods.list({ customer: customer.id, type: 'card', limit: 100 })
-      return respond({ cards: result.data.map(item => ({ id: item.id, brand: item.card?.brand ?? 'Card', last4: item.card?.last4 ?? '' })) })
+      return respond({ cards: result.data.flatMap(({ id, card }) => card ? [{
+        id, brand: card.brand, last4: card.last4, expiryMonth: card.exp_month, expiryYear: card.exp_year,
+      }] : []) })
+    }
+    if (request.method === 'DELETE') {
+      const body = await request.json().catch(() => null)
+      const cardId = body?.cardId
+      if (typeof cardId !== 'string' || !/^pm_[a-zA-Z0-9]{1,128}$/.test(cardId)) return respond({ error: 'Invalid card.' }, 400)
+      if (!customer) return respond({ error: 'This saved card could not be found.' }, 404)
+
+      try {
+        const card = await stripe.customers.retrievePaymentMethod(customer.id, cardId)
+        if (card.type !== 'card' || card.customer !== customer.id || card.livemode) {
+          return respond({ error: 'This saved card could not be found.' }, 404)
+        }
+        await stripe.paymentMethods.detach(card.id)
+      } catch (error) {
+        if (typeof error === 'object' && error !== null && 'statusCode' in error && error.statusCode === 404) {
+          return respond({ error: 'This saved card could not be found.' }, 404)
+        }
+        throw error
+      }
+      return respond({ removed: true })
     }
     const customerId = customer?.id ?? (await stripe.customers.create({
       email: guest.email, metadata: { restnest_scope: origin },
@@ -37,4 +59,4 @@ async function cards(request: NextRequest) {
   }
 }
 
-export { cards as GET, cards as POST }
+export { cards as GET, cards as POST, cards as DELETE }
