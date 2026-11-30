@@ -81,3 +81,32 @@ migration inside `BEGIN`, run
 This checks awards, reversals, repeated re-awards, account isolation and redeemed
 points against PostgreSQL without persisting fixture accounts or replacing the
 deployed function.
+
+## Staging checkout and e-transfer
+
+Apply `supabase/migrations/20261130010000_staging_etransfer.sql` to the
+staging database that owns `bookings` and `staging_checkout_attempts`.
+Checkout rewards require that database to also own the guest rewards wallet.
+Deploy the Guest site and Admin Dashboard together after applying the SQL.
+
+- In checkout, a returning guest can verify the email used for this booking
+  and see the reward balance. Points can reduce the staging e-transfer amount
+  in increments of 100, up to 10% of eligible accommodation after discounts.
+- The checkout shows the recipient, reference, and amount. Leave the transfer
+  unsent in staging. The booking stays tentative while the points are reserved.
+- In the Admin Dashboard, open Guest Portal > Bookings > booking details.
+  Confirm receipt to mark the booking paid and redeem the points, or cancel
+  the transfer to release the points. Keep unresolved transfers in this queue
+  until an administrator confirms or cancels them.
+- In Guest Portal > Payments, add a card via Stripe Sandbox. Only a signed-in
+  guest using the same email can use saved cards in a new Stripe checkout.
+- Test account isolation, repeated confirmation, cancel/release, payment
+  status and totals in the guest portal, and the existing Stripe checkout.
+- Hostaway remains read-only for staging checkout. Before launch, validate
+  the approved Hostaway flow for recording an actual received offline payment,
+  duplicate protection, payment status and currency reconciliation. Staging
+  checkout points currently apply to e-transfer.
+
+Optional paid add-ons are configured in Hostaway under Listings > Edit >
+Price & Fees > Add Upsell. Guest Portal purchases for those add-ons are managed
+through Hostaway. RestNest concierge services are configured in Services.

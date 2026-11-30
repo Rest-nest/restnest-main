@@ -7,7 +7,7 @@ import { checkoutRequest } from '@/lib/checkout/client'
 import { publicAttempt } from '@/lib/checkout/domain'
 
 type PublicAttempt = ReturnType<typeof publicAttempt>
-type SetupResponse = { clientSecret: string; publishableKey: string; attempt: PublicAttempt }
+type SetupResponse = { clientSecret: string; customerSessionClientSecret?: string; publishableKey: string; attempt: PublicAttempt }
 
 function PaymentForm({ attempt, onAttempt }: { attempt: PublicAttempt; onAttempt: (next: PublicAttempt) => void }) {
   const stripe = useStripe()
@@ -85,6 +85,7 @@ export default function StripeTestPayment({ attempt, onAttempt }: { attempt: Pub
   const stripePromise = useMemo(() => setup ? loadStripe(setup.publishableKey) : null, [setup])
   const options = useMemo<StripeElementsOptions | undefined>(() => setup ? ({
     clientSecret: setup.clientSecret,
+    customerSessionClientSecret: setup.customerSessionClientSecret,
     appearance: {
       theme: 'stripe',
       variables: {

@@ -57,7 +57,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState({ title: '', description: '', category: 'Concierge', price: '', area: '' });
   const [responses, setResponses] = useState<Record<string, string>>({});
-  const { bookings, loading, error: bookingsError, updateBooking } = useBookings();
+  const { bookings, loading, error: bookingsError, updateBooking, refetch } = useBookings();
   const enabled = import.meta.env.VITE_ENABLE_GUEST_PORTAL_OPERATIONS === 'true';
 
   useEffect(() => {
@@ -85,7 +85,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   }, [demo, enabled]);
 
   const rows: PortalBookingRow[] = demo ? [...demoBookings.map(item => ({ id: item.number, guestId: 'demo-alexandra', number: item.number, guest: item.guestName, email: 'alex.chen@example.com', home: item.listingName, start: item.checkIn, end: item.checkOut, adults: item.guests, children: 0, payment: (item.balance ? 'partial' : 'paid') as Booking['payment_status'], status: 'confirmed' as Booking['status'], platform: 'direct', notes: '', deposit: item.total - item.balance, depositPaid: true, currency: 'CAD', total: item.total, ...previewEdits[item.number] })), ...additionalPreviewBookings.map(item => ({ ...item, ...previewEdits[item.id] }))]
-    : bookings.map(item => ({ id: item.id, guestId: item.guest_id, number: item.confirmation_code || item.id, guest: `${item.guest?.first_name ?? ''} ${item.guest?.last_name ?? ''}`.trim() || 'Guest', email: item.guest?.email ?? '', home: item.booking_property_title || item.property?.title || 'Property', start: item.check_in_date, end: item.check_out_date, adults: item.guests_adults, children: item.guests_children, payment: item.payment_status, status: item.is_cancelled ? 'cancelled' : item.status, platform: item.platform ?? '', notes: item.special_requests ?? '', deposit: item.deposit_amount ?? 0, depositPaid: item.deposit_paid, currency: item.currency, total: item.total_price ?? 0 }));
+    : bookings.map(item => ({ id: item.id, guestId: item.guest_id, number: item.confirmation_code || item.id, guest: `${item.guest?.first_name ?? ''} ${item.guest?.last_name ?? ''}`.trim() || 'Guest', email: item.guest?.email ?? '', home: item.booking_property_title || item.property?.title || 'Property', start: item.check_in_date, end: item.check_out_date, adults: item.guests_adults, children: item.guests_children, payment: item.payment_status, status: item.is_cancelled ? 'cancelled' : item.status, platform: item.platform ?? '', notes: item.special_requests ?? '', paymentMethod: item.payment_method, deposit: item.deposit_amount ?? 0, depositPaid: item.deposit_paid, currency: item.currency, total: item.total_price ?? 0 }));
   const guestGroups = new Map<string, PortalGuestProfile>();
   for (const row of rows) {
     const id = row.guestId ? `guest:${row.guestId}` : `booking:${row.id}`;
@@ -103,6 +103,17 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     page === 1 || page === guestPageCount || Math.abs(page - currentGuestPage) <= 1,
   );
   const selectedGuest = selectedGuestId ? guestGroups.get(selectedGuestId) : null;
+  async function resolveTransfer(resolution: 'received' | 'cancelled') {
+    if (demo || !selectedBooking) return;
+    const { error } = await supabase.rpc('resolve_staging_etransfer', {
+      target_booking: selectedBooking.id, resolution,
+    });
+    if (error) throw error;
+    await refetch();
+    setSelectedBooking(null);
+    setNotice(resolution === 'received' ? 'Staging e-transfer marked received.' : 'Staging e-transfer cancelled.');
+  }
+
   async function saveSelectedBooking(values: Partial<Booking>) {
     if (!selectedBooking) return;
     if (!demo) await updateBooking(selectedBooking.id, values);
@@ -274,6 +285,6 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     </section> : null}
     {section === 'Settings' ? <GuestPortalSettings preview={demo} /> : null}
     {selectedGuest ? <PortalGuestDialog key={selectedGuest.id} guest={selectedGuest} onClose={() => setSelectedGuestId(null)} onOpenBooking={booking => { setSelectedGuestId(null); setSelectedBooking(booking); }} onOpenRewards={() => { setSelectedGuestId(null); onSectionChange('Rewards'); }} /> : null}
-    {selectedBooking ? <PortalBookingDialog key={selectedBooking.id} booking={selectedBooking} preview={demo} onClose={() => setSelectedBooking(null)} onSave={saveSelectedBooking} /> : null}
+    {selectedBooking ? <PortalBookingDialog key={selectedBooking.id} booking={selectedBooking} preview={demo} onClose={() => setSelectedBooking(null)} onSave={saveSelectedBooking} onResolveTransfer={resolveTransfer} /> : null}
   </div>;
 }

@@ -430,12 +430,12 @@ export async function getListingGuestGuide(listingId: number): Promise<HostawayL
 
 export async function getGuestCharges(reservationId: string): Promise<GuestCharge[]> {
   if (isStagingReference(reservationId)) {
-    const { data } = await guestGuideStore().from('bookings').select('total_price,currency,payment_status,payment_date')
+    const { data } = await guestGuideStore().from('bookings').select('total_price,currency,payment_status,payment_date,payment_method')
       .eq('confirmation_code', reservationId).maybeSingle()
     if (!data || data.payment_status !== 'paid') return []
-    return [{ id: 1, reservationId, type: 'charge', title: 'RestNest staging payment', currency: data.currency || 'CAD',
+    return [{ id: 1, reservationId, type: 'charge', title: data.payment_method === 'etransfer' ? 'Staging e-transfer' : 'RestNest staging payment', currency: data.currency || 'CAD',
       paymentMethod: 'Staging simulation', amount: Number(data.total_price || 0), capturedAmount: Number(data.total_price || 0),
-      status: 'successful', chargeDate: data.payment_date ?? null, paymentProvider: 'staging' }]
+      status: 'successful', chargeDate: data.payment_date ?? null, paymentProvider: data.payment_method === 'etransfer' ? 'Interac e-transfer' : 'staging' }]
   }
   if (!/^[1-9]\d{0,11}$/.test(reservationId)) return []
   const charges = await hostawayGet<GuestCharge[]>(`guestPayments/charges?reservationIds=${encodeURIComponent(reservationId)}&limit=500`)

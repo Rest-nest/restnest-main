@@ -13,6 +13,13 @@ export function checkoutMode(env: Record<string, string | undefined> = process.e
   } catch { return 'disabled' }
 }
 
+export function checkoutRewardsShareDatabase(env: Record<string, string | undefined> = process.env) {
+  const guestUrl = env.GUEST_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL
+  const guideUrl = env.GUEST_GUIDE_SUPABASE_URL
+  if (!guestUrl || !guideUrl) return false
+  try { return new URL(guestUrl).origin === new URL(guideUrl).origin } catch { return false }
+}
+
 export function checkoutOrigin(env: Record<string, string | undefined> = process.env) {
   return checkoutMode(env) === 'staging' ? new URL(env.CHECKOUT_ORIGIN!).origin : null
 }

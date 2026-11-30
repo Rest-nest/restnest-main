@@ -6,11 +6,12 @@ import Image from '@/components/OptimizedImage'
 import { usePathname } from 'next/navigation'
 
 interface HeaderProps {
+  enableGuestSignIn?: boolean
   transparent?: boolean
   disableMegaMenus?: boolean
 }
 
-function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
+function Header({ transparent = false, disableMegaMenus = true, enableGuestSignIn = false }: HeaderProps) {
   const [isScrolled, setIsScrolled] = useState(false)
   const pathname = usePathname()
 
@@ -127,6 +128,8 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
           >
             Book Your Stay
           </Link>
+          {enableGuestSignIn && pathname !== '/guest' ? <Link href="/guest" prefetch={false}
+            className={`whitespace-nowrap text-sm font-semibold ${linkClasses('/guest')}`}>Guest sign in</Link> : null}
           <div id="guest-account-slot" />
         </div>
 
@@ -153,6 +156,7 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
 }
 
 export default memo(Header, (prevProps, nextProps) => {
-  return prevProps.transparent === nextProps.transparent &&
+  return prevProps.enableGuestSignIn === nextProps.enableGuestSignIn &&
+         prevProps.transparent === nextProps.transparent &&
          prevProps.disableMegaMenus === nextProps.disableMegaMenus
 })

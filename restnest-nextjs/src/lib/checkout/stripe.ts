@@ -29,6 +29,14 @@ export function stripeClient(settings = requireStripeSettings()) {
   return new Stripe(settings.secretKey)
 }
 
+export async function findStagingStripeCustomer(stripe: Stripe, email: string, origin: string) {
+  const customers = stripe.customers.list({ email, limit: 100 })
+  for await (const customer of customers) {
+    if (customer.metadata.restnest_scope === origin) return customer
+  }
+  return null
+}
+
 export function applyPaymentIntent(attempt: Attempt, intent: Stripe.PaymentIntent) {
   if (intent.id !== attempt.stripePaymentIntentId || intent.amount !== attempt.quote.totalCents
     || intent.currency.toUpperCase() !== attempt.quote.currency) {

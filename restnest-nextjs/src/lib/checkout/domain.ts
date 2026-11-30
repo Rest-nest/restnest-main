@@ -12,7 +12,7 @@ export type QuoteComponent = { title: string; cents: number; kind: QuoteComponen
 export type Quote = Selection & { title: string; nights: number; currency: 'CAD'; totalCents: number; components: QuoteComponent[] }
 export type Outcome = 'success' | 'decline' | 'authentication' | 'timeout' | 'unavailable' | 'price-change'
 export type State = 'quoted' | 'ready' | 'requires_action' | 'pending' | 'paid' | 'failed'
-export type Attempt = { id: string; owner: string; fingerprint: string; quote: Quote; guest: GuestContact; property: MockProperty; createdAt: number; expiresAt: number; state: State; operationKey?: string; outcome?: Outcome; mockReservationId?: string; message?: string; paymentProvider?: 'simulation' | 'stripe_test'; stripePaymentIntentId?: string; stripePaymentStatus?: string; stripeLastEventId?: string }
+export type Attempt = { id: string; owner: string; fingerprint: string; quote: Quote; guest: GuestContact; property: MockProperty; createdAt: number; expiresAt: number; state: State; operationKey?: string; outcome?: Outcome; mockReservationId?: string; message?: string; paymentProvider?: 'simulation' | 'stripe_test' | 'etransfer'; stripePaymentIntentId?: string; stripePaymentStatus?: string; stripeLastEventId?: string }
 
 export const DEMO_PROPERTY: MockProperty = { id: 'mock-coastal-retreat', title: 'Coastal Retreat · fictional test property', nightlyRate: 400, maxGuests: 8, coverImageUrl: '/hero.avif' }
 export const RETENTION_MS = 24 * 60 * 60000

@@ -49,7 +49,7 @@ export class CheckoutService {
     if (!/^[a-f0-9]{64}$/.test(id)) throw new CheckoutError('Checkout not found.', 404)
     const restored = this.lifecycle ? await this.lifecycle.load(id, owner) : null
     return this.store.transaction(async data => {
-      if (!data.attempts[id] && restored) data.attempts[id] = restored
+      if (restored) data.attempts[id] = restored
       const attempt = owned(data.attempts[id], owner, this.clock())
       if (action === 'setup') prepare(attempt, this.clock())
       if (action === 'confirm') {

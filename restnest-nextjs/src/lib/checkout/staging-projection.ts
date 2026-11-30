@@ -73,6 +73,8 @@ async function ensureBooking(attempt: Attempt) {
     special_requests: details,
   }
   const existing = await db.from('bookings').select('id').eq('confirmation_code', reference).maybeSingle()
+  if (existing.error) throw existing.error
+  if (existing.data?.id && attempt.state === 'quoted') return existing.data.id as string
   const bookingResult = existing.data?.id
     ? await db.from('bookings').update(booking).eq('id', existing.data.id).select('id').single()
     : await db.from('bookings').insert(booking).select('id').single()
@@ -95,6 +97,14 @@ export class StagingCheckoutProjection {
     return (data?.attempt as Attempt | undefined) ?? null
   }
 
+  async prepare(attempt: Attempt) {
+    const { data, error } = await guestGuideStore().from('staging_checkout_attempts')
+      .update({ state: attempt.state, attempt, updated_at: new Date().toISOString() })
+      .eq('id', attempt.id).eq('owner_hash', attempt.owner).eq('state', 'quoted').select('id').maybeSingle()
+    if (error) throw error
+    if (!data) throw new CheckoutError('This checkout has changed. Refresh its status before continuing.', 409)
+  }
+
   async save(attempt: Attempt) {
     const bookingId = await ensureBooking(attempt)
     const reference = attempt.mockReservationId || referenceFor(attempt.id)
@@ -112,7 +122,7 @@ export class StagingCheckoutProjection {
       expires_at: new Date(attempt.expiresAt).toISOString(),
       attempt,
       updated_at: new Date().toISOString(),
-    }, { onConflict: 'id' })
+    }, { onConflict: 'id', ignoreDuplicates: attempt.state === 'quoted' })
     if (error) throw error
     if (attempt.state === 'paid') {
       const { error: linkError } = await guestPortalStore().rpc('link_verified_guest_booking', {

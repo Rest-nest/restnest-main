@@ -3,9 +3,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { available } from './http'
 import { checkoutOrigin } from './config'
-import { CheckoutError, freshQuote, hash, owned, prepare, publicAttempt, type Attempt } from './domain'
+import { CheckoutError, freshQuote, hash, owned, publicAttempt, type Attempt } from './domain'
 import { StagingCheckoutProjection } from './staging-projection'
-import { applyPaymentIntent, requireStripeSettings, stripeClient } from './stripe'
+import { applyPaymentIntent, findStagingStripeCustomer, requireStripeSettings, stripeClient } from './stripe'
+import { guestSession } from '@/lib/guest-portal/security'
 
 const cookieName = 'restnest_mock_checkout'
 const responseHeaders = { 'Cache-Control': 'no-store', Pragma: 'no-cache' }
@@ -47,15 +48,18 @@ export async function createStripePaymentIntent(request: NextRequest) {
     const projection = new StagingCheckoutProjection()
     const attempt = owned(await projection.load(id, owner) ?? undefined, owner)
     freshQuote(attempt)
-    prepare(attempt)
-    if (attempt.state === 'paid' || attempt.state === 'failed') throw new CheckoutError('This checkout cannot accept another payment.', 409)
+    if (attempt.paymentProvider === 'etransfer' || !['ready', 'requires_action', 'pending'].includes(attempt.state)) throw new CheckoutError('This checkout cannot accept another payment.', 409)
     const settings = requireStripeSettings()
     const stripe = stripeClient(settings)
+    const guest = await guestSession(request)
+    const ownsGuestAccount = guest?.email === attempt.guest.email
     let intent: Stripe.PaymentIntent
     if (attempt.stripePaymentIntentId) {
       intent = await stripe.paymentIntents.retrieve(attempt.stripePaymentIntentId)
     } else {
+      const customer = ownsGuestAccount ? await findStagingStripeCustomer(stripe, attempt.guest.email, checkoutOrigin()!) : null
       intent = await stripe.paymentIntents.create({
+        customer: customer?.id,
         amount: attempt.quote.totalCents,
         currency: attempt.quote.currency.toLowerCase(),
         automatic_payment_methods: { enabled: true },
@@ -72,7 +76,15 @@ export async function createStripePaymentIntent(request: NextRequest) {
     }
     applyPaymentIntent(attempt, intent)
     await projection.save(attempt)
-    return NextResponse.json({ clientSecret: intent.client_secret, publishableKey: settings.publishableKey, attempt: publicAttempt(attempt) }, { headers: responseHeaders })
+    if (intent.customer && !ownsGuestAccount) throw new CheckoutError('Sign in with the booking email to use saved cards.', 403)
+    const customerSession = typeof intent.customer === 'string' ? await stripe.customerSessions.create({
+      customer: intent.customer,
+      components: { payment_element: { enabled: true, features: { payment_method_redisplay: 'enabled', payment_method_redisplay_limit: 10 } } },
+    }) : null
+    return NextResponse.json({
+      clientSecret: intent.client_secret, publishableKey: settings.publishableKey,
+      customerSessionClientSecret: customerSession?.client_secret, attempt: publicAttempt(attempt),
+    }, { headers: responseHeaders })
   } catch (error) { return jsonError(error) }
 }
 

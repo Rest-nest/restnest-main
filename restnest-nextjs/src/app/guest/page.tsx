@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { checkoutMode } from '@/lib/checkout/config'
 import GuestPortal from './GuestPortal'
 
 export const metadata: Metadata = {
@@ -7,7 +8,9 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 }
 
-export default async function GuestPage({ searchParams }: { searchParams: Promise<{ email?: string; reservation?: string }> }) {
-  const { email = '', reservation = '' } = await searchParams
-  return <GuestPortal initialEmail={email} initialReservation={reservation} />
+export default async function GuestPage({ searchParams }: { searchParams: Promise<{ email?: string; reservation?: string; returnTo?: string; view?: string }> }) {
+  const { email = '', reservation = '', returnTo, view } = await searchParams
+  const checkoutReturn = checkoutMode() === 'staging' && typeof returnTo === 'string'
+    && /^\/booking\/checkout\?property=[a-f0-9-]{36}$/i.test(returnTo) ? returnTo : undefined
+  return <GuestPortal initialEmail={email} initialReservation={reservation} returnTo={checkoutReturn} openPayments={view === 'payments'} />
 }

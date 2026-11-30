@@ -1,4 +1,5 @@
 import type { PaymentSummary } from './GuestPortal'
+import GuestSavedCards from './GuestSavedCards'
 import styles from './guest.module.css'
 
 const money = (value: number | null | undefined, currency: string) => value == null ? 'Unavailable' : new Intl.NumberFormat('en-CA', { style: 'currency', currency }).format(value)
@@ -25,6 +26,7 @@ export default function GuestPaymentsOverview({ payment, demo, onHelp }: { payme
           <button type="button" className={styles.signOut} onClick={onHelp}>Contact RestNest</button>
         </div>
       </article>
+      {!demo ? <GuestSavedCards /> : null}
     </div>
     <aside className={`${styles.paymentPanel} ${styles.paymentCost}`} aria-label="Cost of your stay"><p className={styles.eyebrow}>Your reservation</p><h3>Cost of your stay</h3>
       <dl>{payment.priceBreakdown?.length ? payment.priceBreakdown.map((item, index) => <div key={`${item.title}-${index}`}><dt>{item.title}</dt><dd>{money(item.amount, item.currency)}</dd></div>) : <div><dt>Reservation total</dt><dd>{money(payment.total, payment.currency)}</dd></div>}

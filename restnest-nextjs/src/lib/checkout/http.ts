@@ -2,12 +2,13 @@ import 'server-only'
 import { randomBytes } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { checkoutOrigin } from './config.ts'
-import { CheckoutError, hash } from './domain.ts'
+import { CheckoutError, hash, owned, prepare, publicAttempt } from './domain.ts'
 import { CheckoutService } from './service.ts'
 import { MockCheckoutStore } from './store.ts'
 import { checkoutProperty } from './property.ts'
 import { StagingCheckoutProjection } from './staging-projection'
 import { hostawayQuote } from './hostaway'
+import { stripeSettings } from './stripe'
 
 const cookie = 'restnest_mock_checkout'
 const headers = { 'Cache-Control': 'no-store', Pragma: 'no-cache' }
@@ -45,7 +46,28 @@ export async function checkoutHandler(request: NextRequest, action: 'quote' | 's
       try { body = JSON.parse(text) as Record<string, unknown> } catch { throw new CheckoutError('Invalid request.') }
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new CheckoutError('Invalid request.')
     }
-    const service = new CheckoutService(new MockCheckoutStore(), checkoutProperty, Date.now, new StagingCheckoutProjection(), hostawayQuote)
+    const projection = new StagingCheckoutProjection()
+    const owner = hash(session)
+    const id = String(action === 'status' ? request.nextUrl.searchParams.get('id') ?? '' : body.id ?? '')
+    if (action === 'setup' || action === 'status') {
+      if (!/^[a-f0-9]{64}$/.test(id)) throw new CheckoutError('Checkout not found.', 404)
+      const attempt = owned(await projection.load(id, owner) ?? undefined, owner)
+      if (action === 'setup' && attempt.state === 'quoted') {
+        prepare(attempt)
+        await projection.prepare(attempt)
+        return NextResponse.json(publicAttempt(attempt), { headers })
+      }
+      if (action === 'setup' || attempt.outcome !== 'timeout' || attempt.state !== 'pending') {
+        return NextResponse.json(publicAttempt(attempt), { headers })
+      }
+    }
+    if (action === 'confirm') {
+      if (stripeSettings()) throw new CheckoutError('Use the configured Stripe test payment or e-transfer.', 409)
+      if (!/^[a-f0-9]{64}$/.test(id)) throw new CheckoutError('Checkout not found.', 404)
+      const attempt = owned(await projection.load(id, owner) ?? undefined, owner)
+      if ((attempt.paymentProvider && attempt.paymentProvider !== 'simulation') || attempt.stripePaymentIntentId || attempt.state === 'quoted') throw new CheckoutError('Prepare a supported test payment method first.', 409)
+    }
+    const service = new CheckoutService(new MockCheckoutStore(), checkoutProperty, Date.now, projection, hostawayQuote)
     const result = action === 'quote' ? await service.quote(hash(session), body)
       : await service.update(hash(session), String(action === 'status' ? request.nextUrl.searchParams.get('id') ?? '' : body.id ?? ''), action, body)
     const response = NextResponse.json(result, { headers })

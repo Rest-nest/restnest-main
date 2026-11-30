@@ -104,14 +104,14 @@ function formatDate(value: string | null): string {
     : new Intl.DateTimeFormat('en-CA', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date)
 }
 
-export default function GuestPortal({ initialEmail = '', initialReservation = '' }: { initialEmail?: string; initialReservation?: string }) {
+export default function GuestPortal({ initialEmail = '', initialReservation = '', returnTo, openPayments }: { initialEmail?: string; initialReservation?: string; returnTo?: string; openPayments?: boolean }) {
   const sessionVersion = useRef(0)
   const guideRequest = useRef<{ version: number; promise: Promise<void> } | null>(null)
   const pageStart = useRef<HTMLElement>(null)
   const [step, setStep] = useState<'loading' | 'identify' | 'verify' | 'stay' | 'account' | 'demo'>('loading')
   const [email, setEmail] = useState(initialEmail)
   const [reservationNumber, setReservationNumber] = useState(initialReservation)
-  const [returningGuest, setReturningGuest] = useState(false)
+  const [returningGuest, setReturningGuest] = useState(Boolean(returnTo))
   const [code, setCode] = useState('')
   const [challengeId, setChallengeId] = useState('')
   const [stay, setStay] = useState<Stay | null>(null)
@@ -198,13 +198,14 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
       })
       .then((result) => {
         if (cancelled) return
-        if (result?.stay) { setStay(result.stay); setAccountName(result.stay.guestName); setActiveView('stay'); setStep('stay'); void loadAccountHistory(result.stay, historyResponse) }
+        if (result && returnTo) { window.location.assign(returnTo); return }
+        if (result?.stay) { setStay(result.stay); setAccountName(result.stay.guestName); setActiveView(openPayments ? 'payments' : 'stay'); setStep('stay'); void loadAccountHistory(result.stay, historyResponse) }
         else if (result?.account) { setAccountName(result.account.guestName); setActiveView('history'); setStep('account'); void loadAccountHistory(undefined, historyResponse) }
         else setStep('identify')
       })
       .catch(() => { if (!cancelled) setStep('identify') })
     return () => { cancelled = true }
-  }, [loadAccountHistory])
+  }, [loadAccountHistory, openPayments, returnTo])
 
   useEffect(() => {
     if (step !== 'stay' || !stay?.accessExpiresAt) return
@@ -265,6 +266,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
       })
       const result = await response.json() as { error?: string }
       if (!response.ok) throw new Error(result.error || 'Verification failed.')
+      if (returnTo) { window.location.assign(returnTo); return }
       sessionVersion.current += 1
       setGuide(null); setPayment(null); setBookings(null); setHistoryCursor(null); setArrivalAccess(null)
       const stayResponse = await fetch('/api/guest/stay', { cache: 'no-store' })
@@ -273,7 +275,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
         setStay(data.reservation)
         setAccountName(data.reservation.guestName)
         setStep('stay')
-        setActiveView('stay')
+        setActiveView(openPayments ? 'payments' : 'stay')
         void loadAccountHistory(data.reservation)
       } else if (stayResponse.status === 403) {
         const accountResponse = await fetch('/api/guest/account', { cache: 'no-store' })
