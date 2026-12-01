@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { dueNowCents } from '@/lib/checkout/payment-schedule'
-import type { publicAttempt } from '@/lib/checkout/domain'
+import type { CheckoutAddOnSelection, publicAttempt } from '@/lib/checkout/domain'
 import { checkoutRequest, initializeCheckout, forgetMissingAttempt, storageGet, storageSet, storageRemove } from '@/lib/checkout/client'
 import StripeTestPayment from '@/components/StripeTestPayment'
 
@@ -19,13 +19,21 @@ const displayDate = (value: string) => new Intl.DateTimeFormat('en-CA', { month:
 const testReference = (value?: string) => value ?? 'RN-STG-PENDING'
 
 const api = (action: string, body?: Record<string, unknown>) => checkoutRequest<Attempt>(action, body)
+const noAddOns: CheckoutAddOnSelection[] = []
+const repriceDelayMs = 200
+
+function sameAddOns(left: CheckoutAddOnSelection[], right: CheckoutAddOnSelection[]) {
+  return left.length === right.length && left.every(({ id, quantity }) =>
+    right.some(item => item.id === id && item.quantity === quantity))
+}
 
 export default function CheckoutPayment({ propertyId, propertyTitle, propertyImageUrl }: { propertyId: string; propertyTitle: string; propertyImageUrl: string | null }) {
   const [attempt, setAttempt] = useState<Attempt | null>(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const [addOnError, setAddOnError] = useState('')
-  const [updatingAddOns, setUpdatingAddOns] = useState(false)
+  const [draftAddOns, setDraftAddOns] = useState<CheckoutAddOnSelection[] | null>(null)
+  const [repricing, setRepricing] = useState(false)
   const [rewards, setRewards] = useState<CheckoutRewards | null>(null)
   const [points, setPoints] = useState('')
   const [savedId, setSavedId] = useState<string | null>(null)
@@ -88,7 +96,44 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
 
   const rewardQuoteId = attempt?.state === 'quoted' ? attempt.id : null
   const quoteRevision = attempt?.quote.revision
-  const selectedAddOns = attempt?.quote.selectedAddOns ?? []
+  const confirmedAddOns = attempt?.quote.selectedAddOns ?? noAddOns
+  const selectedAddOns = draftAddOns ?? confirmedAddOns
+  const addOnsChanged = !sameAddOns(selectedAddOns, confirmedAddOns)
+  const updatingAddOns = addOnsChanged || repricing
+
+  useEffect(() => {
+    if (busy || repricing || !addOnsChanged || attempt?.state !== 'quoted') return
+
+    const timer = window.setTimeout(async () => {
+      setRepricing(true)
+      try {
+        const next = await api('reprice', { id: attempt.id, quoteRevision, addOns: selectedAddOns })
+        setAttempt(next)
+        setDraftAddOns(current => current && sameAddOns(current, next.quote.selectedAddOns ?? noAddOns) ? null : current)
+      } catch (reason) {
+        const message = reason instanceof Error ? reason.message : 'Could not update your extras. Please try again.'
+        // The server may have saved the new quote even if its response never arrived.
+        try {
+          const current = await api(`status?id=${encodeURIComponent(attempt.id)}`)
+          setAttempt(current)
+          setAddOnError(message)
+        } catch (statusError) {
+          setAttempt(null)
+          setError('Could not verify your updated quote. Check its status to continue.')
+          if (forgetMissingAttempt(statusError)) {
+            storageRemove(referenceKey)
+            setSavedId(null)
+          }
+        }
+        setDraftAddOns(null)
+      } finally {
+        setRepricing(false)
+      }
+    }, repriceDelayMs)
+
+    return () => window.clearTimeout(timer)
+  }, [addOnsChanged, attempt, busy, quoteRevision, referenceKey, repricing, selectedAddOns])
+
   useEffect(() => {
     if (!rewardQuoteId) return
     let active = true
@@ -102,32 +147,33 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
     || pointsValue % 100 !== 0 || rewards?.status !== 'available' || pointsValue > rewards.maxPoints)
 
   async function run(action: string, body?: Record<string, unknown>) {
-    if (busy) return
+    if (busy || updatingAddOns) return
     setBusy(true)
     setError('')
     setAddOnError('')
-    const repricing = action === 'reprice'
-    setUpdatingAddOns(repricing)
     try {
       if (action === 'quote') await initializeCheckout()
       const next = await api(action, body)
       setAttempt(next)
+      setDraftAddOns(null)
       setSavedId(next.id)
       storageSet(referenceKey, next.id)
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : 'Please try again.'
-      if (repricing) setAddOnError(message)
-      else setError(message)
+      setError(message)
       if (forgetMissingAttempt(reason)) { storageRemove(referenceKey); setSavedId(null); setAttempt(null) }
     }
-    finally { setBusy(false); setUpdatingAddOns(false) }
+    finally { setBusy(false) }
   }
 
   function changeAddOn(id: number, quantity: number) {
-    if (!attempt || busy) return
-    const addOns = selectedAddOns.filter(selected => selected.id !== id)
-    if (quantity > 0) addOns.push({ id, quantity })
-    void run('reprice', { id: attempt.id, quoteRevision, addOns })
+    if (attempt?.state !== 'quoted' || busy) return
+    setAddOnError('')
+    setDraftAddOns(current => {
+      const addOns = (current ?? confirmedAddOns).filter(selected => selected.id !== id)
+      if (quantity > 0) addOns.push({ id, quantity })
+      return addOns
+    })
   }
 
   function startOver() {
@@ -227,8 +273,8 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
               </> : null}
             </div> : rewards?.status === 'different_email' ? <p className="text-sm">Use the same email for your account and this booking to redeem points.</p> : null}
             <div className="flex flex-wrap gap-3">
-              <button className={button} disabled={busy || points !== ''} onClick={() => void run('setup', { id: attempt.id, quoteRevision })}>Continue to card payment</button>
-              <button className="min-h-12 border border-gold px-5 text-sm font-semibold text-dark hover:bg-gold/10 disabled:opacity-50" disabled={busy || invalidPoints} onClick={() => void run('etransfer', { id: attempt.id, quoteRevision, points: pointsValue })}>Choose e-transfer</button>
+              <button className={button} disabled={busy || updatingAddOns || points !== ''} onClick={() => void run('setup', { id: attempt.id, quoteRevision })}>Continue to card payment</button>
+              <button className="min-h-12 border border-gold px-5 text-sm font-semibold text-dark hover:bg-gold/10 disabled:opacity-50" disabled={busy || updatingAddOns || invalidPoints} onClick={() => void run('etransfer', { id: attempt.id, quoteRevision, points: pointsValue })}>Choose e-transfer</button>
             </div>
             {!rewards || rewards.status === 'sign_in' ? <Link href={guestSignIn} className="inline-block text-sm underline underline-offset-4">Returning guest? Sign in</Link> : null}</div> : null}
           {attempt.paymentProvider === 'etransfer' && attempt.state === 'pending' ? <div className="mt-6 space-y-4 border border-gold/25 bg-gold/5 p-5 text-sm">
