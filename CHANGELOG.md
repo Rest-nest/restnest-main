@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-01 — D1 auth and read API phase 1 (staging only)
+
+- Implemented first-party Worker auth: PBKDF2 password hashing, D1 sessions, login/logout/me, rate limiting, admin-role lookup and role-aware responses.
+- Added migration `0002_auth_and_sessions.sql` with `user_credentials`, `auth_sessions` and `rate_limits`; applied locally and to staging D1.
+- Added read APIs for properties (list/detail), experiences, blog posts, locations, amenities and tenant content.
+- Added 3 auth unit tests; Worker suite now 8/8. Typecheck and bundle dry-run pass.
+- Verified login, session lookup and property reads locally with `wrangler dev`. No Worker deployment or production change.
+
 ## 2026-12-01 — D1 application rewrite plan (plan only; no implementation)
 
 - Added ADR-008 and `docs/database/D1_APPLICATION_REWRITE.md`: proposed single Cloudflare Worker API, first-party auth, R2 storage, server-side authorization, realtime replacement, function/trigger migration, JSON handling, API migration order and verification plan.

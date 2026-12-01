@@ -172,6 +172,16 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 - [ ] ADR-008 approval required before implementation.
 - [ ] No application code, Cloudflare resource, deployment or production change has been made for this phase.
 
+### 2.10 D1 auth and read API phase 1 (started 2026-12-01)
+
+- [x] ADR-008 accepted for staging implementation.
+- [x] Migration `0002_auth_and_sessions.sql` applied locally and to staging D1.
+- [x] Worker auth: login, logout, session lookup, password verification, rate limiting and admin-role lookup.
+- [x] Worker read APIs: properties list/detail, experiences, blog posts, locations, amenities and tenant content.
+- [x] 3 auth unit tests added; Worker suite 8/8 pass; typecheck and bundle dry-run pass.
+- [x] Auth and read paths verified locally with `wrangler dev`.
+- [ ] Admin/write APIs, storage migration, realtime replacement, functional parity and production cutover remain.
+
 ## 3. Master checklist by roadmap phase
 
 ### Phase 0 â€” Access, inventory and baseline

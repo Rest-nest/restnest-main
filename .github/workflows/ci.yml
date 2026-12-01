@@ -89,8 +89,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Generator unit tests
-        run: node --test scripts/generate-sqlite.test.mjs
+      - name: Worker unit tests
+        run: node --test scripts/*.test.mjs
       - name: Typecheck
         run: npx --yes --package typescript@5.9.3 tsc --noEmit -p tsconfig.json
       - name: Wrangler bundle dry-run (no deployment)

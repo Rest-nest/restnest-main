@@ -1,13 +1,31 @@
 import { createD1Adapter } from './adapter'
 import { PUBLIC_TABLES } from './tables'
+import {
+  clearSessionCookie,
+  createSessionToken,
+  parseCookies,
+  sessionCookie,
+  sessionExpiryIso,
+  sessionTtlSeconds,
+  sha256Hex,
+  verifyPassword,
+} from './auth'
+
+interface RouteContext {
+  request: Request
+  env: Env
+  url: URL
+  db: ReturnType<typeof createD1Adapter>
+}
 
 function corsHeaders(request: Request, env: Env): HeadersInit {
   const origin = request.headers.get('Origin')
   if (!env.ALLOWED_ORIGIN || !origin || origin !== env.ALLOWED_ORIGIN) return {}
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, X-CSRF-Token',
+    'Access-Control-Allow-Credentials': 'true',
     Vary: 'Origin',
   }
 }
@@ -25,51 +43,257 @@ function boundedInt(value: string | null, fallback: number, min: number, max: nu
   return Math.min(max, Math.max(min, parsed))
 }
 
+function isSecure(request: Request): boolean {
+  return request.url.startsWith('https://')
+}
+
+function nowIso(): string {
+  return new Date().toISOString()
+}
+
+function safeUser(row: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: row.id,
+    email: row.email,
+    role: row.role,
+    raw_app_meta_data: row.raw_app_meta_data,
+    raw_user_meta_data: row.raw_user_meta_data,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    last_sign_in_at: row.last_sign_in_at,
+  }
+}
+
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const value = await request.json()
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return value as Record<string, unknown>
+    }
+  } catch {
+    // Fall through to the validation error below.
+  }
+  throw new Error('invalid_json')
+}
+
+async function checkRateLimit(
+  db: ReturnType<typeof createD1Adapter>,
+  key: string,
+  max: number,
+  windowSeconds: number,
+): Promise<boolean> {
+  const now = new Date()
+  const row = await db.first<{ count: number; expires_at: string }>(
+    'SELECT count, expires_at FROM rate_limits WHERE key = ?',
+    [key],
+  )
+  if (!row || new Date(row.expires_at) <= now) {
+    await db.run(
+      `INSERT INTO rate_limits (key, count, window_start, expires_at)
+       VALUES (?, 1, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET count = 1, window_start = excluded.window_start, expires_at = excluded.expires_at`,
+      [key, now.toISOString(), new Date(now.getTime() + windowSeconds * 1000).toISOString()],
+    )
+    return true
+  }
+  if (row.count >= max) return false
+  await db.run('UPDATE rate_limits SET count = count + 1 WHERE key = ?', [key])
+  return true
+}
+
+async function getSessionUser(
+  db: ReturnType<typeof createD1Adapter>,
+  request: Request,
+): Promise<Record<string, unknown> | null> {
+  const token = (parseCookies(request.headers.get('Cookie')) as Record<string, string>).restnest_session
+  if (!token) return null
+  const tokenHash = await sha256Hex(token)
+  const row = await db.first<Record<string, unknown>>(
+    `SELECT s.id AS session_id, s.expires_at, s.revoked_at, u.id, u.email, u.role,
+            u.raw_app_meta_data, u.raw_user_meta_data, u.created_at, u.updated_at, u.last_sign_in_at
+     FROM auth_sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ?
+     LIMIT 1`,
+    [tokenHash],
+  )
+  if (!row || row.revoked_at || new Date(String(row.expires_at)) <= new Date()) return null
+  await db.run('UPDATE auth_sessions SET last_seen_at = ? WHERE id = ?', [nowIso(), row.session_id])
+  return safeUser(row)
+}
+
+async function isAdmin(db: ReturnType<typeof createD1Adapter>, userId: unknown): Promise<boolean> {
+  const row = await db.first<{ one: number }>(
+    'SELECT 1 AS one FROM admin_user_roles WHERE user_id = ? LIMIT 1',
+    [userId],
+  )
+  return Boolean(row)
+}
+
+async function handleLogin(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const ip = context.request.headers.get('CF-Connecting-IP') || context.request.headers.get('X-Forwarded-For') || 'unknown'
+  const ipHash = await sha256Hex(ip)
+  const allowed = await checkRateLimit(context.db, `login:ip:${ipHash}`, 20, 15 * 60)
+  if (!allowed) return json({ error: 'rate_limited' }, 429, headers)
+
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+  const password = typeof body.password === 'string' ? body.password : ''
+  if (!email || !password) return json({ error: 'email_and_password_required' }, 400, headers)
+
+  const emailAllowed = await checkRateLimit(context.db, `login:email:${await sha256Hex(email)}`, 5, 15 * 60)
+  if (!emailAllowed) return json({ error: 'rate_limited' }, 429, headers)
+
+  const user = await context.db.first<Record<string, unknown>>(
+    'SELECT id, email, role, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, last_sign_in_at FROM users WHERE lower(email) = ? LIMIT 1',
+    [email],
+  )
+  const credential = user
+    ? await context.db.first<{ password_hash: string; failed_attempts: number; locked_until: string | null }>(
+        'SELECT password_hash, failed_attempts, locked_until FROM user_credentials WHERE user_id = ?',
+        [user.id],
+      )
+    : null
+
+  if (!user || !credential) {
+    return json({ error: 'invalid_credentials' }, 401, headers)
+  }
+  const valid = await verifyPassword(password, credential.password_hash)
+  if (!valid) {
+    await context.db.run(
+      'UPDATE user_credentials SET failed_attempts = failed_attempts + 1, updated_at = ? WHERE user_id = ?',
+      [nowIso(), user.id],
+    )
+    return json({ error: 'invalid_credentials' }, 401, headers)
+  }
+
+  if (credential?.locked_until && new Date(credential.locked_until) > new Date()) {
+    return json({ error: 'account_locked' }, 423, headers)
+  }
+
+  await context.db.run(
+    'UPDATE user_credentials SET failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE user_id = ?',
+    [nowIso(), user.id],
+  )
+  await context.db.run('UPDATE users SET last_sign_in_at = ? WHERE id = ?', [nowIso(), user.id])
+
+  const token = createSessionToken()
+  const tokenHash = await sha256Hex(token)
+  await context.db.run(
+    `INSERT INTO auth_sessions (id, user_id, token_hash, created_at, expires_at, last_seen_at, ip_hash, user_agent)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [crypto.randomUUID(), user.id, tokenHash, nowIso(), sessionExpiryIso(), nowIso(), ipHash, context.request.headers.get('User-Agent')],
+  )
+
+  const secure = isSecure(context.request)
+  const response = json({ user: safeUser(user) }, 200, headers)
+  response.headers.append('Set-Cookie', sessionCookie(token, sessionTtlSeconds(), secure))
+  return response
+}
+
+async function handleLogout(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const token = (parseCookies(context.request.headers.get('Cookie')) as Record<string, string>).restnest_session
+  if (token) {
+    await context.db.run('UPDATE auth_sessions SET revoked_at = ? WHERE token_hash = ?', [nowIso(), await sha256Hex(token)])
+  }
+  const response = json({ ok: true }, 200, headers)
+  response.headers.append('Set-Cookie', clearSessionCookie(isSecure(context.request)))
+  return response
+}
+
+async function handleMe(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const user = await getSessionUser(context.db, context.request)
+  if (!user) return json({ error: 'unauthenticated' }, 401, headers)
+  const admin = await isAdmin(context.db, user.id)
+  return json({ user: { ...user, is_admin: admin } }, 200, headers)
+}
+
+async function listRows(context: RouteContext, table: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
+  const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(
+      `SELECT * FROM "${table}" ORDER BY 1 LIMIT ? OFFSET ?`,
+      [limit, offset],
+    )
+    return json({ rows, limit, offset }, 200, headers)
+  } catch (error) {
+    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  }
+}
+
+async function getBySlug(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const slug = decodeURIComponent(context.url.pathname.replace('/api/properties/', ''))
+  if (!slug) return json({ error: 'slug_required' }, 400, headers)
+  const row = await context.db.first<Record<string, unknown>>('SELECT * FROM properties WHERE slug = ? LIMIT 1', [slug])
+  if (!row) return json({ error: 'not_found' }, 404, headers)
+  return json({ row }, 200, headers)
+}
+
+async function getTenantContent(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const page = decodeURIComponent(context.url.pathname.replace('/api/tenant-content/', ''))
+  if (!page) return json({ error: 'page_required' }, 400, headers)
+  const rows = await context.db.all<Record<string, unknown>>(
+    'SELECT * FROM tenant_page_content WHERE page_key = ?',
+    [page],
+  )
+  return json({ rows }, 200, headers)
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const headers = corsHeaders(request, env)
     if (request.method === 'OPTIONS') return json({ ok: true }, 204, headers)
-    if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, headers)
-
-    const url = new URL(request.url)
-    if (url.pathname === '/health') {
-      return json({
-        ok: Boolean(env.DB),
-        service: 'restnest-staging-api',
-        environment: env.ENVIRONMENT ?? 'unset',
-      }, env.DB ? 200 : 503, headers)
-    }
-
     if (!env.DB) return json({ error: 'd1_binding_missing' }, 503, headers)
+
     const db = createD1Adapter(env.DB)
+    const url = new URL(request.url)
+    const context: RouteContext = { request, env, url, db }
 
-    if (url.pathname === '/api/tables') {
-      const tables: Record<string, number | { error: string }> = {}
-      for (const table of PUBLIC_TABLES) {
-        try {
-          const rows = await db.all<{ count: number }>(`SELECT COUNT(*) AS count FROM "${table}"`)
-          tables[table] = rows[0]?.count ?? 0
-        } catch (error) {
-          tables[table] = { error: error instanceof Error ? error.message : 'query failed' }
+    try {
+      if (url.pathname === '/health') {
+        return json({ ok: true, service: 'restnest-staging-api', environment: env.ENVIRONMENT ?? 'unset' }, 200, headers)
+      }
+
+      if (url.pathname === '/auth/login' && request.method === 'POST') return await handleLogin(context)
+      if (url.pathname === '/auth/logout' && request.method === 'POST') return await handleLogout(context)
+      if (url.pathname === '/auth/me' && request.method === 'GET') return await handleMe(context)
+
+      if (url.pathname === '/api/tables' && request.method === 'GET') {
+        const tables: Record<string, number | { error: string }> = {}
+        for (const table of PUBLIC_TABLES) {
+          try {
+            const row = await db.first<{ count: number }>(`SELECT COUNT(*) AS count FROM "${table}"`)
+            tables[table] = row?.count ?? 0
+          } catch (error) {
+            tables[table] = { error: error instanceof Error ? error.message : 'query failed' }
+          }
         }
+        return json({ tables }, 200, headers)
       }
-      return json({ tables }, 200, headers)
-    }
 
-    if (url.pathname === '/api/properties') {
-      const limit = boundedInt(url.searchParams.get('limit'), 20, 1, 100)
-      const offset = boundedInt(url.searchParams.get('offset'), 0, 0, 1_000_000)
-      try {
-        const rows = await db.all<Record<string, unknown>>(
-          'SELECT * FROM "properties" LIMIT ? OFFSET ?',
-          [limit, offset],
-        )
-        return json({ rows, limit, offset }, 200, headers)
-      } catch (error) {
-        return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
-      }
-    }
+      if (url.pathname === '/api/properties' && request.method === 'GET') return await listRows(context, 'properties')
+      if (url.pathname.startsWith('/api/properties/') && request.method === 'GET') return await getBySlug(context)
+      if (url.pathname === '/api/experiences' && request.method === 'GET') return await listRows(context, 'experiences')
+      if (url.pathname === '/api/blog-posts' && request.method === 'GET') return await listRows(context, 'blog_posts')
+      if (url.pathname === '/api/locations' && request.method === 'GET') return await listRows(context, 'locations')
+      if (url.pathname === '/api/amenities' && request.method === 'GET') return await listRows(context, 'amenities')
+      if (url.pathname.startsWith('/api/tenant-content/') && request.method === 'GET') return await getTenantContent(context)
 
-    return json({ error: 'not_found' }, 404, headers)
+      return json({ error: 'not_found' }, 404, headers)
+    } catch (error) {
+      return json({ error: 'internal_error', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+    }
   },
 }
