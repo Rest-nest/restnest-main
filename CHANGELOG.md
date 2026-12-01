@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01 — D1 normalized property read APIs
+
+- Property list/detail endpoints now return Supabase-compatible nested `property_images` and `property_amenities` data.
+- JSON fields such as `location`, `amenities`, `image_category_config` and `where_youll_sleep` are parsed before response.
+- Property list ordering now uses `display_order` then `created_at`.
+
 ## 2026-12-01 — D1 write API and realtime strategy phase 4 (staging only)
 
 - Added admin write APIs for experiences, blog posts, amenities and tenant page content.
