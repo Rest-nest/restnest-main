@@ -306,6 +306,7 @@ function normalizeBlogPost(row: Record<string, unknown> | null): Record<string, 
     try { result.tags = JSON.parse(result.tags) } catch { /* keep original */ }
   }
   if (typeof result.is_featured === 'number') result.is_featured = Boolean(result.is_featured)
+  if (result.published_at === undefined && result.publish_date !== undefined) result.published_at = result.publish_date
   return result
 }
 

@@ -1,6 +1,12 @@
 import { MetadataRoute } from 'next'
 import { createServerClient } from '@/lib/supabase-server'
 import {
+  fetchBlogPostsFromApi,
+  fetchExperiencesFromApi,
+  fetchPropertiesFromApi,
+  restnestApiEnabled,
+} from '@/lib/restnest-api'
+import {
   buildDynamicRoutes,
   mergeSitemapRoutes,
   normalizeBaseUrl,
@@ -30,6 +36,39 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${baseUrl}/travel-insurance`, lastModified: now, changeFrequency: 'monthly', priority: 0.4 },
     { url: `${baseUrl}/get-travel-insurance`, lastModified: now, changeFrequency: 'monthly', priority: 0.4 },
   ]
+
+  if (restnestApiEnabled()) {
+    try {
+      const [properties, experiences, blogPosts] = await Promise.all([
+        fetchPropertiesFromApi(1000, 0),
+        fetchExperiencesFromApi(1000, 0),
+        fetchBlogPostsFromApi(1000, 0),
+      ])
+      const dynamicRoutes: SitemapEntry[] = [
+        ...buildDynamicRoutes(
+          properties.filter((row: any) => row?.status === 'Published' && row?.hidden !== true),
+          baseUrl,
+          '/properties',
+          { changeFrequency: 'weekly', priority: 0.8 }
+        ),
+        ...buildDynamicRoutes(
+          experiences.filter((row: any) => row?.status === 'Published'),
+          baseUrl,
+          '/experiences',
+          { changeFrequency: 'weekly', priority: 0.7 }
+        ),
+        ...buildDynamicRoutes(
+          blogPosts.filter((row: any) => row?.status === 'Published'),
+          baseUrl,
+          '/blog',
+          { changeFrequency: 'monthly', priority: 0.6 }
+        ),
+      ]
+      return mergeSitemapRoutes([...staticRoutes, ...dynamicRoutes]) as MetadataRoute.Sitemap
+    } catch (error) {
+      console.error('Error generating sitemap from RestNest API:', error)
+    }
+  }
 
   try {
     const supabase = createServerClient()
