@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — D1 guest OTP backend phase 3 (staging only)
+
+- Added guest OTP request-code and verify endpoints using D1 challenge/session tables, HMAC-SHA256 code hashing, rate limiting and guest cookies.
+- Added Hostaway reservation lookup, guest access-expiry logic and Mailgun/Resend delivery gating.
+- Added migration `0004_guest_portal_auth.sql`; applied locally and to staging D1.
+- Verified invalid-email, provider-gated, and invalid-verify paths locally with `wrangler dev`. No Worker deployment or production change.
+
 ## 2026-12-01 — D1 admin, media and property-access phase 2 (staging only)
 
 - Added admin authorization and write APIs: create/update properties, set or disable property passwords, and upload/list R2 media.
