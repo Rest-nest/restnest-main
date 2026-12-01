@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Next.js sitemap dynamic routes migrated to D1
+
+- Sitemap now uses the D1 Worker for published properties, experiences and blog posts when `RESTNEST_API_ORIGIN` is set, with Supabase fallback.
+- Worker blog normalization now exposes `published_at` for sitemap last-modified dates.
+
 ## 2026-12-01 — Rollback drill and production cutover plan (plan only)
 
 - Added `docs/database/D1_ROLLBACK_TEST.md`: local export, mutation and restore drill passed with integrity `ok` and 0 foreign-key violations.
