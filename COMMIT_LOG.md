@@ -2,7 +2,7 @@
 
 **Repository:** `Rest-nest/restnest-main`  
 **Branch:** `main`  
-**Latest code commit recorded here:** `e9a2def8ea516565335cfac9237c21c16b66713a` (D1 admin, media and property-access phase 2). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
+**Latest code commit recorded here:** `fa7bc8c6298ef1eba1f5a08cb1d118541b6549b1` (D1 guest OTP backend phase 3). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
 **Scope:** Every commit and tag push made during this engagement. The private source repository `RestNestHQ/restnest` was reference-only and was never committed to or pushed.
 
 ## Policy evidence
@@ -47,6 +47,7 @@ Times are UTC, taken from GitHub run creation times where available and from com
 | `7ef8041` | 2026-12-01 09:05 | docs: add D1 application rewrite plan (plan only) | `46613258880` | Success, 5/5 jobs |
 | `984b98c` | 2026-12-01 09:25 | feat: implement D1 auth and read API phase 1 (staging only) | `46615191980` | Success, 5/5 jobs |
 | `e9a2def` | 2026-12-01 09:45 | feat: add D1 admin, media and property-access phase 2 (staging only) | `46616789505` | Success, 5/5 jobs |
+| `fa7bc8c` | 2026-12-01 10:05 | feat: add D1 guest OTP backend (staging only) | `46618340757` | Success, 5/5 jobs |
 
 ## Tag and release pushes
 
