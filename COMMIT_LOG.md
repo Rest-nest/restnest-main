@@ -2,16 +2,16 @@
 
 **Repository:** `Rest-nest/restnest-main`  
 **Branch:** `main`  
-**Latest commit recorded here:** `b4a5ac51599cdc3d73889e301211768c7c084ae2` (`v0.2.2`)
+**Latest code commit recorded here:** `58c81dbcf085f8b3ef580988b3505d40c52ba022` (staging D1 scaffold and parity evidence). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
 **Scope:** Every commit and tag push made during this engagement. The private source repository `RestNestHQ/restnest` was reference-only and was never committed to or pushed.
 
 ## Policy evidence
 
 - All commits were pushed to `origin/main` with normal fast-forward pushes.
 - No force-push, history rewrite, branch deletion or amended published commit was used.
-- No production deployment, DNS change or live provider call was performed.
-- No secrets, `.env` files or macOS `._*` metadata files were committed.
-- CI ran on every push after the workflow was introduced. One early run failed (`46171349028`) and was corrected by the next commit; all subsequent runs are green.
+- No production deployment, DNS change or Supabase write was performed. Read-only Supabase MCP export and Cloudflare D1 staging writes were performed under explicit approval.
+- No secrets, `.env` files, row-data seed SQL or macOS `._*` metadata files were committed.
+- CI ran on every push after the workflow was introduced. One early run failed (`46171349028`) and was corrected by the next commit; all subsequent runs are green. Latest run `46608585535` is 5/5 jobs.
 
 ## Commit pushes
 
@@ -42,6 +42,8 @@ Times are UTC, taken from GitHub run creation times where available and from com
 | `2e8768e` | 2026-11-28 20:33 | docs: add canonical commit and push audit log | `46187063214` | Success, 4/4 jobs |
 | `e3cdb11` | 2026-11-28 20:57 | feat: harden sitemap generation and env-driven site URL | `46189079653` | Success, 4/4 jobs |
 | `b4a5ac5` | 2026-11-28 20:59 | docs: record sitemap hardening CI evidence | `46189257134` | Success, 4/4 jobs |
+| `83146a3` | 2026-11-29 14:57 | docs: admin-owned content engine refactor | `46275696279` | Success, 4/4 jobs |
+| `58c81db` | 2026-12-01 08:37 | feat: add staging D1 scaffold and data parity evidence | `46608585535` | Success, 5/5 jobs |
 
 ## Tag and release pushes
 

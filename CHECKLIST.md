@@ -412,6 +412,7 @@ A feature is complete only when:
 | 2026-12-01 | Generator unit tests / Worker typecheck / Wrangler dry-run | 5/5 tests pass; typecheck pass; bundle dry-run pass; no deployment |
 | 2026-12-01 | Local and remote schema/seed load | 156 schema queries and 17,633 row inserts executed in each environment |
 | 2026-12-01 | Staging row-count and integrity verification | 38/38 tables match; 17,633 rows; foreign-key check clean; exported snapshot integrity check `ok` |
+| 2026-12-01 | Commit `58c81db` pushed to canonical `main` | CI run `46608585535` completed **success**, 5/5 jobs |
 
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
 
@@ -420,7 +421,7 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 ## 6. Open questions, blockers and decisions required
 
 - [!] Real Supabase URLs/keys and other provider credentials are required for a truthful Next.js build and runtime verification.
-- [x] CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green. Latest prior run `46275696279` for `83146a3` was also 4/4 green.
+- [x] CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green. Latest run `46608585535` for `58c81db` is **success, 5/5 jobs** including the new D1 Worker job.
 - [!] ADR-002 requires client approval before public-site consolidation. ADR-007 is accepted for staging and supersedes ADR-001 for target direction.
 - [!] 182 admin lint errors remain; Next.js lint is clean (0 errors, 0 warnings). Fix code and types first, then adjust rules deliberately.
 - [x] Cloudflare account verified read-only and staging D1 created; production DNS/hosting topology remains unverified.

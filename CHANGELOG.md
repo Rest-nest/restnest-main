@@ -9,6 +9,7 @@
 - Verified 38/38 table row counts, clean remote foreign-key check and `ok` integrity check on an exported staging snapshot.
 - Verified generator tests 5/5, Worker typecheck and Wrangler dry-run bundle. No Worker deployment, DNS change or production migration was performed.
 - Documented procedure and evidence in `docs/database/D1_STAGING.md`; refreshed status ledgers and checklist.
+- Pushed as `58c81db`; CI run `46608585535` completed **success** with 5/5 jobs (admin, legacy, Next.js, D1 Worker, secret hygiene).
 
 ## 2026-11-28 — v0.2.2 sitemap hardening
 

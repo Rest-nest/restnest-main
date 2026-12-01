@@ -140,6 +140,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Generated `worker/migrations/0001_initial.sql` from the export: schema only, 38 tables including the first-party `users` table; 0 `INSERT` statements committed.
 - [x] Row-data seed SQL was generated only in a local `700`/`600` temporary export directory; it is not in source control.
 - [x] Generator unit tests: 5/5 pass. Worker typecheck passed. `wrangler deploy --dry-run` succeeded; no Worker was deployed.
+- [x] Commit `58c81db` pushed to canonical `main`; CI run `46608585535` completed **success** with 5/5 jobs, including the new D1 Worker job.
 - [x] Dry run: local D1 schema load executed 156 commands; local seed load executed 17,633 inserts.
 - [x] Remote staging load: schema executed 156 queries; seed executed 17,633 queries.
 - [x] Parity: 38/38 table row counts matched the export; total 17,633 rows loaded.
