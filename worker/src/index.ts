@@ -227,6 +227,68 @@ async function handleMe(context: RouteContext): Promise<Response> {
   return json({ user: { ...user, is_admin: admin } }, 200, headers)
 }
 
+function normalizeProperty(row: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!row) return null
+  const result = { ...row }
+  for (const field of ['location', 'amenities', 'owner_documents', 'image_category_config', 'where_youll_sleep']) {
+    const value = result[field]
+    if (typeof value === 'string') {
+      try { result[field] = JSON.parse(value) } catch { /* keep original string */ }
+    }
+  }
+  if (typeof result.is_featured === 'number') result.is_featured = Boolean(result.is_featured)
+  if (typeof result.hidden === 'number') result.hidden = Boolean(result.hidden)
+  if (typeof result.is_extraordinary === 'number') result.is_extraordinary = Boolean(result.is_extraordinary)
+  if (typeof result.is_password_protected === 'number') result.is_password_protected = Boolean(result.is_password_protected)
+  if (typeof result.hostaway_connected === 'number') result.hostaway_connected = Boolean(result.hostaway_connected)
+  return result
+}
+
+async function fetchPropertyImages(db: ReturnType<typeof createD1Adapter>, propertyId: unknown): Promise<Record<string, unknown>[]> {
+  return db.all<Record<string, unknown>>('SELECT * FROM property_images WHERE property_id = ? ORDER BY order_index ASC', [propertyId])
+}
+
+async function fetchPropertyAmenities(db: ReturnType<typeof createD1Adapter>, propertyId: unknown): Promise<Record<string, unknown>[]> {
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT a.* FROM property_amenities pa JOIN amenities a ON a.id = pa.amenity_id WHERE pa.property_id = ?`,
+    [propertyId],
+  )
+  return rows.map((amenity) => ({ amenity_id: amenity.id, amenities: amenity }))
+}
+
+async function listProperties(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
+  const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
+  const include = context.url.searchParams.get('include') || 'images'
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(
+      `SELECT * FROM properties ORDER BY display_order ASC, created_at DESC LIMIT ? OFFSET ?`,
+      [limit, offset],
+    )
+    const normalized = await Promise.all(rows.map(async (row) => {
+      const property = normalizeProperty(row) as Record<string, unknown>
+      if (include.includes('images')) property.property_images = await fetchPropertyImages(context.db, row.id)
+      if (include.includes('amenities')) property.property_amenities = await fetchPropertyAmenities(context.db, row.id)
+      return property
+    }))
+    return json({ rows: normalized, limit, offset }, 200, headers)
+  } catch (error) {
+    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  }
+}
+
+async function getPropertyDetail(context: RouteContext, slug: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  if (!slug) return json({ error: 'slug_required' }, 400, headers)
+  const row = await context.db.first<Record<string, unknown>>('SELECT * FROM properties WHERE slug = ? LIMIT 1', [slug])
+  if (!row) return json({ error: 'not_found' }, 404, headers)
+  const property = normalizeProperty(row) as Record<string, unknown>
+  property.property_images = await fetchPropertyImages(context.db, row.id)
+  property.property_amenities = await fetchPropertyAmenities(context.db, row.id)
+  return json({ row: property }, 200, headers)
+}
+
 async function listRows(context: RouteContext, table: string): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
@@ -656,12 +718,15 @@ export default {
         return json({ tables }, 200, headers)
       }
 
-      if (url.pathname === '/api/properties' && request.method === 'GET') return await listRows(context, 'properties')
+      if (url.pathname === '/api/properties' && request.method === 'GET') return await listProperties(context)
       if (url.pathname.startsWith('/api/properties/') && url.pathname.endsWith('/access') && request.method === 'POST') {
         const slug = decodeURIComponent(url.pathname.replace('/api/properties/', '').replace(/\/access$/, ''))
         return await handlePropertyAccessVerify(context, slug)
       }
-      if (url.pathname.startsWith('/api/properties/') && request.method === 'GET') return await getBySlug(context)
+      if (url.pathname.startsWith('/api/properties/') && request.method === 'GET') {
+        const slug = decodeURIComponent(url.pathname.replace('/api/properties/', ''))
+        return await getPropertyDetail(context, slug)
+      }
 
       if (url.pathname === '/admin/properties' && request.method === 'POST') return await handleCreateProperty(context)
       if (url.pathname.startsWith('/admin/properties/') && url.pathname.endsWith('/password') && request.method === 'POST') {
