@@ -744,6 +744,91 @@ async function handleTenantContentUpdate(context: RouteContext): Promise<Respons
   return json({ ok: true }, 200, headers)
 }
 
+async function sha256Buffer(buffer: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', buffer)
+  return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+async function handleStorageMigrate(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  if (!context.env.MEDIA || !context.env.SUPABASE_URL || !context.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return json({ error: 'storage_migration_not_configured' }, 503, headers)
+  }
+
+  let body: Record<string, unknown>
+  try { body = await readJson(context.request) } catch { return json({ error: 'invalid_json' }, 400, headers) }
+  const bucket = typeof body.bucket === 'string' ? body.bucket.trim() : ''
+  const prefix = typeof body.prefix === 'string' ? body.prefix.trim() : ''
+  const limit = boundedInt(String(body.limit ?? 25), 25, 1, 100)
+  const offset = boundedInt(String(body.offset ?? 0), 0, 0, 1_000_000)
+  if (!bucket) return json({ error: 'bucket_required' }, 400, headers)
+
+  const listResponse = await fetch(`${context.env.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/list/${encodeURIComponent(bucket)}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${context.env.SUPABASE_SERVICE_ROLE_KEY}`,
+      apikey: context.env.SUPABASE_SERVICE_ROLE_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ prefix, limit, offset, sortBy: { column: 'name', order: 'asc' } }),
+  })
+  if (!listResponse.ok) return json({ error: 'source_list_failed', status: listResponse.status }, 502, headers)
+  const listed = await listResponse.json() as Array<{ name: string; id?: string; metadata?: { mimetype?: string; size?: number } }>
+
+  const migrated: string[] = []
+  const skipped: string[] = []
+  const errors: string[] = []
+  for (const item of listed) {
+    if (!item?.name) continue
+    const sourceKey = prefix ? `${prefix.replace(/\/$/, '')}/${item.name}` : item.name
+    const existing = await context.db.first<{ id: string }>('SELECT id FROM media_objects WHERE source_bucket = ? AND source_key = ?', [bucket, sourceKey])
+    if (existing) { skipped.push(sourceKey); continue }
+    try {
+      const objectResponse = await fetch(`${context.env.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/${encodeURIComponent(bucket)}/${sourceKey.split('/').map(encodeURIComponent).join('/')}`, {
+        headers: { Authorization: `Bearer ${context.env.SUPABASE_SERVICE_ROLE_KEY}`, apikey: context.env.SUPABASE_SERVICE_ROLE_KEY },
+      })
+      if (!objectResponse.ok) throw new Error(`source object failed: ${objectResponse.status}`)
+      const buffer = await objectResponse.arrayBuffer()
+      const key = `migrated/${bucket}/${sourceKey}`
+      const contentType = item.metadata?.mimetype || objectResponse.headers.get('content-type') || 'application/octet-stream'
+      await context.env.MEDIA.put(key, buffer, { httpMetadata: { contentType } })
+      const publicBase = context.env.MEDIA_PUBLIC_BASE_URL?.replace(/\/$/, '')
+      const publicUrl = publicBase ? `${publicBase}/${key}` : `r2://${key}`
+      await context.db.run(
+        `INSERT INTO media_objects (id, source_bucket, source_key, r2_key, public_url, content_type, size_bytes, sha256, uploaded_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [crypto.randomUUID(), bucket, sourceKey, key, publicUrl, contentType, buffer.byteLength, await sha256Buffer(buffer), admin.id],
+      )
+      migrated.push(sourceKey)
+    } catch (error) {
+      errors.push(`${sourceKey}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  return json({ migrated, skipped, errors, nextOffset: offset + listed.length, listed: listed.length }, 200, headers)
+}
+
+async function handleReconcile(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const metrics = await context.db.first<Record<string, unknown>>(`
+    SELECT
+      (SELECT COUNT(*) FROM properties) AS properties_count,
+      (SELECT COUNT(*) FROM experiences) AS experiences_count,
+      (SELECT COUNT(*) FROM blog_posts) AS blog_posts_count,
+      (SELECT COUNT(*) FROM bookings) AS bookings_count,
+      (SELECT COUNT(*) FROM guests) AS guests_count,
+      (SELECT COUNT(*) FROM users) AS users_count,
+      (SELECT COALESCE(SUM(amount),0) FROM accounting_invoices WHERE type = 'owner') AS owner_invoice_amount,
+      (SELECT COALESCE(SUM(amount),0) FROM accounting_expenses) AS accounting_expense_amount,
+      (SELECT COUNT(*) FROM media_objects) AS media_objects_count
+  `)
+  return json({ metrics }, 200, headers)
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const headers = corsHeaders(request, env)
@@ -801,6 +886,9 @@ export default {
 
       if (url.pathname === '/admin/media' && request.method === 'GET') return await handleMediaList(context)
       if (url.pathname === '/admin/media' && request.method === 'POST') return await handleMediaUpload(context)
+
+      if (url.pathname === '/admin/storage/migrate' && request.method === 'POST') return await handleStorageMigrate(context)
+      if (url.pathname === '/admin/reconcile' && request.method === 'GET') return await handleReconcile(context)
 
       if (url.pathname === '/admin/experiences' && request.method === 'POST') return await handleSimpleCreate(context, 'experiences', EXPERIENCE_FIELDS, ['title', 'slug'])
       if (url.pathname.startsWith('/admin/experiences/') && request.method === 'PATCH') return await handleSimpleUpdate(context, 'experiences', EXPERIENCE_FIELDS, decodeURIComponent(url.pathname.replace('/admin/experiences/', '')))

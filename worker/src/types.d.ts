@@ -41,6 +41,8 @@ interface Env {
   ENVIRONMENT?: string
   ALLOWED_ORIGIN?: string
   MEDIA_PUBLIC_BASE_URL?: string
+  SUPABASE_URL?: string
+  SUPABASE_SERVICE_ROLE_KEY?: string
   HOSTAWAY_CLIENT_ID?: string
   HOSTAWAY_CLIENT_SECRET?: string
   GUEST_PORTAL_EMAIL_PROVIDER?: string
