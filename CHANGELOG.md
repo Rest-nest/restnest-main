@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01 — Staging Worker deployment
+
+- Deployed `restnest-staging-api` to Cloudflare Workers (staging only): `https://restnest-staging-api.hudsonargollo2.workers.dev`, version `e78d8ec4-35fd-4203-b517-280cf69f6406`.
+- Live health and property reads verified against staging D1.
+- No production deployment, DNS change or production migration was performed.
+
 ## 2026-12-01 — Next.js env-driven D1 property adapter
 
 - Added `restnest-nextjs/src/lib/restnest-api.ts`.

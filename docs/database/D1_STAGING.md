@@ -80,3 +80,10 @@ Do not run seed or remote import commands as part of routine CI. They are migrat
 - Reimplement or retire PostgreSQL functions and triggers.
 - Add parity tests for public, admin, guest, analytics, booking and blog journeys.
 - Obtain separate explicit approval before any production cutover.
+
+## Staging deployment
+
+- Worker `restnest-staging-api` deployed to Cloudflare Workers (staging only): `https://restnest-staging-api.hudsonargollo2.workers.dev`.
+- Version ID: `e78d8ec4-35fd-4203-b517-280cf69f6406`.
+- Live health and property reads verified against staging D1.
+- No production deployment, DNS change or production migration was performed.

@@ -151,6 +151,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Phase 2 started: admin authorization, property create/update, property-password management, property-access verification, media upload/list and migration `0003_media_objects.sql` implemented. R2 bucket `restnest-staging-media` created.
 - [x] Phase 3 started: guest OTP request/verify backend, Hostaway lookup, email delivery gating, migration `0004_guest_portal_auth.sql`, and property-access validation implemented.
 - [x] Phase 4 started: remaining admin write APIs for experiences, blog posts, amenities and tenant content implemented and verified locally.
+- [x] Worker deployed to staging: `https://restnest-staging-api.hudsonargollo2.workers.dev`, version `e78d8ec4-35fd-4203-b517-280cf69f6406`. Live health and property reads verified.
 - [x] Worker tests expanded to 8 (schema generator 5 + auth 3); typecheck and dry-run pass. Phase 4 paths verified locally with `wrangler dev`.
 - [ ] Realtime replacement is documented as polling/SSE using existing read APIs; client migration, functional parity and production cutover remain.
 - [ ] Application integration is not complete: Supabase Auth, Storage, Realtime, RPC, RLS, functions, triggers and PostgreSQL-specific fields still need approved replacements.
