@@ -2,7 +2,7 @@
 
 **Repository:** `Rest-nest/restnest-main`  
 **Branch:** `main`  
-**Latest code commit recorded here:** `301dd19531ba5e4d2f2054060ce50a9d1a5d92b0` (Next.js sitemap dynamic routes migrated to D1 adapter). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
+**Latest code commit recorded here:** `385b0356ef7830de96df34655d5e5f82cfa85f81` (D1 storage migration and reconciliation endpoints). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
 **Scope:** Every commit and tag push made during this engagement. The private source repository `RestNestHQ/restnest` was reference-only and was never committed to or pushed.
 
 ## Policy evidence
@@ -53,6 +53,7 @@ Times are UTC, taken from GitHub run creation times where available and from com
 | `7c9cf5c` | 2026-12-01 11:05 | feat: add env-driven D1 property read adapter to Next.js (staging only) | `46621422435` | Success, 5/5 jobs |
 | `5d450b6` | 2026-12-01 11:25 | feat: migrate Next.js property/experience/blog reads to D1 adapter (staging only) | `46631161508` | Success, 5/5 jobs |
 | `301dd19` | 2026-12-01 11:45 | feat: migrate Next.js sitemap dynamic routes to D1 adapter (staging only) | CI pending | Success expected |
+| `385b035` | 2026-12-01 12:05 | feat: add D1 storage migration and reconciliation endpoints (staging only) | `46701981973` | Success, 5/5 jobs |
 
 ## Tag and release pushes
 

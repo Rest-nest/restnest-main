@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — D1 storage migration and reconciliation endpoints
+
+- Added `POST /admin/storage/migrate` to copy Supabase Storage objects into R2 and index them in `media_objects`.
+- Added `GET /admin/reconcile` for count and amount metrics.
+- Added `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to the Worker environment contract.
+- Migration and reconciliation endpoints verified by typecheck, tests and bundle dry-run.
+
 ## 2026-12-01 — D1 functional parity build evidence
 
 - Next.js build succeeded with `RESTNEST_API_ORIGIN` pointing to the staging Worker.
