@@ -64,7 +64,7 @@ Status convention used below: `[x]` means the code exists and was verified local
   - `docs/infrastructure/INFRASTRUCTURE_AND_DEPLOYMENT.md`
   - `docs/security/SECURITY_AND_PRIVACY.md`
 - [x] `PROJECT_STATUS.md` rewritten with verified facts, baseline results, blockers and an honest status table.
-- [x] Seven evidence-backed ADRs authored in `docs/adr/` and linked from `DECISIONS.md` (ADR-007 supersedes ADR-001 for target-database direction).
+- [x] Eight evidence-backed ADRs authored in `docs/adr/` and linked from `DECISIONS.md` (ADR-007 supersedes ADR-001 for target-database direction; ADR-008 is proposed).
 - [x] This checklist authored as `CHECKLIST.md` and rendered as `checklist.html` using the audit-report design tokens.
 - [x] All repository changes committed to `Rest-nest/restnest-main` on `main` and pushed.
 - [x] The private source repo is reference-only; no commits or pushes are made to it.
@@ -163,6 +163,14 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 - [x] Local dry run: schema 156 commands, seed 17,633 inserts. Remote staging load: schema 156 queries, seed 17,633 queries.
 - [x] Parity: 38/38 table row counts matched; 17,633 rows total. Remote `PRAGMA foreign_key_check` returned no violations; an exported staging snapshot passed `PRAGMA integrity_check` with `ok`.
 - [ ] Auth, storage, realtime, RLS-equivalent authorization, RPC, functions, triggers and `jsonb` behavior are not yet replaced. No functional parity tests or production cutover have been performed.
+
+### 2.9 D1 application rewrite plan (proposed 2026-12-01)
+
+- [x] ADR-008 drafted: single Cloudflare Worker API, first-party auth, R2 storage, server-side authorization, realtime replacement, function/trigger migration, JSON handling, API migration order and verification plan.
+- [x] `docs/database/D1_APPLICATION_REWRITE.md` drafted with RPC, trigger/function, JSON-column, storage, auth, API-order, realtime and verification maps.
+- [x] Inventory evidence captured: 108 Supabase-referencing files, 23 Next.js API routes, 11 RPC calls, 6 application `jsonb` columns, 19 public functions, 14 public triggers, 10 Realtime files and 21 storage references.
+- [ ] ADR-008 approval required before implementation.
+- [ ] No application code, Cloudflare resource, deployment or production change has been made for this phase.
 
 ## 3. Master checklist by roadmap phase
 
@@ -413,6 +421,7 @@ A feature is complete only when:
 | 2026-12-01 | Local and remote schema/seed load | 156 schema queries and 17,633 row inserts executed in each environment |
 | 2026-12-01 | Staging row-count and integrity verification | 38/38 tables match; 17,633 rows; foreign-key check clean; exported snapshot integrity check `ok` |
 | 2026-12-01 | Commit `58c81db` pushed to canonical `main` | CI run `46608585535` completed **success**, 5/5 jobs |
+| 2026-12-01 | ADR-008 and rewrite plan drafted | Plan only; no implementation, Cloudflare write or production change |
 
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
 
@@ -439,8 +448,8 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [x] `CHECKLIST.md` — this master checklist and evidence record.
 - [x] `checklist.html` — client-facing, branded presentation artifact built from the audit-report design tokens.
 - [x] `PROJECT_STATUS.md` — honest status ledger.
-- [x] `docs/adr/ADR-001..007.md` — evidence-backed architecture decisions; ADR-007 supersedes ADR-001 for target direction.
-- [x] `docs/database/D1_STAGING.md` and `worker/` — staging D1 scaffold, schema generator and parity evidence.
+- [x] `docs/adr/ADR-001..008.md` — evidence-backed architecture decisions; ADR-007 supersedes ADR-001 for target direction; ADR-008 is proposed.
+- [x] `docs/database/D1_STAGING.md`, `docs/database/D1_APPLICATION_REWRITE.md` and `worker/` — staging D1 scaffold, schema generator, parity evidence and proposed rewrite plan.
 - [x] Specification package in the repo root, including the three newly authored draft specs.
 - [x] Commit pushed to `Rest-nest/restnest-main` on `main`.
 - [x] Source imported into canonical (`f98d651`) with all repairs.

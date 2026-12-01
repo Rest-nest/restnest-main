@@ -19,6 +19,7 @@
 | D-009 | AI content target is five article drafts per week. | Confirmed |
 | D-010 | AI publishing requires human approval. | Confirmed |
 | D-011 | Cloudflare D1 is the target transactional database; ADR-007 supersedes ADR-001 for target direction. Production cutover remains separately approval-gated. | Confirmed |
+| D-012 | D1 migration is a staged application rewrite behind one Worker API; ADR-008 is proposed and requires explicit approval. | Proposed |
 
 ## Architecture decisions requiring investigation
 
@@ -72,3 +73,7 @@ All blog-engine code lives in `admin-server/` under the admin application in `re
 ### ADR-007 — Cloudflare D1 target database ([full ADR](docs/adr/ADR-007.md))
 
 Accepted for staging implementation on 2026-12-01. D1 replaces the ADR-001 target direction. This is a rewrite, not a dump/restore: auth, storage, realtime, RLS, functions, triggers and PostgreSQL types need application-layer replacement. Staging data-level parity is verified; production cutover requires separate explicit approval. See [D1 staging notes](docs/database/D1_STAGING.md).
+
+### ADR-008 — D1 application rewrite architecture ([full ADR](docs/adr/ADR-008.md))
+
+Proposed — requires explicit approval. Defines the single Cloudflare Worker API, first-party auth, R2 storage, server-side authorization, realtime replacement, and function/trigger migration approach. See [rewrite plan](docs/database/D1_APPLICATION_REWRITE.md).

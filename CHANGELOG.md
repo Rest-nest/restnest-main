@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01 — D1 application rewrite plan (plan only; no implementation)
+
+- Added ADR-008 and `docs/database/D1_APPLICATION_REWRITE.md`: proposed single Cloudflare Worker API, first-party auth, R2 storage, server-side authorization, realtime replacement, function/trigger migration, JSON handling, API migration order and verification plan.
+- Inventory evidence recorded: 108 Supabase-referencing files, 23 Next.js API routes, 11 RPC calls, 6 application `jsonb` columns, 19 public functions, 14 public triggers, 10 Realtime files and 21 storage references.
+- No Cloudflare write, deployment, DNS change, application code change or production migration was performed.
+
 ## 2026-12-01 — D1 staging scaffold and data-level parity (production untouched)
 
 - Added ADR-007: Cloudflare D1 accepted as the target database direction for staging, superseding ADR-001's retain-PostgreSQL recommendation. Production cutover remains separately approval-gated.

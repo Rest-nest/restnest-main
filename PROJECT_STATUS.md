@@ -60,6 +60,7 @@ ADRs drafted from this evidence in `docs/adr/`:
 - [x] ADR-005 — Staging automation allowed; production always approval-gated. **Accepted.**
 - [x] ADR-006 — Admin-owned blog engine; public Next.js keeps read-side rendering and generic revalidation. **Accepted.**
 - [x] ADR-007 — Cloudflare D1 target database; staging implementation approved. **Accepted for staging; production cutover approval-gated.**
+- [x] ADR-008 — D1 application rewrite architecture. **Proposed — requires explicit approval.**
 
 ## Baseline build and lint results (2026-11-28, no code changes)
 
@@ -146,6 +147,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Parity: 38/38 table row counts matched the export; total 17,633 rows loaded.
 - [x] Remote `PRAGMA foreign_key_check` returned no violations. Remote `PRAGMA integrity_check` was rejected by the D1 API, so a read-only staging export was checked locally with SQLite and returned `ok`.
 - [x] Documented the decision in `docs/adr/ADR-007.md` and the procedure/evidence in `docs/database/D1_STAGING.md`. ADR-001 is retained as the superseded evaluation record.
+- [x] Drafted ADR-008 and `docs/database/D1_APPLICATION_REWRITE.md` as the proposed application rewrite plan. No implementation or approval yet.
 - [ ] Application integration is not complete: Supabase Auth, Storage, Realtime, RPC, RLS, functions, triggers and PostgreSQL-specific fields still need approved replacements.
 - [ ] No functional parity tests, Hostaway/booking reconciliation, production cutover plan, DNS change or production deployment have been performed.
 
@@ -177,6 +179,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | Architecture ADR | ADR-007 accepted for staging | `docs/adr/ADR-001..007.md`, linked from `DECISIONS.md` | ADR-002 approval; separate production cutover approval |
 | Database evaluation | Live inventory done | Read-only Supabase export: 37 public tables, 17,628 rows, 71 policies, 19 functions, 14 triggers; ADR-001/ADR-007 | Backup/PITR verification; storage bytes |
 | D1 staging migration | Data-level parity verified | `worker/`, `docs/database/D1_STAGING.md`; 38/38 counts, 17,633 rows, FK check clean | Auth, storage, realtime, RLS replacement; functional parity |
+| D1 application rewrite | Proposed plan only | `docs/adr/ADR-008.md`, `docs/database/D1_APPLICATION_REWRITE.md` | Explicit approval; auth/storage/realtime implementation |
 | CI and staging | CI green, staging pending | `.github/workflows/ci.yml` active; run `46171646831` success (4/4 jobs); first run caught and fixed undeclared dependency | Cloudflare access, real secrets |
 | Public website | Ready for parity audit | Next.js 16 and legacy Vite apps imported into canonical; builds verified | Feature-parity matrix; pre-existing lint errors |
 | Source tooling repairs | Imported | Canonical commit `f98d651` contains all three repairs | None |

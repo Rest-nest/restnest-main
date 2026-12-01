@@ -28,6 +28,7 @@
 - Record ADRs.
 - Obtain approval for high-impact architecture or data changes.
 - ADR-007 accepted: Cloudflare D1 is the target database for a staged rewrite; ADR-001 is retained as the superseded evaluation.
+- ADR-008 proposed: single Worker API, first-party auth, R2 storage, server-side authorization, realtime replacement, and function/trigger migration.
 - ADR-002 (public-site consolidation) still requires approval.
 
 **Exit:** Approved architecture decisions and migration strategy. Staging D1 direction approved; production cutover not approved.
