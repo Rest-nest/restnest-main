@@ -2,7 +2,7 @@
 
 **Repository:** `Rest-nest/restnest-main`  
 **Branch:** `main`  
-**Latest code commit recorded here:** `7c9cf5cafb42480fa2344b347316dbe026275357` (Next.js env-driven D1 property adapter). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
+**Latest code commit recorded here:** `5d450b697e14dd0adc37dcca4f3606858b591425` (Next.js property/experience/blog reads migrated to D1 adapter). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
 **Scope:** Every commit and tag push made during this engagement. The private source repository `RestNestHQ/restnest` was reference-only and was never committed to or pushed.
 
 ## Policy evidence
@@ -51,6 +51,7 @@ Times are UTC, taken from GitHub run creation times where available and from com
 | `a3202ac` | 2026-12-01 10:25 | feat: add D1 remaining write APIs and realtime strategy phase 4 (staging only) | `46619724799` | Success, 5/5 jobs |
 | `894cbea` | 2026-12-01 10:45 | feat: add normalized property read APIs to D1 Worker | `46620528243` | Success, 5/5 jobs |
 | `7c9cf5c` | 2026-12-01 11:05 | feat: add env-driven D1 property read adapter to Next.js (staging only) | `46621422435` | Success, 5/5 jobs |
+| `5d450b6` | 2026-12-01 11:25 | feat: migrate Next.js property/experience/blog reads to D1 adapter (staging only) | `46631161508` | Success, 5/5 jobs |
 
 ## Tag and release pushes
 

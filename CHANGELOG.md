@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01 — Next.js property/experience/blog read migration to D1
+
+- `getAllProperties`, `getPropertiesForHome`, `getExtraordinaryProperties`, `getFeaturedProperties`, `getPropertyBySlug`, experience and blog queries now use the D1 Worker when `RESTNEST_API_ORIGIN` is set, with Supabase fallback.
+- Worker property/experience/blog endpoints now return normalized nested data and parsed JSON fields.
+- Next.js tests and placeholder-env build passed.
+
 ## 2026-12-01 — Staging Worker deployment
 
 - Deployed `restnest-staging-api` to Cloudflare Workers (staging only): `https://restnest-staging-api.hudsonargollo2.workers.dev`, version `e78d8ec4-35fd-4203-b517-280cf69f6406`.
