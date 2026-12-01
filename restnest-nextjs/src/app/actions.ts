@@ -1,6 +1,7 @@
 'use server'
 
 import { createServerClient, type Property, type Experience, type BlogPost } from '@/lib/supabase-server'
+import { fetchPropertiesFromApi, fetchPropertyBySlugFromApi, restnestApiEnabled } from '@/lib/restnest-api'
 import { revalidatePath } from 'next/cache'
 
 // ============================================
@@ -11,6 +12,15 @@ import { revalidatePath } from 'next/cache'
  * Fetch all published properties with images and amenities
  */
 export async function getAllProperties(): Promise<Property[]> {
+  if (restnestApiEnabled()) {
+    try {
+      const rows = await fetchPropertiesFromApi(100, 0)
+      return rows.filter((row: any) => row?.status === 'Published' && row?.hidden !== true) as Property[]
+    } catch (error) {
+      console.error('Error fetching properties from RestNest API:', error)
+    }
+  }
+
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('properties')
@@ -114,6 +124,17 @@ export async function getExtraordinaryProperties() {
  * Fetch a single property by slug with full details
  */
 export async function getPropertyBySlug(slug: string): Promise<Property | null> {
+  if (restnestApiEnabled()) {
+    try {
+      const row = await fetchPropertyBySlugFromApi(slug)
+      if (!row) return null
+      if ((row as any).status && (row as any).status !== 'Published') return null
+      return row as Property
+    } catch (error) {
+      console.error('Error fetching property by slug from RestNest API:', error)
+    }
+  }
+
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('properties')
