@@ -12,6 +12,7 @@ type Attempt = ReturnType<typeof publicAttempt>
 type CheckoutRewards = { status: 'sign_in' | 'different_email' } | { status: 'available'; balance: number; maxPoints: number }
 const money = (cents: number) => new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(cents / 100)
 const button = 'min-h-12 border border-gold bg-gold px-6 py-4 text-sm font-semibold uppercase tracking-wide text-white transition-colors hover:bg-gold/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-50 rounded-none'
+const quantityButton = 'grid size-11 place-items-center text-xl leading-none text-dark transition-colors enabled:hover:bg-gold/10 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-dark disabled:opacity-40'
 const labels = { quoted: 'Review your quote', ready: 'Secure test payment', requires_action: 'Verify test payment', pending: 'Confirming test payment', paid: 'Booking confirmed', failed: 'Payment not completed' }
 
 const displayDate = (value: string) => new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`))
@@ -172,32 +173,41 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
               className="min-w-0">
               <legend className="w-full text-2xl font-light text-dark">Enhance your stay</legend>
               <p id="checkout-add-ons-help" className="mt-2 text-sm leading-relaxed text-dark/75">You can add additional services for your stay. Taxes and fees may apply.</p>
-              <div className="mt-4 grid gap-2.5">
+              <div className="mt-4 grid gap-3">
                 {attempt.quote.addOns.map(addOn => {
                   const quantity = selectedAddOns.find(item => item.id === addOn.id)?.quantity ?? 0
+                  const selected = quantity > 0
                   const price = addOn.amountType === 'percent' ? `${addOn.amount / 100}%` : money(addOn.amount)
-                  return <div key={addOn.id} className={`border transition-colors ${quantity ? 'border-gold bg-gold/10' : 'border-gold/25 bg-white hover:border-gold/60'}`}>
-                    <label className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 px-3 py-3.5 text-sm has-[:enabled]:cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-dark/60 sm:px-4">
-                      <span className="min-w-0">
-                        <span className="block break-words font-semibold text-dark">{addOn.title}</span>
-                        <span id={`checkout-add-on-details-${addOn.id}`} className="block">
-                          <span className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                            <span className="font-semibold tabular-nums text-dark">{price}</span>
-                            {addOn.unit ? <span className="text-xs text-dark/70">{addOn.unit}</span> : null}
-                          </span>
-                          {addOn.description ? <span className="mt-1.5 block break-words text-xs leading-relaxed text-dark/75">{addOn.description}</span> : null}
-                        </span>
+                  const priceId = `checkout-add-on-price-${addOn.id}`
+                  const descriptionId = `checkout-add-on-description-${addOn.id}`
+                  return <div key={addOn.id} className={`border transition-colors ${selected ? 'border-gold/75 bg-gold/10' : 'border-gold/30 bg-white hover:border-gold/60'}`}>
+                    <label className="grid min-h-14 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 px-4 py-4 text-sm has-[:enabled]:cursor-pointer has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-dark">
+                      <span className="relative mt-px grid size-5 place-items-center">
+                        <input type="checkbox" aria-labelledby={`checkout-add-on-title-${addOn.id}`} aria-describedby={addOn.description ? `${priceId} ${descriptionId}` : priceId}
+                          checked={selected} onChange={event => changeAddOn(addOn.id, event.target.checked ? 1 : 0)}
+                          className="peer size-5 appearance-none border border-dark/40 bg-white outline-none checked:border-gold checked:bg-gold forced-colors:appearance-auto" />
+                        <span aria-hidden="true" className="pointer-events-none absolute hidden h-2.5 w-1.5 -translate-y-px rotate-45 border-r-2 border-b-2 border-dark peer-checked:block forced-colors:peer-checked:hidden" />
                       </span>
-                      <input type="checkbox" aria-label={addOn.title} aria-describedby={`checkout-add-on-details-${addOn.id}`}
-                        checked={quantity > 0} onChange={event => changeAddOn(addOn.id, event.target.checked ? 1 : 0)}
-                        className="mt-0.5 size-5 accent-gold" />
+                      <span className="grid min-w-0 gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,1fr)_auto]">
+                        <span id={`checkout-add-on-title-${addOn.id}`} className="break-words font-medium leading-5 text-dark">{addOn.title}</span>
+                        <span id={priceId} className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-5 sm:justify-end">
+                          <span className="font-semibold tabular-nums text-dark">{price}</span>
+                          {addOn.unit ? <span className="text-xs text-dark/70">{addOn.unit}</span> : null}
+                        </span>
+                        {addOn.description ? <span id={descriptionId} className="break-words text-xs leading-relaxed text-dark/70 sm:col-span-2">{addOn.description}</span> : null}
+                      </span>
                     </label>
-                    {quantity > 0 && addOn.maxQuantity > 1 ? <label className="mx-3 flex items-center justify-between gap-3 border-t border-gold/25 py-2 text-xs font-medium text-dark sm:mx-4">
-                      Quantity <select aria-label={`Quantity for ${addOn.title}`} value={quantity} onChange={event => changeAddOn(addOn.id, Number(event.target.value))}
-                        className="min-h-11 min-w-16 border border-gold/40 bg-white px-2.5 text-sm focus-visible:outline-dark">
-                        {Array.from({ length: addOn.maxQuantity }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
-                      </select>
-                    </label> : null}
+                    {selected && addOn.maxQuantity > 1 ? <div role="group" aria-label={`Quantity for ${addOn.title}`}
+                      className="mx-4 flex items-center justify-between gap-3 border-t border-gold/25 py-2.5">
+                      <span className="text-xs font-medium text-dark/75">Quantity</span>
+                      <div className="flex shrink-0 items-center divide-x divide-gold/25 border border-gold/40 bg-white">
+                        <button type="button" className={quantityButton} aria-label={`Decrease quantity for ${addOn.title}`}
+                          disabled={quantity <= 1} onClick={() => changeAddOn(addOn.id, quantity - 1)}>−</button>
+                        <output aria-label={`Selected quantity for ${addOn.title}`} className="grid size-11 place-items-center text-sm font-medium tabular-nums text-dark">{quantity}</output>
+                        <button type="button" className={quantityButton} aria-label={`Increase quantity for ${addOn.title}`}
+                          disabled={quantity >= addOn.maxQuantity} onClick={() => changeAddOn(addOn.id, quantity + 1)}>+</button>
+                      </div>
+                    </div> : null}
                   </div>
                 })}
               </div>
