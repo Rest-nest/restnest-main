@@ -153,6 +153,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Phase 4 started: remaining admin write APIs for experiences, blog posts, amenities and tenant content implemented and verified locally.
 - [x] Worker deployed to staging: `https://restnest-staging-api.hudsonargollo2.workers.dev`, version `e78d8ec4-35fd-4203-b517-280cf69f6406`. Live health and property reads verified.
 - [x] Parity verification recorded in `docs/database/D1_PARITY_VERIFICATION.md`: counts, foreign keys, integrity, critical null checks and owner-invoice/expense reconciliation passed.
+- [x] Functional parity evidence recorded in `docs/database/D1_FUNCTIONAL_PARITY.md`: Next.js build with `RESTNEST_API_ORIGIN` set to the staging Worker succeeded; 36/36 Next.js tests and 8/8 Worker tests passed.
 - [x] Rollback drill recorded in `docs/database/D1_ROLLBACK_TEST.md`: export, mutate and restore succeeded; integrity `ok`; 0 foreign-key violations.
 - [x] Production cutover plan drafted in `docs/database/D1_PRODUCTION_CUTOVER_PLAN.md` (plan only; approval-gated).
 - [x] Worker tests expanded to 8 (schema generator 5 + auth 3); typecheck and dry-run pass. Phase 4 paths verified locally with `wrangler dev`.

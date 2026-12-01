@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — D1 functional parity build evidence
+
+- Next.js build succeeded with `RESTNEST_API_ORIGIN` pointing to the staging Worker.
+- `generateStaticParams` and sitemap completed against staging D1.
+- Added `docs/database/D1_FUNCTIONAL_PARITY.md`.
+- Next.js tests: 36/36 pass; Worker tests: 8/8 pass.
+
 ## 2026-12-01 — Next.js sitemap dynamic routes migrated to D1
 
 - Sitemap now uses the D1 Worker for published properties, experiences and blog posts when `RESTNEST_API_ORIGIN` is set, with Supabase fallback.
