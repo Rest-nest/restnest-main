@@ -2,7 +2,7 @@
 
 **Repository:** `Rest-nest/restnest-main`  
 **Branch:** `main`  
-**Latest code commit recorded here:** `894cbeacd23f8a3f1f0dd47c8ab02a9746382744` (D1 normalized property read APIs). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
+**Latest code commit recorded here:** `7c9cf5cafb42480fa2344b347316dbe026275357` (Next.js env-driven D1 property adapter). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
 **Scope:** Every commit and tag push made during this engagement. The private source repository `RestNestHQ/restnest` was reference-only and was never committed to or pushed.
 
 ## Policy evidence
@@ -50,6 +50,7 @@ Times are UTC, taken from GitHub run creation times where available and from com
 | `fa7bc8c` | 2026-12-01 10:05 | feat: add D1 guest OTP backend (staging only) | `46618340757` | Success, 5/5 jobs |
 | `a3202ac` | 2026-12-01 10:25 | feat: add D1 remaining write APIs and realtime strategy phase 4 (staging only) | `46619724799` | Success, 5/5 jobs |
 | `894cbea` | 2026-12-01 10:45 | feat: add normalized property read APIs to D1 Worker | `46620528243` | Success, 5/5 jobs |
+| `7c9cf5c` | 2026-12-01 11:05 | feat: add env-driven D1 property read adapter to Next.js (staging only) | `46621422435` | Success, 5/5 jobs |
 
 ## Tag and release pushes
 

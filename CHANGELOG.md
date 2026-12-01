@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01 — Next.js env-driven D1 property adapter
+
+- Added `restnest-nextjs/src/lib/restnest-api.ts`.
+- `getAllProperties` and `getPropertyBySlug` now use the D1 Worker when `RESTNEST_API_ORIGIN` is set, while retaining Supabase fallback.
+- Next.js tests and placeholder-env build passed.
+
 ## 2026-12-01 — D1 normalized property read APIs
 
 - Property list/detail endpoints now return Supabase-compatible nested `property_images` and `property_amenities` data.
