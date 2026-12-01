@@ -9,3 +9,7 @@ ENVIRONMENT = "staging"
 binding = "DB"
 database_name = "restnest-staging"
 database_id = "1c8786a0-bcd7-49f2-8b94-71f07c21324f"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "restnest-staging-media"

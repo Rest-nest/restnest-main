@@ -16,8 +16,29 @@ interface D1Database {
   batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]>
 }
 
+interface R2Bucket {
+  put(key: string, value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob | null, options?: Record<string, unknown>): Promise<R2Object>
+  get(key: string): Promise<R2ObjectBody | null>
+  delete(key: string): Promise<void>
+}
+
+interface R2Object {
+  key: string
+  size: number
+  etag: string
+  httpMetadata?: { contentType?: string }
+}
+
+interface R2ObjectBody extends R2Object {
+  body: ReadableStream
+  arrayBuffer(): Promise<ArrayBuffer>
+  text(): Promise<string>
+}
+
 interface Env {
   DB: D1Database
+  MEDIA?: R2Bucket
   ENVIRONMENT?: string
   ALLOWED_ORIGIN?: string
+  MEDIA_PUBLIC_BASE_URL?: string
 }

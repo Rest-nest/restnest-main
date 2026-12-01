@@ -7,6 +7,7 @@ import {
   sessionCookie,
   sessionExpiryIso,
   sessionTtlSeconds,
+  hashPassword,
   sha256Hex,
   verifyPassword,
 } from './auth'
@@ -250,6 +251,189 @@ async function getTenantContent(context: RouteContext): Promise<Response> {
   return json({ rows }, 200, headers)
 }
 
+const PROPERTY_FIELDS = [
+  'title', 'slug', 'location', 'price_per_night', 'max_guests', 'bedrooms', 'bathrooms',
+  'square_footage', 'amenities', 'overview_content', 'bedrooms_content', 'pricing_content',
+  'featured_image_url', 'is_featured', 'status', 'hidden', 'price_type', 'display_order',
+  'is_extraordinary', 'hostaway_connected', 'hostaway_listing_id', 'maps_link', 'owner_name',
+  'owner_email', 'owner_phone', 'owner_documents', 'street_address', 'city', 'state',
+  'postal_code', 'country', 'pid', 'image_category_config', 'where_youll_sleep',
+  'is_password_protected', 'license_number',
+] as const
+
+const NUMERIC_PROPERTY_FIELDS = new Set(['price_per_night', 'max_guests', 'bedrooms', 'bathrooms', 'square_footage', 'display_order', 'hostaway_listing_id'])
+const BOOLEAN_PROPERTY_FIELDS = new Set(['is_featured', 'hidden', 'is_extraordinary', 'hostaway_connected', 'is_password_protected'])
+const JSON_PROPERTY_FIELDS = new Set(['amenities', 'owner_documents', 'image_category_config', 'where_youll_sleep', 'location'])
+
+function coercePropertyField(name: string, value: unknown): unknown {
+  if (value === null) return null
+  if (NUMERIC_PROPERTY_FIELDS.has(name)) return Number(value)
+  if (BOOLEAN_PROPERTY_FIELDS.has(name)) return value ? 1 : 0
+  if (JSON_PROPERTY_FIELDS.has(name)) return typeof value === 'string' ? value : JSON.stringify(value)
+  return String(value)
+}
+
+async function requireAdminUser(context: RouteContext): Promise<Record<string, unknown> | Response> {
+  const user = await getSessionUser(context.db, context.request)
+  if (!user) return json({ error: 'unauthenticated' }, 401, corsHeaders(context.request, context.env))
+  if (!(await isAdmin(context.db, user.id))) {
+    return json({ error: 'forbidden' }, 403, corsHeaders(context.request, context.env))
+  }
+  return user
+}
+
+async function handleCreateProperty(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  const slug = typeof body.slug === 'string' ? body.slug.trim() : ''
+  if (!title || !slug) return json({ error: 'title_and_slug_required' }, 400, headers)
+
+  const provided = PROPERTY_FIELDS.filter((field) => body[field] !== undefined)
+  const columns = ['id', 'created_at', 'updated_at', ...provided]
+  const now = nowIso()
+  const values: unknown[] = [crypto.randomUUID(), now, now, ...provided.map((field) => coercePropertyField(field, body[field]))]
+  const placeholders = columns.map(() => '?').join(', ')
+  await context.db.run(
+    `INSERT INTO properties (${columns.map((column) => `"${column}"`).join(', ')}) VALUES (${placeholders})`,
+    values,
+  )
+  return json({ ok: true }, 201, headers)
+}
+
+async function handleUpdateProperty(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const provided = PROPERTY_FIELDS.filter((field) => body[field] !== undefined)
+  if (provided.length === 0) return json({ error: 'no_fields_provided' }, 400, headers)
+
+  const assignments = provided.map((field) => `"${field}" = ?`).join(', ')
+  const values = [...provided.map((field) => coercePropertyField(field, body[field])), nowIso(), id]
+  await context.db.run(`UPDATE properties SET ${assignments}, updated_at = ? WHERE id = ?`, values)
+  return json({ ok: true }, 200, headers)
+}
+
+async function handleSetPropertyPassword(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const enabled = Boolean(body.enabled)
+  const password = typeof body.password === 'string' ? body.password : ''
+
+  if (enabled) {
+    if (password) {
+      if (password.length < 8) return json({ error: 'password_too_short' }, 400, headers)
+      const hash = await hashPassword(password)
+      await context.db.run(
+        `INSERT INTO property_access_passwords (property_id, password_hash, updated_at, updated_by)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(property_id) DO UPDATE SET password_hash = excluded.password_hash, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+        [id, hash, nowIso(), admin.id],
+      )
+      await context.db.run('DELETE FROM property_access_sessions WHERE property_id = ?', [id])
+    } else {
+      const existing = await context.db.first<{ one: number }>('SELECT 1 AS one FROM property_access_passwords WHERE property_id = ?', [id])
+      if (!existing) return json({ error: 'password_required' }, 400, headers)
+    }
+    await context.db.run('UPDATE properties SET is_password_protected = 1, updated_at = ? WHERE id = ?', [nowIso(), id])
+  } else {
+    await context.db.run('DELETE FROM property_access_passwords WHERE property_id = ?', [id])
+    await context.db.run('DELETE FROM property_access_sessions WHERE property_id = ?', [id])
+    await context.db.run('UPDATE properties SET is_password_protected = 0, updated_at = ? WHERE id = ?', [nowIso(), id])
+  }
+  return json({ ok: true }, 200, headers)
+}
+
+async function handleMediaUpload(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  if (!context.env.MEDIA) return json({ error: 'media_binding_missing' }, 503, headers)
+
+  const form = await context.request.formData()
+  const file = form.get('file')
+  if (!(file instanceof File)) return json({ error: 'file_required' }, 400, headers)
+  if (file.size > 10 * 1024 * 1024) return json({ error: 'file_too_large' }, 413, headers)
+
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+  const key = `uploads/${crypto.randomUUID()}-${safeName}`
+  await context.env.MEDIA.put(key, file.stream(), { httpMetadata: { contentType: file.type || 'application/octet-stream' } })
+  const base = context.env.MEDIA_PUBLIC_BASE_URL?.replace(/\/$/, '')
+  const publicUrl = base ? `${base}/${key}` : `r2://${key}`
+  const id = crypto.randomUUID()
+  await context.db.run(
+    `INSERT INTO media_objects (id, r2_key, public_url, content_type, size_bytes, uploaded_by)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [id, key, publicUrl, file.type || null, file.size, admin.id],
+  )
+  return json({ object: { id, key, public_url: publicUrl, content_type: file.type || null, size_bytes: file.size } }, 201, headers)
+}
+
+async function handleMediaList(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
+  const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
+  const rows = await context.db.all<Record<string, unknown>>('SELECT * FROM media_objects ORDER BY created_at DESC LIMIT ? OFFSET ?', [limit, offset])
+  return json({ rows, limit, offset }, 200, headers)
+}
+
+async function handlePropertyAccessVerify(context: RouteContext, slug: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const ip = context.request.headers.get('CF-Connecting-IP') || context.request.headers.get('X-Forwarded-For') || 'unknown'
+  const ipHash = await sha256Hex(ip)
+  const allowed = await checkRateLimit(context.db, `property-access:${ipHash}`, 20, 15 * 60)
+  if (!allowed) return json({ error: 'rate_limited' }, 429, headers)
+
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const password = typeof body.password === 'string' ? body.password : ''
+  if (!password) return json({ error: 'password_required' }, 400, headers)
+
+  const property = await context.db.first<{ id: string }>('SELECT id FROM properties WHERE slug = ? AND is_password_protected = 1 LIMIT 1', [slug])
+  if (!property) return json({ error: 'not_found_or_not_protected' }, 404, headers)
+
+  const credential = await context.db.first<{ password_hash: string }>('SELECT password_hash FROM property_access_passwords WHERE property_id = ?', [property.id])
+  if (!credential || !(await verifyPassword(password, credential.password_hash))) {
+    return json({ error: 'invalid_password' }, 401, headers)
+  }
+
+  const token = createSessionToken()
+  await context.db.run(
+    'INSERT INTO property_access_sessions (token_hash, property_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+    [await sha256Hex(token), property.id, sessionExpiryIso(), nowIso()],
+  )
+  return json({ ok: true, access_token: token }, 200, headers)
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const headers = corsHeaders(request, env)
@@ -283,7 +467,25 @@ export default {
       }
 
       if (url.pathname === '/api/properties' && request.method === 'GET') return await listRows(context, 'properties')
+      if (url.pathname.startsWith('/api/properties/') && url.pathname.endsWith('/access') && request.method === 'POST') {
+        const slug = decodeURIComponent(url.pathname.replace('/api/properties/', '').replace(/\/access$/, ''))
+        return await handlePropertyAccessVerify(context, slug)
+      }
       if (url.pathname.startsWith('/api/properties/') && request.method === 'GET') return await getBySlug(context)
+
+      if (url.pathname === '/admin/properties' && request.method === 'POST') return await handleCreateProperty(context)
+      if (url.pathname.startsWith('/admin/properties/') && url.pathname.endsWith('/password') && request.method === 'POST') {
+        const id = decodeURIComponent(url.pathname.replace('/admin/properties/', '').replace(/\/password$/, ''))
+        return await handleSetPropertyPassword(context, id)
+      }
+      if (url.pathname.startsWith('/admin/properties/') && request.method === 'PATCH') {
+        const id = decodeURIComponent(url.pathname.replace('/admin/properties/', ''))
+        return await handleUpdateProperty(context, id)
+      }
+
+      if (url.pathname === '/admin/media' && request.method === 'GET') return await handleMediaList(context)
+      if (url.pathname === '/admin/media' && request.method === 'POST') return await handleMediaUpload(context)
+
       if (url.pathname === '/api/experiences' && request.method === 'GET') return await listRows(context, 'experiences')
       if (url.pathname === '/api/blog-posts' && request.method === 'GET') return await listRows(context, 'blog_posts')
       if (url.pathname === '/api/locations' && request.method === 'GET') return await listRows(context, 'locations')

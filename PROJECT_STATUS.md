@@ -148,8 +148,9 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Remote `PRAGMA foreign_key_check` returned no violations. Remote `PRAGMA integrity_check` was rejected by the D1 API, so a read-only staging export was checked locally with SQLite and returned `ok`.
 - [x] Documented the decision in `docs/adr/ADR-007.md` and the procedure/evidence in `docs/database/D1_STAGING.md`. ADR-001 is retained as the superseded evaluation record.
 - [x] ADR-008 accepted for staging implementation. Phase 1 started: Worker auth, sessions, roles and read APIs implemented; migration `0002_auth_and_sessions.sql` applied locally and to staging D1.
-- [x] Worker tests expanded to 8 (schema generator 5 + auth 3); typecheck and dry-run pass. Auth login/me/logout and property reads verified locally.
-- [ ] Remote end-to-end auth verification and additional admin/write APIs remain.
+- [x] Phase 2 started: admin authorization, property create/update, property-password management, property-access verification, media upload/list and migration `0003_media_objects.sql` implemented. R2 bucket `restnest-staging-media` created.
+- [x] Worker tests expanded to 8 (schema generator 5 + auth 3); typecheck and dry-run pass. Phase 2 paths verified locally with `wrangler dev`.
+- [ ] Remote end-to-end verification, guest flows, realtime replacement, functional parity and production cutover remain.
 - [ ] Application integration is not complete: Supabase Auth, Storage, Realtime, RPC, RLS, functions, triggers and PostgreSQL-specific fields still need approved replacements.
 - [ ] No functional parity tests, Hostaway/booking reconciliation, production cutover plan, DNS change or production deployment have been performed.
 
@@ -181,7 +182,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | Architecture ADR | ADR-007 accepted for staging | `docs/adr/ADR-001..007.md`, linked from `DECISIONS.md` | ADR-002 approval; separate production cutover approval |
 | Database evaluation | Live inventory done | Read-only Supabase export: 37 public tables, 17,628 rows, 71 policies, 19 functions, 14 triggers; ADR-001/ADR-007 | Backup/PITR verification; storage bytes |
 | D1 staging migration | Data-level parity verified | `worker/`, `docs/database/D1_STAGING.md`; 38/38 counts, 17,633 rows, FK check clean | Auth, storage, realtime, RLS replacement; functional parity |
-| D1 application rewrite | Phase 1 in progress | `worker/src/index.ts`, `worker/src/auth-utils.mjs`, `worker/migrations/0002_auth_and_sessions.sql`; 8 tests pass | Admin/write APIs, storage, realtime, parity |
+| D1 application rewrite | Phase 2 in progress | Phase 1 plus `worker/migrations/0003_media_objects.sql`, R2 binding, admin property/media/password APIs; 8 tests pass | Remote verification, guest flows, realtime, parity |
 | CI and staging | CI green, staging pending | `.github/workflows/ci.yml` active; run `46171646831` success (4/4 jobs); first run caught and fixed undeclared dependency | Cloudflare access, real secrets |
 | Public website | Ready for parity audit | Next.js 16 and legacy Vite apps imported into canonical; builds verified | Feature-parity matrix; pre-existing lint errors |
 | Source tooling repairs | Imported | Canonical commit `f98d651` contains all three repairs | None |

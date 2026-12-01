@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-01 — D1 admin, media and property-access phase 2 (staging only)
+
+- Added admin authorization and write APIs: create/update properties, set or disable property passwords, and upload/list R2 media.
+- Added property-access verification endpoint using the existing `property_access_passwords` and `property_access_sessions` tables.
+- Added migration `0003_media_objects.sql` and R2 binding `MEDIA` for `restnest-staging-media`.
+- Created staging R2 bucket `restnest-staging-media` and applied migration `0003` locally and remotely.
+- Verified phase 2 paths locally with `wrangler dev`: login, admin property create, media upload/list. No Worker deployment or production change.
+
 ## 2026-12-01 — D1 auth and read API phase 1 (staging only)
 
 - Implemented first-party Worker auth: PBKDF2 password hashing, D1 sessions, login/logout/me, rate limiting, admin-role lookup and role-aware responses.
