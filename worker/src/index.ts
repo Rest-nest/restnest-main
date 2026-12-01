@@ -289,6 +289,66 @@ async function getPropertyDetail(context: RouteContext, slug: string): Promise<R
   return json({ row: property }, 200, headers)
 }
 
+function normalizeExperience(row: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!row) return null
+  const result = { ...row }
+  if (typeof result.inclusions === 'string') {
+    try { result.inclusions = JSON.parse(result.inclusions) } catch { /* keep original */ }
+  }
+  if (typeof result.is_featured === 'number') result.is_featured = Boolean(result.is_featured)
+  return result
+}
+
+function normalizeBlogPost(row: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!row) return null
+  const result = { ...row }
+  if (typeof result.tags === 'string') {
+    try { result.tags = JSON.parse(result.tags) } catch { /* keep original */ }
+  }
+  if (typeof result.is_featured === 'number') result.is_featured = Boolean(result.is_featured)
+  return result
+}
+
+async function listExperiences(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
+  const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
+  try {
+    const rows = await context.db.all<Record<string, unknown>>('SELECT * FROM experiences ORDER BY created_at DESC LIMIT ? OFFSET ?', [limit, offset])
+    return json({ rows: rows.map((row) => normalizeExperience(row)), limit, offset }, 200, headers)
+  } catch (error) {
+    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  }
+}
+
+async function getExperienceBySlug(context: RouteContext, slug: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  if (!slug) return json({ error: 'slug_required' }, 400, headers)
+  const row = await context.db.first<Record<string, unknown>>('SELECT * FROM experiences WHERE slug = ? LIMIT 1', [slug])
+  if (!row) return json({ error: 'not_found' }, 404, headers)
+  return json({ row: normalizeExperience(row) }, 200, headers)
+}
+
+async function listBlogPosts(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
+  const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
+  try {
+    const rows = await context.db.all<Record<string, unknown>>('SELECT * FROM blog_posts ORDER BY publish_date DESC, created_at DESC LIMIT ? OFFSET ?', [limit, offset])
+    return json({ rows: rows.map((row) => normalizeBlogPost(row)), limit, offset }, 200, headers)
+  } catch (error) {
+    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  }
+}
+
+async function getBlogPostBySlug(context: RouteContext, slug: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  if (!slug) return json({ error: 'slug_required' }, 400, headers)
+  const row = await context.db.first<Record<string, unknown>>('SELECT * FROM blog_posts WHERE slug = ? LIMIT 1', [slug])
+  if (!row) return json({ error: 'not_found' }, 404, headers)
+  return json({ row: normalizeBlogPost(row) }, 200, headers)
+}
+
 async function listRows(context: RouteContext, table: string): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
@@ -752,8 +812,10 @@ export default {
 
       if (url.pathname === '/admin/tenant-content' && request.method === 'POST') return await handleTenantContentUpdate(context)
 
-      if (url.pathname === '/api/experiences' && request.method === 'GET') return await listRows(context, 'experiences')
-      if (url.pathname === '/api/blog-posts' && request.method === 'GET') return await listRows(context, 'blog_posts')
+      if (url.pathname === '/api/experiences' && request.method === 'GET') return await listExperiences(context)
+      if (url.pathname.startsWith('/api/experiences/') && request.method === 'GET') return await getExperienceBySlug(context, decodeURIComponent(url.pathname.replace('/api/experiences/', '')))
+      if (url.pathname === '/api/blog-posts' && request.method === 'GET') return await listBlogPosts(context)
+      if (url.pathname.startsWith('/api/blog-posts/') && request.method === 'GET') return await getBlogPostBySlug(context, decodeURIComponent(url.pathname.replace('/api/blog-posts/', '')))
       if (url.pathname === '/api/locations' && request.method === 'GET') return await listRows(context, 'locations')
       if (url.pathname === '/api/amenities' && request.method === 'GET') return await listRows(context, 'amenities')
       if (url.pathname.startsWith('/api/tenant-content/') && request.method === 'GET') return await getTenantContent(context)
