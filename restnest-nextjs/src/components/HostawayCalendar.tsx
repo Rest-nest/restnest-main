@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { formatDateLocal, getCalendar, type CalendarDay } from '@/lib/hostaway-client'
+import { eligibleDepartures, parseCalendarDate } from '@/lib/hostaway-calendar'
 
 interface HostawayCalendarProps {
   listingId: number
@@ -12,6 +13,7 @@ interface HostawayCalendarProps {
 }
 
 const monthsPerRequest = 4
+const initialSearchMonths = 12
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' })
 const dateLabel = new Intl.DateTimeFormat('en-US', { dateStyle: 'full' })
@@ -20,10 +22,7 @@ function shiftMonth(date: Date, offset = 0) {
   return new Date(date.getFullYear(), date.getMonth() + offset, 1)
 }
 
-function parseDay(value: string) {
-  const [year, month, day] = value.split('-').map(Number)
-  return new Date(year, month - 1, day)
-}
+const shortDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
 
 export default function HostawayCalendar({
   listingId,
@@ -33,13 +32,12 @@ export default function HostawayCalendar({
   externalCheckOut,
 }: HostawayCalendarProps) {
   const [initialMonth] = useState(() => shiftMonth(externalCheckIn || new Date()))
-  const [requestedMonth, setRequestedMonth] = useState(initialMonth)
+  const [request, setRequest] = useState(() => ({ month: initialMonth, searchAhead: !externalCheckIn }))
   const [viewedMonth, setViewedMonth] = useState<Date | null>(externalCheckIn ? initialMonth : null)
   const [dates, setDates] = useState(new Map<string, CalendarDay>())
   const [loadedMonths, setLoadedMonths] = useState(new Set<string>())
   const [retry, setRetry] = useState(0)
   const [fetchError, setFetchError] = useState<string | null>(null)
-  const [selectionError, setSelectionError] = useState<string | null>(null)
 
   const today = formatDateLocal(new Date())
   const checkIn = externalCheckIn ? formatDateLocal(externalCheckIn) : null
@@ -49,83 +47,87 @@ export default function HostawayCalendar({
   const monthStart = formatDateLocal(currentMonth)
   const nextMonth = shiftMonth(currentMonth, 1)
   const nextMonthStart = formatDateLocal(nextMonth)
-  const requestedMonthKey = formatDateLocal(requestedMonth)
+  const requestedMonthKey = formatDateLocal(request.month)
   const monthLoaded = loadedMonths.has(monthStart)
   const loading = !monthLoaded && fetchError !== requestedMonthKey
   const error = !monthLoaded && fetchError === requestedMonthKey
-  const monthDays = Array.from(dates.values()).filter(day => day.date >= monthStart && day.date < nextMonthStart && day.date >= today && day.isAvailable)
-  const minStay = checkIn ? dates.get(checkIn)?.minimumStay ?? 1 : null
-  const nextAvailableDay = Array.from(dates.values())
-    .filter(day => day.date >= nextMonthStart && day.isAvailable)
-    .sort((a, b) => a.date.localeCompare(b.date))[0]
+  const arrivalDates = useMemo(() => {
+    return Array.from(dates.keys()).filter(key => key >= today && !eligibleDepartures(dates, key).next().done).sort()
+  }, [dates, today])
+  const selectableDates = selectingCheckout && checkIn ? Array.from(eligibleDepartures(dates, checkIn)) : arrivalDates
+  const selectable = new Set(selectableDates)
+  const hasDatesInMonth = selectableDates.some(key => key >= monthStart && key < nextMonthStart)
+  const nextAvailableDate = selectableDates.find(key => key >= nextMonthStart)
+  const minStay = checkIn ? dates.get(checkIn)?.minimumStay : undefined
 
   useEffect(() => {
     let active = true
-    const lastDay = new Date(requestedMonth.getFullYear(), requestedMonth.getMonth() + monthsPerRequest, 0)
-
-    getCalendar(listingId, requestedMonthKey, formatDateLocal(lastDay), defaultPrice)
-      .then(data => {
+    async function loadAvailability() {
+      const fetched = new Map<string, CalendarDay>()
+      const months = new Set<string>()
+      let firstArrival: string | undefined
+      const monthsToCheck = request.searchAhead ? initialSearchMonths : monthsPerRequest
+      for (let offset = 0; offset < monthsToCheck; offset += monthsPerRequest) {
+        const from = formatDateLocal(shiftMonth(request.month, offset))
+        // Include the following month so stays can cross the edge of a loaded range.
+        const end = shiftMonth(request.month, offset + monthsPerRequest + 1)
+        end.setDate(0)
+        const data = await getCalendar(listingId, from, formatDateLocal(end), defaultPrice)
         if (!active) return
-        setDates(previous => {
-          const updated = new Map(previous)
-          for (const date of previous.keys()) {
-            if (date >= requestedMonthKey && date <= formatDateLocal(lastDay)) updated.delete(date)
-          }
-          for (const day of data) updated.set(day.date, day)
-          return updated
-        })
-        setLoadedMonths(previous => {
-          const updated = new Set(previous)
-          for (let offset = 0; offset < monthsPerRequest; offset++) {
-            updated.add(formatDateLocal(shiftMonth(requestedMonth, offset)))
-          }
-          return updated
-        })
-        const firstAvailable = data
-          .filter(day => day.date >= today && day.isAvailable)
-          .sort((a, b) => a.date.localeCompare(b.date))[0]
-        setViewedMonth(previous => previous || (firstAvailable ? shiftMonth(parseDay(firstAvailable.date)) : initialMonth))
+
+        for (const day of data) fetched.set(day.date, day)
+        for (let index = 0; index < monthsPerRequest; index++) {
+          months.add(formatDateLocal(shiftMonth(request.month, offset + index)))
+        }
+        if (request.searchAhead) {
+          const searchEnd = formatDateLocal(shiftMonth(request.month, offset + monthsPerRequest))
+          firstArrival = Array.from(fetched.keys()).sort().find(key =>
+            key >= today && key < searchEnd && !eligibleDepartures(fetched, key).next().done
+          )
+          if (firstArrival) break
+        }
+      }
+
+      setDates(previous => {
+        const updated = new Map(previous)
+        const end = formatDateLocal(shiftMonth(request.month, months.size + 1))
+        for (const key of updated.keys()) {
+          if (key >= requestedMonthKey && key < end) updated.delete(key)
+        }
+        for (const [key, day] of fetched) updated.set(key, day)
+        return updated
       })
-      .catch(() => {
-        if (active) setFetchError(requestedMonthKey)
-      })
+      setLoadedMonths(previous => new Set([...previous, ...months]))
+      setViewedMonth(previous => previous ?? (firstArrival ? shiftMonth(parseCalendarDate(firstArrival)) : initialMonth))
+    }
+
+    loadAvailability().catch(() => {
+      if (active) setFetchError(requestedMonthKey)
+    })
 
     return () => { active = false }
-  }, [defaultPrice, initialMonth, listingId, requestedMonth, requestedMonthKey, retry, today])
+  }, [defaultPrice, initialMonth, listingId, request, requestedMonthKey, retry, today])
 
   function showMonth(month: Date) {
     setViewedMonth(month)
-    setSelectionError(null)
     if (!loadedMonths.has(formatDateLocal(month))) {
       setFetchError(null)
-      setRequestedMonth(month)
+      setRequest({ month, searchAhead: false })
     }
   }
 
-  function selectDay(day: CalendarDay) {
-    setSelectionError(null)
-    const clickedDate = parseDay(day.date)
-    if (!externalCheckIn || !checkIn || checkOut || day.date <= checkIn) {
-      onDateSelect(clickedDate, null)
+  function selectDay(key: string) {
+    const clickedDate = parseCalendarDate(key)
+    if (selectingCheckout && externalCheckIn) {
+      onDateSelect(externalCheckIn, clickedDate)
       return
     }
 
-    const cursor = new Date(externalCheckIn)
-    let nights = 0
-    while (formatDateLocal(cursor) < day.date) {
-      if (!dates.get(formatDateLocal(cursor))?.isAvailable) {
-        setSelectionError('Choose a stay with no unavailable nights in between.')
-        return
-      }
-      nights += 1
-      cursor.setDate(cursor.getDate() + 1)
+    onDateSelect(clickedDate, null)
+    const firstDeparture = eligibleDepartures(dates, key).next().value
+    if (firstDeparture && firstDeparture >= nextMonthStart) {
+      showMonth(shiftMonth(parseCalendarDate(firstDeparture)))
     }
-    if (nights < (minStay ?? 1)) {
-      setSelectionError('Choose at least ' + minStay + ' nights for this check-in date.')
-      return
-    }
-
-    onDateSelect(externalCheckIn, clickedDate)
   }
 
   const daysInMonth = new Date(nextMonth.getFullYear(), nextMonth.getMonth(), 0).getDate()
@@ -180,23 +182,24 @@ export default function HostawayCalendar({
       ) : (
         <>
           <div className="border-b border-dark/10 px-3 py-2">
-            <p className="text-sm font-semibold text-dark">{selectionPrompt}</p>
+            <p className="text-sm font-semibold text-dark" aria-live="polite">{selectionPrompt}</p>
             <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-dark/75">
               <li className="flex items-center gap-1"><span className="size-2.5 border border-dark/30 bg-white" aria-hidden="true" />Available</li>
               <li className="flex items-center gap-1"><span className="size-2.5 border border-dark/10 bg-dark/10" aria-hidden="true" />Unavailable</li>
               <li className="flex items-center gap-1"><span className="size-2.5 bg-gold" aria-hidden="true" />Selected</li>
             </ul>
           </div>
-          {monthDays.length === 0 ? (
+          {!hasDatesInMonth && (
             <div className="p-4 text-sm text-dark/80" role="status">
-              <p>No dates available in {monthLabel.format(currentMonth)}.</p>
-              {nextAvailableDay && (
-                <button type="button" className="mt-1 min-h-10 font-semibold underline" onClick={() => showMonth(shiftMonth(parseDay(nextAvailableDay.date)))}>
-                  Jump to next available dates
+              <p>No {selectingCheckout ? 'check-outs for this stay' : 'available check-ins'} in {monthLabel.format(currentMonth)}.</p>
+              {nextAvailableDate && (
+                <button type="button" className="mt-1 min-h-10 font-semibold underline" onClick={() => showMonth(shiftMonth(parseCalendarDate(nextAvailableDate)))}>
+                  View {monthLabel.format(parseCalendarDate(nextAvailableDate))}
                 </button>
               )}
             </div>
-          ) : (
+          )}
+          {(hasDatesInMonth || (checkIn && checkIn >= monthStart && checkIn < nextMonthStart) || (checkOut && checkOut >= monthStart && checkOut < nextMonthStart)) && (
             <div className="p-2">
               <div className="mb-1 grid grid-cols-7 text-center text-xs text-dark/65" aria-hidden="true">
                 {weekdays.map(day => <span key={day}>{day}</span>)}
@@ -208,10 +211,10 @@ export default function HostawayCalendar({
                   const date = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), dayNumber)
                   const key = formatDateLocal(date)
                   const day = dates.get(key)
-                  const available = Boolean(day?.isAvailable && key >= today)
+                  const available = selectable.has(key)
                   const endpoint = key === checkIn ? 'Check-in' : key === checkOut ? 'Check-out' : null
                   const inRange = Boolean(checkIn && checkOut && key > checkIn && key < checkOut)
-                  const style = endpoint ? 'bg-gold font-semibold text-white' : inRange ? 'bg-gold/20' : available ? 'border-dark/10 hover:border-gold hover:bg-gold/10' : 'bg-dark/5 text-dark/55 line-through'
+                  const style = endpoint ? 'bg-gold font-semibold text-dark' : inRange ? 'bg-gold/20' : available ? 'border-dark/10 text-dark hover:border-gold hover:bg-gold/10' : 'bg-dark/5 text-dark/55 line-through'
                   return (
                     <button
                       key={key}
@@ -219,26 +222,22 @@ export default function HostawayCalendar({
                       disabled={!available}
                       aria-pressed={Boolean(endpoint || inRange)}
                       aria-label={dateLabel.format(date) + ', ' + (endpoint || (available ? 'available' : 'unavailable'))}
-                      onClick={() => { if (day) selectDay(day) }}
-                      className={'flex min-h-9 flex-col items-center justify-center border border-transparent px-0.5 text-sm leading-tight lg:min-h-10 ' + style}
+                      onClick={() => selectDay(key)}
+                      className={'flex min-h-11 flex-col items-center justify-center border border-transparent px-0.5 text-sm leading-tight focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-dark ' + style}
                     >
                       {dayNumber}
                       {endpoint ? <small className="text-[9px] uppercase">{endpoint === 'Check-in' ? 'In' : 'Out'}</small>
-                        : available && day && day.price > 0 && <small className="text-[9px] text-dark/70">${day.price.toLocaleString('en-US')}</small>}
+                        : !selectingCheckout && available && day && day.price > 0 && <small className="text-[10px] text-dark/75">${day.price.toLocaleString('en-US')}</small>}
                     </button>
                   )
                 })}
               </div>
             </div>
           )}
-          {selectionError && <p className="px-3 pb-2 text-xs text-red-700" role="alert">{selectionError}</p>}
           {checkIn && (
             <div className="flex flex-wrap items-center justify-between gap-x-2 border-t border-dark/10 px-3 text-xs text-dark/75">
-              <span>{parseDay(checkIn).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}{checkOut ? ' – ' + parseDay(checkOut).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ' · Check-in'}</span>
-              <button type="button" className="min-h-10 font-semibold underline" onClick={() => {
-                setSelectionError(null)
-                onDateSelect(null, null)
-              }}>Clear dates</button>
+              <span>{shortDate.format(parseCalendarDate(checkIn))}{checkOut ? ' – ' + shortDate.format(parseCalendarDate(checkOut)) : ' · Check-in'}</span>
+              <button type="button" className="min-h-11 font-semibold underline" onClick={() => onDateSelect(null, null)}>Clear dates</button>
             </div>
           )}
         </>

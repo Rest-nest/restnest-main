@@ -25,6 +25,9 @@ export interface CalendarDay {
   isAvailable: boolean
   price: number
   minimumStay: number
+  maximumStay?: number
+  closedOnArrival?: boolean
+  closedOnDeparture?: boolean
 }
 
 export interface HostawayBookingRequest {
@@ -56,6 +59,9 @@ interface CalendarApiDay {
   date: string
   isAvailable: number
   minimumStay: number
+  maximumStay?: number
+  closedOnArrival?: boolean | number | null
+  closedOnDeparture?: boolean | number | null
   price?: number
 }
 
@@ -198,6 +204,9 @@ export const getCalendar = async (
     isAvailable: day.isAvailable === 1,
     price: day.price || defaultPrice,
     minimumStay: day.minimumStay || 1,
+    maximumStay: day.maximumStay,
+    closedOnArrival: day.closedOnArrival === 1 || day.closedOnArrival === true,
+    closedOnDeparture: day.closedOnDeparture === 1 || day.closedOnDeparture === true,
   }))
 }
 

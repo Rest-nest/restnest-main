@@ -78,6 +78,7 @@ export default function PropertyBookingForm({
   const fallbackTotalPrice = !isHostawayBooking && nights > 0 && defaultPrice ? defaultPrice * nights : 0
   const displayPrice = priceBreakdown?.totalPrice ?? fallbackTotalPrice
   const displayCurrency = priceBreakdown?.currency || 'CAD'
+  const formattedTotal = displayPrice.toLocaleString('en-US', { style: 'currency', currency: displayCurrency, currencyDisplay: 'narrowSymbol' })
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(min-width: 1024px)')
@@ -97,6 +98,12 @@ export default function PropertyBookingForm({
       .catch(() => { if (active) setStagingCheckoutEnabled(false) })
     return () => { active = false }
   }, [])
+
+  useEffect(() => {
+    if (!mobileBookingOpen || !mobileBodyRef.current) return
+    mobileBodyRef.current.scrollTop = 0
+    mobileTitleRef.current?.focus({ preventScroll: true })
+  }, [bookingStep, mobileBookingOpen])
 
   useEffect(() => {
     if (!isDesktopViewport) return
@@ -185,19 +192,12 @@ export default function PropertyBookingForm({
     setErrorMessage(null)
   }
 
-  const resetMobileScroll = () => {
-    if (!mobileBodyRef.current) return
-    mobileBodyRef.current.scrollTop = 0
-    mobileTitleRef.current?.focus({ preventScroll: true })
-  }
-
   const handleNextStep = () => {
     setErrorMessage(null)
     setSuccessMessage(null)
 
     if (canProceedToNextStep() && bookingStep < 2) {
       setBookingStep(bookingStep + 1)
-      resetMobileScroll()
     }
   }
 
@@ -205,7 +205,6 @@ export default function PropertyBookingForm({
     setErrorMessage(null)
     if (bookingStep > 1) {
       setBookingStep(bookingStep - 1)
-      resetMobileScroll()
     }
   }
 
@@ -419,7 +418,7 @@ export default function PropertyBookingForm({
                   ))}
                 </select>
               </div>
-              <div className="border border-gold/20 bg-gold/5 p-2.5 sm:p-4">
+              <div className={isHostawayBooking ? '' : 'border border-gold/20 bg-gold/5 p-2.5 sm:p-4'}>
                 <p className="text-xs font-semibold text-gold uppercase tracking-wide mb-3 flex items-center gap-1">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor" className="w-4 h-4">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
@@ -493,7 +492,7 @@ export default function PropertyBookingForm({
                 )}
 
                 {nights > 0 && (
-                  <div className="bg-white border-2 border-gold/40 p-3 flex items-center justify-between animate-fadeIn max-lg:rounded-lg max-lg:p-4 max-lg:shadow-sm mt-3">
+                  <div className="bg-white border-2 border-gold/40 p-3 flex items-center justify-between animate-fadeIn max-lg:hidden mt-3">
                     <div className="flex items-center gap-2">
                       <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor" className="w-5 h-5 text-gold">
                         <path strokeLinecap="round" strokeLinejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
@@ -509,7 +508,7 @@ export default function PropertyBookingForm({
                 )}
 
                 {priceBreakdown && (
-                  <div className="mt-3 space-y-2 border-t border-gold/20 pt-3 text-sm text-dark/75">
+                  <div className="mt-3 space-y-2 border-t border-gold/20 pt-3 text-sm text-dark/75 max-lg:hidden">
                     {priceBreakdown.components.map((component, index) => (
                       <div key={`${component.name || component.title}-${index}`} className="flex justify-between gap-4">
                         <span>{component.title}</span>
@@ -683,7 +682,7 @@ export default function PropertyBookingForm({
       </div>
 
       {!isDesktopViewport && (
-        <div className="lg:hidden fixed inset-x-0 bottom-0 z-[90] border-t border-gold/20 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(0,0,0,0.08)]">
+        <div className={`lg:hidden fixed inset-x-0 bottom-0 z-[90] border-t border-gold/20 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(0,0,0,0.08)] ${mobileBookingOpen ? 'opacity-0 pointer-events-none' : ''}`}>
           <button
             type="button"
             onClick={() => setMobileBookingOpen(true)}
@@ -731,10 +730,19 @@ export default function PropertyBookingForm({
 
               {!successMessage && (
                 <div className="shrink-0 border-t border-gold/20 bg-white px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-                  {bookingStep === 1 && !canProceedToNextStep() && (
-                    <p className="mb-1.5 text-center text-xs text-dark/70" aria-live="polite">
-                      {!checkInDate ? 'Choose your check-in date.' : !checkOutDate ? 'Choose your check-out date.' : pricingError ? 'Choose different dates to continue.' : 'Checking the total for your stay.'}
-                    </p>
+                  {bookingStep === 1 && (!canProceedToNextStep() || displayPrice > 0) && (
+                    <div className="mb-2 text-sm text-dark/75" aria-live="polite">
+                      {canProceedToNextStep() ? (
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span>{nights} {nights === 1 ? 'night' : 'nights'} · {guests} {guests === 1 ? 'guest' : 'guests'}</span>
+                          <strong className="text-base text-dark">{formattedTotal} {displayCurrency}</strong>
+                        </div>
+                      ) : (
+                        <p className="text-center text-xs">
+                          {!checkInDate ? 'Choose your check-in date.' : !checkOutDate ? 'Choose your check-out date.' : pricingError ? 'Review the pricing message above.' : 'Checking the total for your stay.'}
+                        </p>
+                      )}
+                    </div>
                   )}
                   {bookingAction}
                 </div>

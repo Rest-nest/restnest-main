@@ -40,9 +40,20 @@ export async function GET(request: NextRequest, context: RouteContext) {
   try {
     const response = await forward(`v1/listings/${path[2]}/calendar?${new URLSearchParams({ startDate, endDate })}`, {})
     if (!response.ok) return NextResponse.json({ error: 'Calendar unavailable' }, { status: 502, headers: noStoreHeaders() })
-    const data = await response.json() as { result?: Array<{ date: string; isAvailable: number; minimumStay: number; price?: number }> }
+    const data = await response.json() as { result?: Array<{
+      date: string
+      isAvailable: number
+      minimumStay: number
+      maximumStay?: number
+      closedOnArrival?: boolean | number | null
+      closedOnDeparture?: boolean | number | null
+      price?: number
+    }> }
     return NextResponse.json({ status: 'success', result: (data.result ?? []).map((day) => ({
       date: day.date, isAvailable: day.isAvailable, minimumStay: day.minimumStay, price: day.price,
+      maximumStay: day.maximumStay,
+      closedOnArrival: day.closedOnArrival,
+      closedOnDeparture: day.closedOnDeparture,
     })) }, { headers: noStoreHeaders() })
   } catch {
     return NextResponse.json({ error: 'Calendar unavailable' }, { status: 503, headers: noStoreHeaders() })
