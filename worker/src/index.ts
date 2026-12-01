@@ -1,6 +1,17 @@
 import { createD1Adapter } from './adapter'
 import { PUBLIC_TABLES } from './tables'
 import {
+  CODE_LIFETIME_SECONDS,
+  GUEST_COOKIE,
+  SESSION_LIFETIME_SECONDS,
+  codeHash,
+  findGuestReservation,
+  getVerifiedReservation,
+  newCode,
+  newToken,
+  sendGuestCode,
+} from './guest'
+import {
   clearSessionCookie,
   createSessionToken,
   parseCookies,
@@ -434,6 +445,119 @@ async function handlePropertyAccessVerify(context: RouteContext, slug: string): 
   return json({ ok: true, access_token: token }, 200, headers)
 }
 
+async function handleGuestRequestCode(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const env = context.env
+  const otpSecret = env.GUEST_PORTAL_OTP_SECRET
+  const emailConfigured = env.GUEST_PORTAL_EMAIL_PROVIDER === 'resend'
+    ? Boolean(env.RESEND_API_KEY)
+    : Boolean(env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN)
+  if (!otpSecret || otpSecret.length < 32 || !emailConfigured || !env.GUEST_PORTAL_FROM_EMAIL || !env.HOSTAWAY_CLIENT_ID || !env.HOSTAWAY_CLIENT_SECRET) {
+    return json({ error: 'verification_unavailable' }, 503, headers)
+  }
+
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+  const number = typeof body.number === 'string' ? body.number.trim() : undefined
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return json({ error: 'invalid_email' }, 400, headers)
+  }
+
+  const ip = context.request.headers.get('CF-Connecting-IP') || context.request.headers.get('X-Forwarded-For') || 'unknown'
+  const ipHash = await sha256Hex(ip)
+  const [ipAllowed, emailAllowed] = await Promise.all([
+    checkRateLimit(context.db, `guest-request-ip:${ipHash}`, 30, 60 * 60),
+    checkRateLimit(context.db, `guest-request-email:${await sha256Hex(email)}`, 5, 15 * 60),
+  ])
+  if (!ipAllowed || !emailAllowed) return json({ error: 'rate_limited' }, 429, headers)
+
+  const challengeId = crypto.randomUUID()
+  try {
+    const reservation = await findGuestReservation(env, email, number)
+    if (reservation) {
+      const code = newCode()
+      const hash = await codeHash(challengeId, code, otpSecret)
+      await context.db.run(
+        'INSERT INTO guest_login_challenges (id, email, reservation_id, code_hash, expires_at) VALUES (?, ?, ?, ?, ?)',
+        [challengeId, email, String(reservation.id), hash, new Date(Date.now() + CODE_LIFETIME_SECONDS * 1000).toISOString()],
+      )
+      try {
+        await sendGuestCode(env, email, code)
+      } catch {
+        await context.db.run('DELETE FROM guest_login_challenges WHERE id = ?', [challengeId])
+      }
+    }
+  } catch {
+    return json({ error: 'verification_unavailable' }, 503, headers)
+  }
+
+  return json({ message: 'If these details match an eligible booking, a verification code has been sent.', challengeId }, 202, headers)
+}
+
+async function handleGuestVerify(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const env = context.env
+  const otpSecret = env.GUEST_PORTAL_OTP_SECRET
+  if (!otpSecret || otpSecret.length < 32) return json({ error: 'verification_unavailable' }, 503, headers)
+
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const challengeId = typeof body.challengeId === 'string' ? body.challengeId : ''
+  const code = typeof body.code === 'string' ? body.code : ''
+  if (!/^[0-9a-f-]{36}$/i.test(challengeId) || !/^\d{6}$/.test(code)) {
+    return json({ error: 'invalid_code' }, 400, headers)
+  }
+
+  const ip = context.request.headers.get('CF-Connecting-IP') || context.request.headers.get('X-Forwarded-For') || 'unknown'
+  const ipHash = await sha256Hex(ip)
+  const allowed = await checkRateLimit(context.db, `guest-verify-ip:${ipHash}`, 60, 60 * 60)
+  if (!allowed) return json({ error: 'rate_limited' }, 429, headers)
+
+  const challenge = await context.db.first<{ id: string; email: string; reservation_id: string; code_hash: string; expires_at: string; attempts: number; consumed_at: string | null }>(
+    'SELECT id, email, reservation_id, code_hash, expires_at, attempts, consumed_at FROM guest_login_challenges WHERE id = ?',
+    [challengeId],
+  )
+  if (!challenge || challenge.consumed_at || new Date(challenge.expires_at) <= new Date() || challenge.attempts >= 5) {
+    return json({ error: 'invalid_or_expired_code' }, 400, headers)
+  }
+
+  await context.db.run('UPDATE guest_login_challenges SET attempts = attempts + 1 WHERE id = ?', [challengeId])
+  const submittedHash = await codeHash(challengeId, code, otpSecret)
+  if (submittedHash !== challenge.code_hash) {
+    return json({ error: 'invalid_or_expired_code' }, 400, headers)
+  }
+  await context.db.run('UPDATE guest_login_challenges SET consumed_at = ? WHERE id = ?', [nowIso(), challengeId])
+
+  try {
+    const reservation = await getVerifiedReservation(context.env, challenge.reservation_id, challenge.email)
+    if (!reservation) return json({ error: 'booking_unavailable' }, 403, headers)
+  } catch {
+    return json({ error: 'verification_unavailable' }, 503, headers)
+  }
+
+  const token = newToken()
+  await context.db.run(
+    'INSERT INTO guest_login_sessions (token_hash, email, reservation_id, expires_at) VALUES (?, ?, ?, ?)',
+    [await sha256Hex(token), challenge.email, challenge.reservation_id, new Date(Date.now() + SESSION_LIFETIME_SECONDS * 1000).toISOString()],
+  )
+
+  const secure = isSecure(context.request)
+  const response = json({ success: true }, 200, headers)
+  const attributes = [`restnest_guest_session=${encodeURIComponent(token)}`, 'HttpOnly', 'Path=/', `Max-Age=${SESSION_LIFETIME_SECONDS}`, 'SameSite=Strict']
+  if (secure) attributes.push('Secure')
+  response.headers.append('Set-Cookie', attributes.join('; '))
+  return response
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const headers = corsHeaders(request, env)
@@ -452,6 +576,9 @@ export default {
       if (url.pathname === '/auth/login' && request.method === 'POST') return await handleLogin(context)
       if (url.pathname === '/auth/logout' && request.method === 'POST') return await handleLogout(context)
       if (url.pathname === '/auth/me' && request.method === 'GET') return await handleMe(context)
+
+      if (url.pathname === '/guest/request-code' && request.method === 'POST') return await handleGuestRequestCode(context)
+      if (url.pathname === '/guest/verify' && request.method === 'POST') return await handleGuestVerify(context)
 
       if (url.pathname === '/api/tables' && request.method === 'GET') {
         const tables: Record<string, number | { error: string }> = {}
