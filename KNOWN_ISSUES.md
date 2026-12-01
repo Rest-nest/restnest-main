@@ -28,8 +28,8 @@ This document records items that require repository or provider verification. It
 - [x] Migration count confirmed: 36 in `supabase/migrations/` plus 1 legacy.
 - [x] Static inventory complete: 39 tables, 75 RLS policies, 16 triggers, 13 functions, 0 views, `uuid-ossp` and `pgcrypto` extensions, 22 `auth.uid()` references.
 - [x] ADR-001 was retained as the evaluation record but is superseded by ADR-007 for target-database direction. **ADR-007 accepted for staging; production cutover gated.**
-- [x] ADR-008 accepted for staging implementation. Phase 3 in progress: Worker auth, sessions, roles, read APIs, admin property/media/password APIs, property-access verification, guest OTP request/verify and migration `0004` implemented and applied locally and to staging D1.
-- [ ] Remote end-to-end verification, realtime replacement, functional parity, booking/accounting reconciliation and production cutover remain open.
+- [x] ADR-008 accepted for staging implementation. Phase 4 in progress: Worker auth, sessions, roles, read/write APIs for properties, experiences, blog posts, amenities and tenant content, guest OTP backend, media upload and migrations `0002`-`0004` implemented and applied locally and to staging D1.
+- [ ] Realtime replacement is documented as polling/SSE using existing read APIs; client migration, functional parity, booking/accounting reconciliation and production cutover remain open.
 - [x] Live Supabase schema and counts verified read-only through the MCP export; backup/PITR settings and connection limits remain unconfirmed.
 - [x] Staging D1 database `restnest-staging` created and loaded: 38/38 row counts matched, 17,633 rows, foreign-key check clean, exported snapshot integrity check `ok`.
 - [ ] D1 application integration is incomplete: Supabase Auth, Storage, Realtime, RLS, RPC, functions, triggers and `jsonb` behavior still need approved replacements.

@@ -558,6 +558,69 @@ async function handleGuestVerify(context: RouteContext): Promise<Response> {
   return response
 }
 
+const EXPERIENCE_FIELDS = ['title', 'slug', 'category', 'season', 'type', 'short_description', 'description', 'duration', 'group_size', 'location', 'difficulty', 'price', 'inclusions', 'featured_image_url', 'is_featured', 'status'] as const
+const BLOG_FIELDS = ['title', 'slug', 'excerpt', 'content', 'author', 'category', 'tags', 'featured_image_url', 'publish_date', 'is_featured', 'status'] as const
+const AMENITY_FIELDS = ['name', 'category', 'icon', 'display_order', 'is_active'] as const
+const ARRAY_FIELDS = new Set(['inclusions', 'tags'])
+
+function coerceSimpleField(name: string, value: unknown): unknown {
+  if (value === null) return null
+  if (name === 'is_featured' || name === 'is_active') return value ? 1 : 0
+  if (name === 'display_order') return Number(value)
+  if (ARRAY_FIELDS.has(name)) return typeof value === 'string' ? value : JSON.stringify(value)
+  return String(value)
+}
+
+async function handleSimpleCreate(context: RouteContext, table: string, fields: readonly string[], required: string[]): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  let body: Record<string, unknown>
+  try { body = await readJson(context.request) } catch { return json({ error: 'invalid_json' }, 400, headers) }
+  for (const field of required) {
+    if (typeof body[field] !== 'string' || !String(body[field]).trim()) return json({ error: `${field}_required` }, 400, headers)
+  }
+  const provided = fields.filter((field) => body[field] !== undefined)
+  const columns = ['id', 'created_at', 'updated_at', ...provided]
+  const now = nowIso()
+  const values: unknown[] = [crypto.randomUUID(), now, now, ...provided.map((field) => coerceSimpleField(field, body[field]))]
+  await context.db.run(`INSERT INTO ${table} (${columns.map((column) => `"${column}"`).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`, values)
+  return json({ ok: true }, 201, headers)
+}
+
+async function handleSimpleUpdate(context: RouteContext, table: string, fields: readonly string[], id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  let body: Record<string, unknown>
+  try { body = await readJson(context.request) } catch { return json({ error: 'invalid_json' }, 400, headers) }
+  const provided = fields.filter((field) => body[field] !== undefined)
+  if (provided.length === 0) return json({ error: 'no_fields_provided' }, 400, headers)
+  const assignments = provided.map((field) => `"${field}" = ?`).join(', ')
+  const values = [...provided.map((field) => coerceSimpleField(field, body[field])), nowIso(), id]
+  await context.db.run(`UPDATE ${table} SET ${assignments}, updated_at = ? WHERE id = ?`, values)
+  return json({ ok: true }, 200, headers)
+}
+
+async function handleTenantContentUpdate(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  let body: Record<string, unknown>
+  try { body = await readJson(context.request) } catch { return json({ error: 'invalid_json' }, 400, headers) }
+  const tenantId = typeof body.tenant_id === 'string' ? body.tenant_id : ''
+  const pageKey = typeof body.page_key === 'string' ? body.page_key : ''
+  if (!tenantId || !pageKey || body.content === undefined) return json({ error: 'tenant_id_page_key_and_content_required' }, 400, headers)
+  const content = typeof body.content === 'string' ? body.content : JSON.stringify(body.content)
+  const existing = await context.db.first<{ one: number }>('SELECT 1 AS one FROM tenant_page_content WHERE tenant_id = ? AND page_key = ?', [tenantId, pageKey])
+  if (existing) {
+    await context.db.run('UPDATE tenant_page_content SET content = ?, updated_at = ? WHERE tenant_id = ? AND page_key = ?', [content, nowIso(), tenantId, pageKey])
+  } else {
+    await context.db.run('INSERT INTO tenant_page_content (id, tenant_id, page_key, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [crypto.randomUUID(), tenantId, pageKey, content, nowIso(), nowIso()])
+  }
+  return json({ ok: true }, 200, headers)
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const headers = corsHeaders(request, env)
@@ -612,6 +675,17 @@ export default {
 
       if (url.pathname === '/admin/media' && request.method === 'GET') return await handleMediaList(context)
       if (url.pathname === '/admin/media' && request.method === 'POST') return await handleMediaUpload(context)
+
+      if (url.pathname === '/admin/experiences' && request.method === 'POST') return await handleSimpleCreate(context, 'experiences', EXPERIENCE_FIELDS, ['title', 'slug'])
+      if (url.pathname.startsWith('/admin/experiences/') && request.method === 'PATCH') return await handleSimpleUpdate(context, 'experiences', EXPERIENCE_FIELDS, decodeURIComponent(url.pathname.replace('/admin/experiences/', '')))
+
+      if (url.pathname === '/admin/blog-posts' && request.method === 'POST') return await handleSimpleCreate(context, 'blog_posts', BLOG_FIELDS, ['title', 'slug'])
+      if (url.pathname.startsWith('/admin/blog-posts/') && request.method === 'PATCH') return await handleSimpleUpdate(context, 'blog_posts', BLOG_FIELDS, decodeURIComponent(url.pathname.replace('/admin/blog-posts/', '')))
+
+      if (url.pathname === '/admin/amenities' && request.method === 'POST') return await handleSimpleCreate(context, 'amenities', AMENITY_FIELDS, ['name', 'category'])
+      if (url.pathname.startsWith('/admin/amenities/') && request.method === 'PATCH') return await handleSimpleUpdate(context, 'amenities', AMENITY_FIELDS, decodeURIComponent(url.pathname.replace('/admin/amenities/', '')))
+
+      if (url.pathname === '/admin/tenant-content' && request.method === 'POST') return await handleTenantContentUpdate(context)
 
       if (url.pathname === '/api/experiences' && request.method === 'GET') return await listRows(context, 'experiences')
       if (url.pathname === '/api/blog-posts' && request.method === 'GET') return await listRows(context, 'blog_posts')

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01 — D1 write API and realtime strategy phase 4 (staging only)
+
+- Added admin write APIs for experiences, blog posts, amenities and tenant page content.
+- Documented realtime replacement as polling/SSE over existing read APIs, with on-demand revalidation for content publication.
+- Verified create/update paths locally with `wrangler dev`. No Worker deployment or production change.
+
 ## 2026-12-01 — D1 guest OTP backend phase 3 (staging only)
 
 - Added guest OTP request-code and verify endpoints using D1 challenge/session tables, HMAC-SHA256 code hashing, rate limiting and guest cookies.
