@@ -1,0 +1,11 @@
+name = "restnest-staging-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+ENVIRONMENT = "staging"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "restnest-staging"
+database_id = "1c8786a0-bcd7-49f2-8b94-71f07c21324f"

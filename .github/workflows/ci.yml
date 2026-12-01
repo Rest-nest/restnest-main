@@ -78,6 +78,24 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || 'placeholder' }}
         run: npm run build
 
+  worker:
+    name: D1 Worker — typecheck, tests, bundle dry-run
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generator unit tests
+        run: node --test scripts/generate-sqlite.test.mjs
+      - name: Typecheck
+        run: npx --yes --package typescript@5.9.3 tsc --noEmit -p tsconfig.json
+      - name: Wrangler bundle dry-run (no deployment)
+        run: npx --yes wrangler@4.169.1 deploy --dry-run --config wrangler.toml --outdir /tmp/restnest-worker-dry-run
+
   secret-hygiene:
     name: Secret hygiene
     runs-on: ubuntu-latest

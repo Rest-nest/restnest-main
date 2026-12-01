@@ -1,7 +1,7 @@
 # RestNest — Engagement Checklist & Client Handover
 
-**Version:** 1.0  
-**Date:** 2026-11-28  
+**Version:** 1.1  
+**Date:** 2026-12-01  
 **Prepared by:** clubemkt — Hudson Argollo  
 **Canonical repository:** `Rest-nest/restnest-main` (branch `main`)  
 **Private source repository:** `RestNestHQ/restnest` (branch `main`, also `staging`)  
@@ -64,7 +64,7 @@ Status convention used below: `[x]` means the code exists and was verified local
   - `docs/infrastructure/INFRASTRUCTURE_AND_DEPLOYMENT.md`
   - `docs/security/SECURITY_AND_PRIVACY.md`
 - [x] `PROJECT_STATUS.md` rewritten with verified facts, baseline results, blockers and an honest status table.
-- [x] Five evidence-backed ADRs authored in `docs/adr/` and linked from `DECISIONS.md`.
+- [x] Seven evidence-backed ADRs authored in `docs/adr/` and linked from `DECISIONS.md` (ADR-007 supersedes ADR-001 for target-database direction).
 - [x] This checklist authored as `CHECKLIST.md` and rendered as `checklist.html` using the audit-report design tokens.
 - [x] All repository changes committed to `Rest-nest/restnest-main` on `main` and pushed.
 - [x] The private source repo is reference-only; no commits or pushes are made to it.
@@ -125,7 +125,7 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 - [~] Report flags MEDIUM: Vite dev proxy exposes Supabase REST API; must remain dev-only and documented.
 - [~] Report flags LOW: storage bucket `stoarge` typo referenced in 20+ files. Treat as intentional unless an approved alias/migration is designed; changing it blindly would break image URLs.
 - [~] Report flags primary risk: two parallel public websites (~3,000 duplicated lines). Next.js is the intended single source of truth after parity verification.
-- [~] Report recommends retaining PostgreSQL rather than replacing it with D1. This aligns with `DECISIONS.md` ADR-001, which requires investigation before selection.
+- [~] Report recommends retaining PostgreSQL rather than replacing it with D1. ADR-001 recorded that evaluation, but the client subsequently selected D1; ADR-007 supersedes ADR-001 for target direction.
 
 ### 2.6 Canonical source import and CI foundation
 
@@ -150,7 +150,19 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 - The content provider falls back to a deterministic, clearly labelled mock draft when no AI credentials are configured. Only approved source domains contribute claims; sources outside the list are held for human review.
 - A tested state machine forbids automation from approving a draft or publishing without human approval. Settings cannot disable approval. Publication writes the reviewer id and revalidates the blog cache.
 - Admin APIs require a signed-in Supabase admin Bearer token; server-side CORS is limited to explicit origins. The admin UI exposes a First-party analytics tab and a Content Studio with review queue, editor, topics and settings.
-- Verification: `npm test` 45/45 pass; admin `npm run build` exit 0; Next.js `npm run build` exit 0 with placeholder Supabase env. Sitemap generation uses `NEXT_PUBLIC_SITE_URL` with a production fallback and isolates Supabase query failures. Nothing in this subsection has been applied to a live database or exercised in staging.
+- Verification: `npm test` 45/45 pass; admin `npm run build` exit 0; Next.js `npm run build` exit 0 with placeholder Supabase env. Sitemap generation uses `NEXT_PUBLIC_SITE_URL` with a production fallback and isolates Supabase query failures. Nothing in this subsection has been applied to a live Supabase database or exercised in staging.
+
+### 2.8 Cloudflare D1 staging phase (approved 2026-12-01)
+
+- [x] ADR-007 accepted for staging implementation; ADR-001 retained as the superseded evaluation record. Production cutover requires separate explicit approval.
+- [x] Cloudflare account verified read-only; staging D1 database `restnest-staging` created in region `ENAM`. No RestNest D1 database existed before this phase.
+- [x] Production Supabase export completed read-only through the MCP endpoint: 10 schemas, 37 public tables, 17,628 public rows, 5 auth users (safe columns only), 2 storage buckets (metadata only), 9 extensions, 19 functions, 14 triggers, 71 RLS policies and 44 public foreign keys. Password hashes, tokens and storage file bytes were excluded.
+- [x] Added `worker/` scaffold: D1 adapter, bounded read API, table allow-list, SQLite schema generator, tests, staging Wrangler config and CI job.
+- [x] Generated schema-only DDL (`worker/migrations/0001_initial.sql`): 38 tables, 0 committed row inserts. Seed SQL with production-derived rows was written only to a local `700`/`600` temporary export directory.
+- [x] Generator tests 5/5 pass; Worker typecheck passed; `wrangler deploy --dry-run` succeeded. No Worker was deployed.
+- [x] Local dry run: schema 156 commands, seed 17,633 inserts. Remote staging load: schema 156 queries, seed 17,633 queries.
+- [x] Parity: 38/38 table row counts matched; 17,633 rows total. Remote `PRAGMA foreign_key_check` returned no violations; an exported staging snapshot passed `PRAGMA integrity_check` with `ok`.
+- [ ] Auth, storage, realtime, RLS-equivalent authorization, RPC, functions, triggers and `jsonb` behavior are not yet replaced. No functional parity tests or production cutover have been performed.
 
 ## 3. Master checklist by roadmap phase
 
@@ -175,12 +187,14 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 - [x] Document current architecture from source code, not assumptions.
 - [x] Compare Supabase/PostgreSQL continuation, PostgreSQL + Hyperdrive, D1 and hybrid options in ADR-001.
 - [x] Assess RLS, triggers, functions, views, extensions and transaction semantics from static inventory.
-- [x] Draft ADR-001 (transactional database) — retain Supabase/PostgreSQL; **approval pending**.
-- [x] Draft ADR-002 (public consolidation on Next.js) — **approval pending**.
+- [x] ADR-001 (transactional database) retained as the evaluation record; **superseded by ADR-007**.
+- [x] ADR-002 (public consolidation on Next.js) — **approval pending**.
 - [x] Record ADR-003 (analytics source of truth) — accepted by client decision D-008.
 - [x] Record ADR-004 (AI publication control) — accepted by client decisions D-009/D-010.
 - [x] Record ADR-005 (production release boundary) — accepted by client decisions D-004/D-005/D-006.
-- [!] Obtain client approval for ADR-001 and ADR-002 before any high-impact architecture or data change.
+- [x] Record ADR-006 (admin-owned content engine) — accepted.
+- [x] Record ADR-007 (Cloudflare D1 target database) — **accepted for staging; production cutover gated**.
+- [!] Obtain client approval for ADR-002 before public-site consolidation.
 
 ### Phase 2 — Repository foundation and CI
 
@@ -217,14 +231,14 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 
 ### Phase 5 — Database and infrastructure migration (if approved)
 
-- [~] Static schema, RLS, trigger, function and storage-reference inventory complete; live schema and storage objects still unverified.
-- [ ] Back up source database and storage before any change.
-- [ ] Dry-run migrations on a restored copy.
-- [ ] Validate row counts, referential integrity and constraints.
+- [x] Live schema, RLS, trigger, function and foreign-key inventory captured in a read-only Supabase export; storage file bytes remain unexported.
+- [x] Dry-run SQLite schema and seed locally and on staging-only D1.
+- [x] Validate row counts (38/38 tables) and referential integrity on staging D1.
+- [ ] Back up source database and storage before any production change.
 - [ ] Reconcile bookings against Hostaway and accounting totals.
-- [ ] Shadow-test critical reads and workflows.
+- [ ] Shadow-test critical reads and workflows against D1.
 - [ ] Test rollback and record duration and result.
-- [ ] Request explicit approval before any production migration.
+- [!] Request separate explicit approval before any production migration or cutover.
 
 ### Phase 6 — Analytics foundation
 
@@ -392,6 +406,12 @@ A feature is complete only when:
 | 2026-11-28 | CI run `46178916417` for commit `90af816` | **Success** — lint fixes verified, 4/4 jobs green |
 | 2026-11-28 | CI run `46183001840` for commit `955bf6c` | **Success** — gallery lint cleanup verified, 4/4 jobs green |
 | 2026-11-28 | CI run `46189079653` for commit `e3cdb11` | **Success** — sitemap hardening verified, 4/4 jobs green |
+| 2026-12-01 | Read-only Supabase MCP export | 10 schemas, 37 public tables, 17,628 rows, 5 safe auth users, 2 storage bucket metadata records |
+| 2026-12-01 | `wrangler whoami` and `wrangler d1 list` | ClubeMKT account verified; 22 D1 databases, no RestNest database before this phase |
+| 2026-12-01 | `wrangler d1 create restnest-staging` | Staging D1 created in `ENAM`; no production resource changed |
+| 2026-12-01 | Generator unit tests / Worker typecheck / Wrangler dry-run | 5/5 tests pass; typecheck pass; bundle dry-run pass; no deployment |
+| 2026-12-01 | Local and remote schema/seed load | 156 schema queries and 17,633 row inserts executed in each environment |
+| 2026-12-01 | Staging row-count and integrity verification | 38/38 tables match; 17,633 rows; foreign-key check clean; exported snapshot integrity check `ok` |
 
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
 
@@ -400,15 +420,16 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 ## 6. Open questions, blockers and decisions required
 
 - [!] Real Supabase URLs/keys and other provider credentials are required for a truthful Next.js build and runtime verification.
-- [x] CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green.
-- [!] ADR-001 and ADR-002 require client approval before any architecture or data change.
-- [!] 182 admin lint errors remain; Next.js lint is clean (0 errors, 0 warnings) after fixing conditional hooks, an invalid internal link and gallery effect warnings. Fix code and types first, then adjust rules deliberately.
-- [!] Cloudflare account access and current DNS/hosting topology must be verified before infrastructure work.
+- [x] CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green. Latest prior run `46275696279` for `83146a3` was also 4/4 green.
+- [!] ADR-002 requires client approval before public-site consolidation. ADR-007 is accepted for staging and supersedes ADR-001 for target direction.
+- [!] 182 admin lint errors remain; Next.js lint is clean (0 errors, 0 warnings). Fix code and types first, then adjust rules deliberately.
+- [x] Cloudflare account verified read-only and staging D1 created; production DNS/hosting topology remains unverified.
+- [!] D1 auth, storage, realtime, RLS-equivalent authorization, RPC, functions, triggers and `jsonb` behavior require approved replacements and functional parity tests.
 - [!] Reconcile the audit report's "100% builds green" claim with the original legacy build failure (now repaired in canonical and verified by CI).
 - [!] Retention windows and legal consent requirements are unconfirmed; purge functions are defined but not scheduled.
 - [!] Target languages, brand voice, approved sources and image licensing remain placeholders; generation is disabled until editorial review in staging.
-- [!] Analytics/content migrations are not applied to any live database; no staging verification has been performed.
-- [!] Production readiness requires explicit user approval — no exceptions.
+- [!] Analytics/content migrations are not applied to any Supabase database; no staging application journey has been exercised.
+- [!] Production readiness and D1 cutover require separate explicit user approval — no exceptions.
 
 ---
 
@@ -417,7 +438,8 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [x] `CHECKLIST.md` — this master checklist and evidence record.
 - [x] `checklist.html` — client-facing, branded presentation artifact built from the audit-report design tokens.
 - [x] `PROJECT_STATUS.md` — honest status ledger.
-- [x] `docs/adr/ADR-001..005.md` — evidence-backed architecture decisions.
+- [x] `docs/adr/ADR-001..007.md` — evidence-backed architecture decisions; ADR-007 supersedes ADR-001 for target direction.
+- [x] `docs/database/D1_STAGING.md` and `worker/` — staging D1 scaffold, schema generator and parity evidence.
 - [x] Specification package in the repo root, including the three newly authored draft specs.
 - [x] Commit pushed to `Rest-nest/restnest-main` on `main`.
 - [x] Source imported into canonical (`f98d651`) with all repairs.
@@ -428,8 +450,9 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 
 - [ ] Confirm priorities and phase sequence.
 - [ ] Provide or authorize access to real environment secrets.
-- [ ] Approve ADR-001 and ADR-002.
+- [ ] Approve ADR-002. ADR-007 is accepted for staging only.
 - [ ] Approve staging deployment and acceptance criteria.
+- [ ] Approve the D1 application-rewrite scope and production cutover plan separately.
 - [ ] Grant explicit production release approval only when ready.
 
 ---

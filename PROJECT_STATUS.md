@@ -1,7 +1,7 @@
 # RestNest Project Status
 
-**Last updated:** 2026-11-28  
-**Status:** Phase 0 baseline captured; Phase 1 ADRs drafted; Phase 2 source imported and CI green; staging deployment pending.
+**Last updated:** 2026-12-01  
+**Status:** D1 target accepted for staging; staging D1 created and data-level parity verified; production untouched.
 
 ## Confirmed product decisions
 
@@ -17,6 +17,8 @@
 - [x] Analytics integrations: GA4, Google Search Console, Meta Pixel and first-party tracking.
 - [x] AI publishing mode: approval required.
 - [x] AI content target: five article drafts per week.
+- [x] Cloudflare D1 is the target transactional database (ADR-007 supersedes ADR-001 for target direction).
+- [x] Staging-only D1 database created and parity-checked; production cutover remains separately approval-gated.
 
 ## Verified during 2026-11-28 setup
 
@@ -51,11 +53,13 @@ Route and integration inventory:
 
 ADRs drafted from this evidence in `docs/adr/`:
 
-- [x] ADR-001 — Retain Supabase/PostgreSQL; Hyperdrive only as optional connectivity; no D1 replacement. **Proposed — approval required.**
+- [x] ADR-001 — Retain Supabase/PostgreSQL; Hyperdrive only as optional connectivity; no D1 replacement. **Superseded by ADR-007 for target direction; retained as evaluation record.**
 - [x] ADR-002 — Consolidate public site on Next.js after parity; keep Vite admin app for now. **Proposed — approval required.**
 - [x] ADR-003 — First-party analytics is internal source of truth; third-party metrics labeled separately. **Accepted.**
 - [x] ADR-004 — AI drafts require human approval; no self-publishing. **Accepted.**
 - [x] ADR-005 — Staging automation allowed; production always approval-gated. **Accepted.**
+- [x] ADR-006 — Admin-owned blog engine; public Next.js keeps read-side rendering and generic revalidation. **Accepted.**
+- [x] ADR-007 — Cloudflare D1 target database; staging implementation approved. **Accepted for staging; production cutover approval-gated.**
 
 ## Baseline build and lint results (2026-11-28, no code changes)
 
@@ -125,24 +129,43 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] CI run `46178916417` for commit `90af816` completed **success** with all four jobs green (lint fixes).
 - [x] CI run `46183001840` for commit `955bf6c` completed **success** with all four jobs green (gallery lint cleanup).
 - [x] CI run `46189079653` for commit `e3cdb11` completed **success** with all four jobs green (sitemap hardening).
-- [ ] No migration has been applied to a live database; no staging or production verification; no provider credentials; editorial inputs are placeholders; legal consent requirements and retention schedule are unconfirmed.
+- [ ] No Supabase migration has been applied to a live database; Supabase runtime credentials remain unavailable; editorial inputs are placeholders; legal consent requirements and retention schedule are unconfirmed.
+
+## D1 staging implementation (2026-12-01, approved phase)
+
+- [x] Cloudflare account and permissions verified read-only with Wrangler; before this phase, 22 D1 databases existed and none were RestNest databases.
+- [x] Staging-only D1 database `restnest-staging` created in region `ENAM`. No production database or DNS record was changed.
+- [x] Production Supabase export completed read-only through the configured MCP endpoint: 10 schemas, 37 public tables, 17,628 public rows, 5 auth users (safe columns only), 2 storage buckets (metadata only), 9 extensions, 19 functions, 14 triggers, 71 RLS policies and 44 public foreign keys. Password hashes, tokens and storage file bytes were excluded.
+- [x] Added `worker/` scaffold: env-driven D1 adapter, bounded read API, public table allow-list, SQLite DDL generator, unit tests, staging Wrangler config and CI job.
+- [x] Generated `worker/migrations/0001_initial.sql` from the export: schema only, 38 tables including the first-party `users` table; 0 `INSERT` statements committed.
+- [x] Row-data seed SQL was generated only in a local `700`/`600` temporary export directory; it is not in source control.
+- [x] Generator unit tests: 5/5 pass. Worker typecheck passed. `wrangler deploy --dry-run` succeeded; no Worker was deployed.
+- [x] Dry run: local D1 schema load executed 156 commands; local seed load executed 17,633 inserts.
+- [x] Remote staging load: schema executed 156 queries; seed executed 17,633 queries.
+- [x] Parity: 38/38 table row counts matched the export; total 17,633 rows loaded.
+- [x] Remote `PRAGMA foreign_key_check` returned no violations. Remote `PRAGMA integrity_check` was rejected by the D1 API, so a read-only staging export was checked locally with SQLite and returned `ok`.
+- [x] Documented the decision in `docs/adr/ADR-007.md` and the procedure/evidence in `docs/database/D1_STAGING.md`. ADR-001 is retained as the superseded evaluation record.
+- [ ] Application integration is not complete: Supabase Auth, Storage, Realtime, RPC, RLS, functions, triggers and PostgreSQL-specific fields still need approved replacements.
+- [ ] No functional parity tests, Hostaway/booking reconciliation, production cutover plan, DNS change or production deployment have been performed.
 
 ## Not yet verified
 
-- [ ] Actual database provider, live schema and production data (static migration inventory is complete).
+- [x] Live database provider, schema, object inventory and production row counts verified read-only through the Supabase MCP export.
+- [ ] Backup/PITR settings and connection limits for Supabase remain unconfirmed.
 - [ ] Hostaway integration behavior and credentials.
 - [ ] Guest OTP implementation details, expiry, session rules and rate limits.
 - [ ] Existing admin roles and permission model.
-- [ ] Current Cloudflare account resources and permissions.
+- [x] Cloudflare account identity and D1 resources verified read-only; staging D1 created and loaded.
 - [ ] Current production hosting and DNS configuration.
 - [ ] Existing GA4, GSC and Meta account configuration (adapters are coded but untested against live accounts).
 - [ ] Analytics and content migrations against a real Supabase database.
-- [ ] Legal retention window and consent policy; purge functions are not scheduled and no live migration has been applied.
+- [ ] Legal retention window and consent policy; purge functions are not scheduled and no Supabase migration has been applied.
 - [ ] Current email/SMS provider configuration.
-- [ ] Storage object inventory (the `stoarge` bucket name is confirmed in 29 source references; objects not enumerated).
+- [ ] Storage object bytes (bucket metadata exported only; objects not enumerated or migrated).
 - [ ] Real environment configuration; Next.js build was verified only with placeholder values.
-- [ ] ADR-001 and ADR-002 client approval before any architecture or data change.
+- [ ] ADR-002 client approval before public-site consolidation. ADR-001 was superseded by ADR-007, which is accepted for staging only.
 - [ ] Configure staging deployment to `restnestnew.clubemkt.digital` (Cloudflare access required).
+- [ ] D1 auth, storage, realtime, authorization and function/trigger replacements.
 
 ## Implementation tracking
 
@@ -150,8 +173,9 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 |---|---|---|---|
 | Repository audit | Done (static) | Both repos cloned; source HEAD `8755f5f`; baseline + Phase 1 inventory above | Live/runtime verification |
 | Specification package | Done (placement) | PRD-DOCS copied to repo root; three missing draft specs added | None |
-| Architecture ADR | Drafted | `docs/adr/ADR-001..005.md`, linked from `DECISIONS.md` | Client approval of ADR-001 and ADR-002 |
-| Database evaluation | Static inventory done | 39 tables, 75 policies, 16 triggers, 13 functions; ADR-001 | Live provider access, backup/PITR verification |
+| Architecture ADR | ADR-007 accepted for staging | `docs/adr/ADR-001..007.md`, linked from `DECISIONS.md` | ADR-002 approval; separate production cutover approval |
+| Database evaluation | Live inventory done | Read-only Supabase export: 37 public tables, 17,628 rows, 71 policies, 19 functions, 14 triggers; ADR-001/ADR-007 | Backup/PITR verification; storage bytes |
+| D1 staging migration | Data-level parity verified | `worker/`, `docs/database/D1_STAGING.md`; 38/38 counts, 17,633 rows, FK check clean | Auth, storage, realtime, RLS replacement; functional parity |
 | CI and staging | CI green, staging pending | `.github/workflows/ci.yml` active; run `46171646831` success (4/4 jobs); first run caught and fixed undeclared dependency | Cloudflare access, real secrets |
 | Public website | Ready for parity audit | Next.js 16 and legacy Vite apps imported into canonical; builds verified | Feature-parity matrix; pre-existing lint errors |
 | Source tooling repairs | Imported | Canonical commit `f98d651` contains all three repairs | None |

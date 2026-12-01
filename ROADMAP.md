@@ -1,7 +1,7 @@
 # RestNest Implementation Roadmap
 
-**Version:** 1.0.0  
-**Status:** Proposed execution sequence; update from actual repository findings.
+**Version:** 1.1.0  
+**Status:** Updated 2026-12-01: ADR-007 accepted for staging D1 implementation; production cutover remains approval-gated.
 
 ## Phase 0 — Access, inventory and baseline
 
@@ -27,8 +27,10 @@
 - Define environment configuration strategy.
 - Record ADRs.
 - Obtain approval for high-impact architecture or data changes.
+- ADR-007 accepted: Cloudflare D1 is the target database for a staged rewrite; ADR-001 is retained as the superseded evaluation.
+- ADR-002 (public-site consolidation) still requires approval.
 
-**Exit:** Approved architecture decisions and migration strategy.
+**Exit:** Approved architecture decisions and migration strategy. Staging D1 direction approved; production cutover not approved.
 
 ## Phase 2 — Repository foundation and CI
 
@@ -62,18 +64,19 @@
 
 **Exit:** Critical operational journeys verified in staging.
 
-## Phase 5 — Database and infrastructure migration (if approved)
+## Phase 5 — Database and infrastructure migration (staging verified; cutover gated)
 
 - Back up.
 - Dry-run.
-- Migrate non-production data.
-- Validate records and relationships.
+- Migrate non-production data. **Done for staging D1: 38/38 counts, 17,633 rows.**
+- Validate records and relationships. **Done at data level: foreign-key and integrity checks clean.**
+- Replace Supabase Auth, Storage, Realtime, RLS, RPC, functions, triggers and `jsonb` behavior.
 - Reconcile financial and booking data.
 - Test rollback.
 - Conduct shadow validation.
 - Request explicit production migration approval before production changes.
 
-**Exit:** Approved and verified data migration with rollback evidence.
+**Exit:** Approved and verified data migration with rollback evidence. Staging data parity is achieved; application parity and cutover are not.
 
 ## Phase 6 — Analytics foundation
 

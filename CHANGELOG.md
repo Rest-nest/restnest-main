@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-01 — D1 staging scaffold and data-level parity (production untouched)
+
+- Added ADR-007: Cloudflare D1 accepted as the target database direction for staging, superseding ADR-001's retain-PostgreSQL recommendation. Production cutover remains separately approval-gated.
+- Added `worker/` scaffold: env-driven D1 adapter, bounded read API, public table allow-list, SQLite DDL generator, unit tests, staging Wrangler config and CI job.
+- Generated schema-only SQLite DDL from the read-only production export (38 tables, 0 committed row inserts). Row seed SQL remains outside source control.
+- Created staging-only D1 database `restnest-staging`; loaded 156 schema queries and 17,633 seed rows.
+- Verified 38/38 table row counts, clean remote foreign-key check and `ok` integrity check on an exported staging snapshot.
+- Verified generator tests 5/5, Worker typecheck and Wrangler dry-run bundle. No Worker deployment, DNS change or production migration was performed.
+- Documented procedure and evidence in `docs/database/D1_STAGING.md`; refreshed status ledgers and checklist.
+
 ## 2026-11-28 — v0.2.2 sitemap hardening
 
 - Sitemap now includes published properties, experiences and blog posts with safe slug/date handling, deduplication and per-source Supabase failure isolation.

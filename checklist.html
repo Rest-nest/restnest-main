@@ -185,12 +185,14 @@
           <li class="done">18 pages + 16 API routes + 20 legacy routes</li>
           <li class="done">Baseline build and lint captured</li>
         </ul></div>
-        <div class="card"><span class="tag warn">Drafted</span><h3>Architecture decisions</h3><ul class="checklist">
-          <li class="done">ADR-001 — retain PostgreSQL (approval pending)</li>
+        <div class="card"><span class="tag warn">Decisions</span><h3>Architecture decisions</h3><ul class="checklist">
+          <li class="done">ADR-001 — retained as superseded evaluation</li>
           <li class="done">ADR-002 — consolidate on Next.js (approval pending)</li>
           <li class="done">ADR-003 — first-party analytics source</li>
           <li class="done">ADR-004 — human AI approval</li>
           <li class="done">ADR-005 — production release boundary</li>
+          <li class="done">ADR-006 — admin-owned content engine</li>
+          <li class="done">ADR-007 — D1 target, staging accepted</li>
         </ul></div>
         <div class="card"><span class="tag ok">Imported</span><h3>Source repairs</h3><ul class="checklist">
           <li class="done">Next.js lint script now executes ESLint</li>
@@ -202,7 +204,7 @@
           <li class="done">Install + build checks for all three apps</li>
           <li class="done">45 Next.js unit tests pass</li>
           <li class="done">Secret-hygiene checks configured</li>
-          <li class="done">Run 46189079653 — 4/4 jobs green</li>
+          <li class="done">Run 46275696279 — 4/4 jobs green</li>
         </ul></div>
         <div class="card"><span class="tag warn">Code complete</span><h3>Analytics &amp; content automation</h3><ul class="checklist">
           <li class="done">First-party event store and consent-aware API</li>
@@ -210,6 +212,14 @@
           <li class="done">AI drafts with mandatory human approval</li>
           <li class="done">Admin review queue, scheduling and publication</li>
           <li class="blocked">45/45 tests pass; staging verification pending</li>
+        </ul></div>
+        <div class="card"><span class="tag ok">Parity</span><h3>Cloudflare D1 staging</h3><ul class="checklist">
+          <li class="done">Staging D1 created; production untouched</li>
+          <li class="done">Read-only Supabase export: 37 tables, 17,628 rows</li>
+          <li class="done">Schema only DDL committed; seed kept out of repo</li>
+          <li class="done">17,633 rows loaded; 38/38 counts matched</li>
+          <li class="done">Foreign-key and integrity checks clean</li>
+          <li class="blocked">Auth, storage, realtime and RLS replacement pending</li>
         </ul></div>
       </div>
       <div class="note">External audit-report findings (CSRF exposure, console logging, parallel public sites, storage bucket typo) are recorded in <code>CHECKLIST.md</code> as report findings and are being verified against source before remediation.</div>
@@ -247,14 +257,14 @@
 
   <section id="roadmap">
     <div class="wrap">
-      <div class="head"><div class="num">03 / Roadmap</div><div><h2>Thirteen phases, one controlled release.</h2><p class="lead">Phase 0 is complete, Phase 1 is drafted and CI is green. Consolidation, data migration, analytics and AI work follow in dependency order. ADR-001 and ADR-002 await client approval; production remains approval-gated.</p></div></div>
+      <div class="head"><div class="num">03 / Roadmap</div><div><h2>Thirteen phases, one controlled release.</h2><p class="lead">Phase 0 is complete, D1 is accepted for staging, and CI is green. Consolidation, application rewrite, analytics and AI work follow in dependency order. ADR-002 awaits client approval; production and D1 cutover remain approval-gated.</p></div></div>
       <div id="phases">
         <details open><summary><span class="pid">00</span> Access, inventory and baseline <span class="tag ok">Complete</span></summary><div class="phase-body"><ul><li>Authenticate to both repositories</li><li>Verify identity, branches and history</li><li>Inventory apps, scripts and env names</li><li>Count migrations and integrations</li><li>Capture build and lint baseline</li><li>Record status ledger and risk register</li></ul></div></details>
-        <details open><summary><span class="pid">01</span> Architecture and database decisions <span class="tag warn">Approval pending</span></summary><div class="phase-body"><ul><li>Document current architecture from code</li><li>Compare PostgreSQL, Hyperdrive, D1, hybrid</li><li>Assess 39 tables, 75 policies, 16 triggers, 13 functions</li><li>Draft ADR-001..005 in <code>docs/adr/</code></li><li>Client approval of ADR-001 and ADR-002</li></ul></div></details>
+        <details open><summary><span class="pid">01</span> Architecture and database decisions <span class="tag warn">ADR-002 pending</span></summary><div class="phase-body"><ul><li>Document current architecture from code</li><li>Compare PostgreSQL, Hyperdrive, D1, hybrid</li><li>Live export: 37 tables, 71 policies, 19 functions, 14 triggers</li><li>ADR-001..007 in <code>docs/adr/</code></li><li>ADR-007 accepted for staging; ADR-002 approval pending</li></ul></div></details>
         <details><summary><span class="pid">02</span> Repository foundation and CI <span class="tag ok">CI green</span></summary><div class="phase-body"><ul><li>Fix Next.js lint script — done in canonical</li><li>Repair legacy Vite syntax errors — done in canonical</li><li>Gate IndexNow notifications — done</li><li>Import source into canonical — done</li><li>Add CI checks and secret scanning — active</li><li>Admin lint scoped to its own app</li><li>Fix undeclared legacy dependency found by CI</li><li>Triage 193 + 29 lint errors</li><li>Configure staging deployment</li></ul></div></details>
         <details><summary><span class="pid">03</span> Public website modernization <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Map route and feature parity</li><li>Preserve SEO, redirects and sitemap</li><li>Verify properties, journal and experiences</li><li>Validate accessibility and performance</li><li>Consolidate on Next.js after parity</li></ul></div></details>
         <details><summary><span class="pid">04</span> Admin and core operations <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Verify all admin modules</li><li>Add CSRF defense-in-depth</li><li>Gate console logging</li><li>Centralize authorization</li><li>Verify Hostaway and guest OTP</li></ul></div></details>
-        <details><summary><span class="pid">05</span> Database and infrastructure migration <span class="tag bad">Approval gate</span></summary><div class="phase-body"><ul><li>Static schema and dependency inventory complete</li><li>Live schema and storage object verification</li><li>Backup and dry-run</li><li>Row-count and integrity checks</li><li>Booking and financial reconciliation</li><li>Shadow validation and tested rollback</li><li>Explicit approval before production</li></ul></div></details>
+        <details><summary><span class="pid">05</span> Database and infrastructure migration <span class="tag bad">Cutover gated</span></summary><div class="phase-body"><ul><li>Live read-only schema and dependency inventory complete</li><li>Staging D1 created; storage bytes not yet migrated</li><li>Local and remote dry runs complete</li><li>Row-count and integrity checks passed on staging</li><li>Booking and financial reconciliation pending</li><li>Auth, storage, realtime and RLS replacement pending</li><li>Explicit approval before production cutover</li></ul></div></details>
         <details><summary><span class="pid">06</span> Analytics foundation <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>Event taxonomy, consent banner and API — done</li><li>First-party collector with deduplication — done</li><li>GA4, GSC and Meta adapters — gated by consent</li><li>Retention functions — defined, not scheduled</li><li>Metric reconciliation — pending</li></ul></div></details>
         <details><summary><span class="pid">07</span> AI Content Engine <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>Content schema, settings and calendar fields — done</li><li>Research and approved-source storage — done</li><li>Provider abstraction and cost tracking — done</li><li>Five drafts per week — endpoint ready, generation disabled pending editorial input</li><li>Mandatory human approval — done and unit-tested</li></ul></div></details>
         <details><summary><span class="pid">08</span> Admin analytics and content UI <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>First-party analytics panel — done</li><li>Booking funnel and revenue reporting — pending</li><li>Review queue and editor — done</li><li>Approval, revision and scheduling UX — done</li></ul></div></details>
@@ -290,12 +300,12 @@
       <div class="grid g2">
         <div class="card"><span class="tag bad">Credentials</span><h3>Real environment values</h3><p>Supabase URLs, keys and provider credentials are needed for a truthful Next.js build and runtime verification.</p></div>
         <div class="card"><span class="tag ok">Resolved</span><h3>CI workflow</h3><p><code>.github/workflows/ci.yml</code> is active on GitHub; run <code>46171646831</code> completed <strong>success</strong> with all four jobs green. Token scopes now include <code>workflow</code>.</p></div>
-        <div class="card"><span class="tag warn">Approval</span><h3>ADR-001 and ADR-002</h3><p>Database and public-consolidation decisions need client sign-off before any high-impact change.</p></div>
+        <div class="card"><span class="tag warn">Approval</span><h3>ADR-002 and cutover</h3><p>Public consolidation needs client sign-off. ADR-007 is accepted for staging only; D1 cutover needs separate approval.</p></div>
         <div class="card"><span class="tag warn">Quality debt</span><h3>193 + 29 lint errors</h3><p>Triage deliberately: fix code and types first, then adjust rules only where justified. The earlier 309 figure was unscoped.</p></div>
-        <div class="card"><span class="tag warn">Access</span><h3>Cloudflare &amp; DNS</h3><p>Account resources, hosting topology and permissions must be verified before infrastructure changes.</p></div>
+        <div class="card"><span class="tag ok">Verified</span><h3>Cloudflare account</h3><p>Read-only verification complete and staging D1 created. Production DNS and hosting topology remain unverified.</p></div>
         <div class="card"><span class="tag ok">Reconciled</span><h3>Audit discrepancy</h3><p>The external report says "100% builds green"; the legacy Vite build originally failed. It is now repaired in canonical and verified by green CI.</p></div>
         <div class="card"><span class="tag warn">Editorial</span><h3>AI content inputs</h3><p>Brand voice, target languages, approved research sources and image licensing are placeholders. Generation stays disabled until editorial review in staging.</p></div>
-        <div class="card"><span class="tag warn">Staging</span><h3>Migrations not applied</h3><p>Analytics, consent and content migrations, event collection and publication flows are code-verified only; no live database or staging journey has been exercised.</p></div>
+        <div class="card"><span class="tag warn">Staging</span><h3>Application journeys pending</h3><p>D1 data parity is verified, but analytics, consent and content migrations plus publication flows are not applied to Supabase or exercised in staging.</p></div>
       </div>
     </div>
   </section>
@@ -308,17 +318,19 @@
           <li class="done">CHECKLIST.md — master evidence record</li>
           <li class="done">checklist.html — this branded view</li>
           <li class="done">PROJECT_STATUS.md — honest status ledger</li>
-          <li class="done">docs/adr/ — five evidence-backed ADRs</li>
+          <li class="done">docs/adr/ — seven evidence-backed ADRs</li>
+          <li class="done">docs/database/D1_STAGING.md — parity evidence</li>
           <li class="done">Spec package + three new draft specs</li>
           <li class="done">Commit pushed to canonical main</li>
           <li class="done">Source imported — canonical commit f98d651</li>
-          <li class="done">CI green — run 46171646831 (4/4 jobs)</li>
+          <li class="done">CI green — run 46275696279 (4/4 jobs)</li>
         </ul></div>
         <div class="card"><span class="tag gold">Client action</span><h3>Approval items</h3><ul class="checklist">
           <li>Confirm priorities and phase sequence</li>
           <li>Provide or authorize environment secrets</li>
-          <li>Approve ADR-001 and ADR-002</li>
+          <li>Approve ADR-002</li>
           <li>Accept staging deployment criteria</li>
+          <li>Approve D1 rewrite scope and cutover plan</li>
           <li class="blocked">Grant explicit production release approval</li>
         </ul></div>
       </div>
@@ -329,7 +341,7 @@
 
 <footer>
   <div class="wrap foot">
-    <div><div class="sig">RESTNEST</div><small>Engagement checklist · v1.0 · 2026-11-28</small></div>
+    <div><div class="sig">RESTNEST</div><small>Engagement checklist · v1.1 · 2026-12-01</small></div>
     <div style="max-width:520px"><small>Prepared by clubemkt — Hudson Argollo</small></div>
   </div>
 </footer>

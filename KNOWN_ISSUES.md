@@ -2,7 +2,7 @@
 
 This document records items that require repository or provider verification. It must be updated during the audit.
 
-**Last updated:** 2026-11-28
+**Last updated:** 2026-12-01
 
 ## Repository and application
 
@@ -27,9 +27,11 @@ This document records items that require repository or provider verification. It
 
 - [x] Migration count confirmed: 36 in `supabase/migrations/` plus 1 legacy.
 - [x] Static inventory complete: 39 tables, 75 RLS policies, 16 triggers, 13 functions, 0 views, `uuid-ossp` and `pgcrypto` extensions, 22 `auth.uid()` references.
-- [x] ADR-001 drafted: retain Supabase/PostgreSQL; Hyperdrive only as optional connectivity; no D1 replacement. **Client approval pending.**
-- [ ] Confirm actual live provider, region, backup/PITR settings and connection limits.
-- [ ] Enumerate storage objects; 29 source references to the `stoarge` bucket are confirmed and treated as intentional until an approved alias/migration exists.
+- [x] ADR-001 was retained as the evaluation record but is superseded by ADR-007 for target-database direction. **ADR-007 accepted for staging; production cutover gated.**
+- [x] Live Supabase schema and counts verified read-only through the MCP export; backup/PITR settings and connection limits remain unconfirmed.
+- [x] Staging D1 database `restnest-staging` created and loaded: 38/38 row counts matched, 17,633 rows, foreign-key check clean, exported snapshot integrity check `ok`.
+- [ ] D1 application integration is incomplete: Supabase Auth, Storage, Realtime, RLS, RPC, functions, triggers and `jsonb` behavior still need approved replacements.
+- [ ] Storage object bytes were excluded from the export; 29 source references to the `stoarge` bucket remain intentional until an approved alias/migration exists.
 
 ## Integrations
 
@@ -63,4 +65,5 @@ This document records items that require repository or provider verification. It
 ## Production release
 
 - [ ] Production DNS/cutover and deployment remain approval-gated (ADR-005).
-- [ ] Existing `restnest.ca` production must remain untouched until explicit approval.
+- [ ] D1 production cutover requires a separate explicit approval after functional parity and reconciliation (ADR-007).
+- [ ] Existing `restnest.ca` production and Supabase database remain untouched until explicit approval.

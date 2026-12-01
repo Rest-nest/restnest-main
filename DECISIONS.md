@@ -1,8 +1,8 @@
 # RestNest Decisions Register
 
-**Version:** 1.0.0  
+**Version:** 1.1.0  
 **Date:** 2026-11-27  
-**Updated:** 2026-11-28 — detailed evidence-backed ADRs are maintained in [`docs/adr/`](docs/adr/).
+**Updated:** 2026-12-01 — detailed evidence-backed ADRs are maintained in [`docs/adr/`](docs/adr/).
 
 ## Confirmed decisions
 
@@ -18,10 +18,13 @@
 | D-008 | Analytics integrations are GA4, Google Search Console, Meta Pixel and first-party tracking. | Confirmed |
 | D-009 | AI content target is five article drafts per week. | Confirmed |
 | D-010 | AI publishing requires human approval. | Confirmed |
+| D-011 | Cloudflare D1 is the target transactional database; ADR-007 supersedes ADR-001 for target direction. Production cutover remains separately approval-gated. | Confirmed |
 
 ## Architecture decisions requiring investigation
 
-### ADR-001 — Transactional database ([full ADR](docs/adr/ADR-001.md))
+### ADR-001 — Transactional database ([full ADR](docs/adr/ADR-001.md)) — superseded by ADR-007
+
+Retained as the original evidence-backed evaluation. Its recommendation to stay on Supabase/PostgreSQL has been superseded for target architecture by ADR-007.
 
 Evaluate:
 - Existing Supabase/PostgreSQL continuation.
@@ -65,3 +68,7 @@ Staging automation is authorized. Production deployment, DNS changes, cutover an
 ### ADR-006 — Admin-owned content engine ([full ADR](docs/adr/ADR-006.md))
 
 All blog-engine code lives in `admin-server/` under the admin application in `restnest-main`. The public Next.js site keeps read-side blog rendering and generic revalidation only.
+
+### ADR-007 — Cloudflare D1 target database ([full ADR](docs/adr/ADR-007.md))
+
+Accepted for staging implementation on 2026-12-01. D1 replaces the ADR-001 target direction. This is a rewrite, not a dump/restore: auth, storage, realtime, RLS, functions, triggers and PostgreSQL types need application-layer replacement. Staging data-level parity is verified; production cutover requires separate explicit approval. See [D1 staging notes](docs/database/D1_STAGING.md).
