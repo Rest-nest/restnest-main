@@ -1,6 +1,7 @@
 import 'server-only'
-import { hostawayAccessToken } from '@/lib/guest-portal/hostaway'
-import { CheckoutError, type MockProperty, type Quote, type QuoteComponent, type QuoteComponentKind, type Selection } from './domain'
+import { getListingFeeSettings, hostawayAccessToken } from '@/lib/guest-portal/hostaway'
+import { hostawayFlag, hostawayMoneyCents as moneyCents, readCheckoutAddOns, selectCheckoutAddOns } from './add-ons'
+import { CheckoutError, type CheckoutAddOnSelection, type MockProperty, type Quote, type QuoteComponent, type QuoteComponentKind, type Selection } from './domain'
 import { decodeHostawayCharges, type HostawayCharge } from './financials'
 
 async function read(path: string, calculation?: Record<string, unknown>) {
@@ -17,30 +18,26 @@ async function read(path: string, calculation?: Record<string, unknown>) {
 }
 
 /** Calculator only: no reservation, card, SetupIntent, coupon or payment is created. */
-export async function readHostawayQuote(listingId: number, startingDate: string, endingDate: string, numberOfGuests: number) {
+export async function readHostawayQuote(listingId: number, startingDate: string, endingDate: string, numberOfGuests: number, components?: { listingFeeSettingId: number; name: string; quantity?: number }[]) {
   if (!Number.isSafeInteger(listingId) || listingId < 1) throw new Error('Invalid listing')
-  return read(`listings/${listingId}/calendar/priceDetails`, { startingDate, endingDate, numberOfGuests, version: 2 })
+  return read(`listings/${listingId}/calendar/priceDetails`, { startingDate, endingDate, numberOfGuests, version: 2, ...(components?.length ? { components } : {}) })
 }
 
 type HostawayPriceComponent = {
+  listingFeeSettingId?: unknown
+  isDeleted?: unknown
   type?: unknown
   name?: unknown
   title?: unknown
   value?: unknown
   total?: unknown
   isIncludedInTotalPrice?: unknown
+  quantity?: unknown
 }
 
 type HostawayPriceResult = {
   totalPrice?: unknown
   components?: unknown
-  extraComponents?: unknown
-  selectedComponents?: unknown
-}
-
-const moneyCents = (value: unknown) => {
-  const amount = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(amount) ? Math.round(amount * 100) : null
 }
 
 function componentKind(component: HostawayPriceComponent, cents: number): QuoteComponentKind {
@@ -62,7 +59,7 @@ function isIncludedInTotal(value: unknown) {
   return true
 }
 
-export function decodeHostawayQuote(input: Selection, property: MockProperty, raw: unknown): Quote {
+export function decodeHostawayQuote(input: Selection, property: MockProperty, raw: unknown, selectedAddOns: CheckoutAddOnSelection[] = []): Quote {
   if (input.propertyId !== property.id || input.guests > property.maxGuests) {
     throw new CheckoutError('This property cannot accommodate this selection.')
   }
@@ -70,37 +67,59 @@ export function decodeHostawayQuote(input: Selection, property: MockProperty, ra
   const totalCents = moneyCents(result?.totalPrice)
   if (totalCents === null || totalCents < 0) throw new CheckoutError('Hostaway returned an invalid price.', 502)
 
-  // Hostaway's `components` collection is the authoritative breakdown for
-  // `totalPrice`. `extraComponents` contains optional extras and must not be
-  // charged unless a future checkout flow explicitly selects one.
-  const source = Array.isArray(result?.components)
-    ? result.components as HostawayPriceComponent[]
-    : []
+  const source = Array.isArray(result?.components) ? result.components as HostawayPriceComponent[] : []
+  const confirmedIds = new Set<number>()
   const components: QuoteComponent[] = source.flatMap((component) => {
-    if (!component || typeof component !== 'object' || !isIncludedInTotal(component.isIncludedInTotalPrice)) return []
+    if (!component || typeof component !== 'object' || hostawayFlag(component.isDeleted)
+      || !isIncludedInTotal(component.isIncludedInTotalPrice)) return []
     const cents = moneyCents(component.total ?? component.value)
-    if (cents === null || cents === 0) return []
+    if (cents === null) return []
+    const id = Number(component.listingFeeSettingId)
+    const selected = selectedAddOns.find(item => item.id === id)
+    if (selected && cents >= 0 && hostawayFlag(component.isIncludedInTotalPrice)
+      && Number(component.quantity ?? 1) === selected.quantity) confirmedIds.add(id)
+    if (cents === 0 && !selected) return []
+    const title = String(component.title ?? component.name ?? 'Hostaway price item')
     return [{
-      title: String(component.title ?? component.name ?? 'Hostaway price item'),
+      title: selected && selected.quantity > 1 ? `${title} × ${selected.quantity}` : title,
       name: typeof component.name === 'string' ? component.name : undefined,
       cents,
-      kind: componentKind(component, cents),
+      kind: selected ? 'fee' : componentKind(component, cents),
     }]
   })
   const representedCents = components.reduce((sum, component) => sum + component.cents, 0)
+  if (selectedAddOns.some(({ id }) => !confirmedIds.has(id)) || (selectedAddOns.length > 0 && representedCents !== totalCents)) {
+    throw new CheckoutError('Hostaway could not confirm the price of these add-ons. Review your selection and try again.', 409)
+  }
   if (representedCents !== totalCents) {
     components.push({ title: 'Hostaway price adjustment', cents: totalCents - representedCents, kind: 'other' })
   }
   const nights = (Date.parse(input.checkOut) - Date.parse(input.checkIn)) / 86400000
-  return { ...input, title: property.title, nights, currency: 'CAD', totalCents, components }
+  return { ...input, title: property.title, nights, currency: 'CAD', totalCents, components, selectedAddOns }
 }
 
 /** Read-only Hostaway pricing. It never creates a reservation or payment. */
-export async function hostawayQuote(input: Selection, property: MockProperty): Promise<Quote> {
+export async function hostawayQuote(input: Selection, property: MockProperty, selectedAddOns: CheckoutAddOnSelection[] = []): Promise<Quote> {
   if (!property.hostawayListingId) throw new CheckoutError('This property is not connected to Hostaway pricing.', 409)
   try {
-    const result = await readHostawayQuote(property.hostawayListingId, input.checkIn, input.checkOut, input.guests)
-    return decodeHostawayQuote(input, property, result)
+    const { hostawayListingId } = property
+    const { checkIn, checkOut, guests } = input
+    const [baseResult, feeSettings] = await Promise.all([
+      readHostawayQuote(hostawayListingId, checkIn, checkOut, guests),
+      getListingFeeSettings(hostawayListingId).catch(() => null),
+    ])
+    const baseline = decodeHostawayQuote(input, property, baseResult)
+    if (!Array.isArray(feeSettings) && selectedAddOns.length) {
+      throw new CheckoutError('Add-on availability is temporarily unavailable. Please try again.', 503)
+    }
+    const source = Array.isArray(baseResult?.components) ? baseResult.components as HostawayPriceComponent[] : []
+    const includedIds = new Set(source.filter(component => component && !hostawayFlag(component.isDeleted)
+      && isIncludedInTotal(component.isIncludedInTotalPrice)).map(component => Number(component.listingFeeSettingId)))
+    const addOns = readCheckoutAddOns(Array.isArray(feeSettings) ? feeSettings : [], includedIds)
+    if (!selectedAddOns.length) return { ...baseline, addOns }
+    const components = selectCheckoutAddOns(addOns, selectedAddOns)
+    const result = await readHostawayQuote(hostawayListingId, checkIn, checkOut, guests, components)
+    return { ...decodeHostawayQuote(input, property, result, selectedAddOns), addOns }
   } catch (error) {
     if (error instanceof CheckoutError) throw error
     throw new CheckoutError('Hostaway pricing is temporarily unavailable.', 503)

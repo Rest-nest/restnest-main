@@ -61,6 +61,7 @@ export interface PaymentSummary {
   balance: number | null
   paid?: number | null
   paymentUrl?: string | null
+  balanceDueDate?: string
   charges?: Array<{ id: number; type: string; title: string; amount: number; currency: string; paymentMethod: string; status: string; date: string | null }>
   chargesAvailable?: boolean
   bookingFees?: Array<{ id: number; title: string; amount: number; currency: string }>
@@ -548,7 +549,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
               {sectionLoading && !payment ? <GuestSkeleton variant="payments" label="Loading payment details" /> : null}
               {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
               {payment ? <GuestPaymentsOverview payment={payment} demo={step === 'demo'} onHelp={() => setActiveView('help')} /> : null}
-              {payment?.addOns?.length ? <div className={styles.addOnSection}><div><h3>Available booking add-ons</h3><p>These options are configured for the Hostaway Guest Portal. Availability and final pricing are confirmed there.</p></div><div className={styles.addOnGrid}>{payment.addOns.map(addOn => <article key={addOn.id} className={styles.addOnCard}><div><strong>{addOn.title}</strong>{addOn.description ? <p>{addOn.description}</p> : null}</div><span>{addOn.amountType?.toLowerCase().includes('percent') ? `${addOn.amount}%` : formatMoney(addOn.amount, addOn.currency)}{addOn.appliedPer ? ` · ${addOn.appliedPer}` : ''}</span></article>)}</div></div> : null}
+              {payment?.addOns?.length ? <div className={styles.addOnSection}><div><h3>Available booking add-ons</h3><p>{payment.paymentUrl ? 'Choose an add-on to check availability and complete your purchase in Hostaway.' : 'These add-ons are listed for reference. Contact RestNest to check availability.'}</p></div><div className={styles.addOnGrid}>{payment.addOns.map(addOn => <article key={addOn.id} className={styles.addOnCard}><div><strong>{addOn.title}</strong>{addOn.description ? <p>{addOn.description}</p> : null}{payment.paymentUrl ? <a className={`${styles.signOut} ${styles.addOnLink}`} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer" aria-label={`View ${addOn.title} in Hostaway (opens in a new tab)`}>View in Hostaway <span aria-hidden="true">↗</span></a> : null}</div><span>{addOn.amountType?.toLowerCase().includes('percent') ? `${addOn.amount}%` : formatMoney(addOn.amount, addOn.currency)}{addOn.appliedPer ? ` · ${addOn.appliedPer}` : ''}</span></article>)}</div></div> : null}
               {payment && payment.addOnsAvailable === false ? <p className={styles.stayNote}>Booking add-ons could not be loaded from Hostaway. Open the secure Hostaway portal or contact your host to confirm availability.</p> : null}
               {payment?.rentalAgreementUrl ? <a className={styles.signOut} href={payment.rentalAgreementUrl} target="_blank" rel="noopener noreferrer">Download signed rental agreement</a> : payment?.rentalAgreementStatus === 'not_signed' ? <p className={styles.stayNote}>Your rental agreement is awaiting signature. Contact RestNest for the signing link.</p> : null}
             </section> : null}

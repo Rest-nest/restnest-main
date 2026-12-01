@@ -1,5 +1,6 @@
 import 'server-only'
-import { CheckoutError, type Attempt, type QuoteComponentKind } from './domain'
+import { CheckoutError, type Attempt, type Quote, type QuoteComponentKind } from './domain'
+import { dueNowCents } from './payment-schedule'
 import { guestGuideStore, guestPortalStore } from '@/lib/guest-portal/store'
 
 const referenceFor = (id: string) => `RN-STG-${id.slice(0, 10).toUpperCase()}`
@@ -41,6 +42,7 @@ async function ensureBooking(attempt: Attempt) {
   const cleaning = componentTotal('cleaning')
   const taxes = componentTotal('tax')
   const paid = attempt.state === 'paid'
+  const paidCents = paid ? dueNowCents(attempt.quote) : 0
   const failed = attempt.state === 'failed'
   const stripeTest = attempt.paymentProvider === 'stripe_test'
   const details = failed ? `Staging checkout stopped: ${attempt.message || attempt.outcome || 'payment failed'}`
@@ -62,10 +64,10 @@ async function ensureBooking(attempt: Attempt) {
     taxes: taxes / 100,
     total_price: attempt.quote.totalCents / 100,
     currency: attempt.quote.currency,
-    payment_status: paid ? 'paid' : 'pending',
+    payment_status: paid ? (paidCents === attempt.quote.totalCents ? 'paid' : 'partial') : 'pending',
     payment_method: paid ? (stripeTest ? 'stripe_test' : 'staging_simulation') : null,
     payment_date: paid ? new Date().toISOString() : null,
-    deposit_amount: paid ? attempt.quote.totalCents / 100 : 0,
+    deposit_amount: paidCents / 100,
     deposit_paid: paid,
     status: paid ? 'confirmed' : 'tentative',
     confirmation_code: reference,
@@ -98,11 +100,25 @@ export class StagingCheckoutProjection {
   }
 
   async prepare(attempt: Attempt) {
-    const { data, error } = await guestGuideStore().from('staging_checkout_attempts')
+    const query = guestGuideStore().from('staging_checkout_attempts')
       .update({ state: attempt.state, attempt, updated_at: new Date().toISOString() })
-      .eq('id', attempt.id).eq('owner_hash', attempt.owner).eq('state', 'quoted').select('id').maybeSingle()
+      .eq('id', attempt.id).eq('owner_hash', attempt.owner).eq('state', 'quoted')
+      .gt('expires_at', new Date().toISOString())
+    const revision = attempt.quote.revision
+    const { data, error } = await (revision ? query.eq('attempt->quote->>revision', revision) : query.is('attempt->quote->>revision', null))
+      .select('id').maybeSingle()
     if (error) throw error
     if (!data) throw new CheckoutError('This checkout has changed. Refresh its status before continuing.', 409)
+  }
+
+  async reprice(attempt: Attempt, quote: Quote) {
+    const { data, error } = await guestGuideStore().rpc('reprice_staging_checkout', {
+      target_id: attempt.id, checkout_owner: attempt.owner,
+      expected_revision: attempt.quote.revision ?? null, next_quote: quote,
+    })
+    if (error?.code === '22023') throw new CheckoutError(error.message, 409)
+    if (error || !data) throw error || new Error('Missing updated checkout')
+    return data as Attempt
   }
 
   async save(attempt: Attempt) {

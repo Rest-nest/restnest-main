@@ -4,6 +4,7 @@ import Stripe from 'stripe'
 import { available } from './http'
 import { checkoutOrigin } from './config'
 import { CheckoutError, freshQuote, hash, owned, publicAttempt, type Attempt } from './domain'
+import { dueNowCents } from './payment-schedule'
 import { StagingCheckoutProjection } from './staging-projection'
 import { applyPaymentIntent, findStagingStripeCustomer, requireStripeSettings, stripeClient } from './stripe'
 import { guestSession } from '@/lib/guest-portal/security'
@@ -60,7 +61,7 @@ export async function createStripePaymentIntent(request: NextRequest) {
       const customer = ownsGuestAccount ? await findStagingStripeCustomer(stripe, attempt.guest.email, checkoutOrigin()!) : null
       intent = await stripe.paymentIntents.create({
         customer: customer?.id,
-        amount: attempt.quote.totalCents,
+        amount: dueNowCents(attempt.quote),
         currency: attempt.quote.currency.toLowerCase(),
         automatic_payment_methods: { enabled: true },
         description: `RestNest staging checkout ${attempt.mockReservationId}`,

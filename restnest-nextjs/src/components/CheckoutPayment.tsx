@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
+import { dueNowCents } from '@/lib/checkout/payment-schedule'
 import type { publicAttempt } from '@/lib/checkout/domain'
 import { checkoutRequest, initializeCheckout, forgetMissingAttempt, storageGet, storageSet, storageRemove } from '@/lib/checkout/client'
 import StripeTestPayment from '@/components/StripeTestPayment'
@@ -22,6 +23,8 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
   const [attempt, setAttempt] = useState<Attempt | null>(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
+  const [addOnError, setAddOnError] = useState('')
+  const [updatingAddOns, setUpdatingAddOns] = useState(false)
   const [rewards, setRewards] = useState<CheckoutRewards | null>(null)
   const [points, setPoints] = useState('')
   const [savedId, setSavedId] = useState<string | null>(null)
@@ -83,6 +86,8 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
   }, [propertyId, prefillKey, referenceKey, quoteOperationKey])
 
   const rewardQuoteId = attempt?.state === 'quoted' ? attempt.id : null
+  const quoteRevision = attempt?.quote.revision
+  const selectedAddOns = attempt?.quote.selectedAddOns ?? []
   useEffect(() => {
     if (!rewardQuoteId) return
     let active = true
@@ -90,7 +95,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
       .then(data => { if (active) setRewards(data) })
       .catch(() => { if (active) setRewards(null) })
     return () => { active = false }
-  }, [rewardQuoteId])
+  }, [rewardQuoteId, quoteRevision])
   const pointsValue = Number(points)
   const invalidPoints = points !== '' && (!Number.isSafeInteger(pointsValue) || pointsValue < 100
     || pointsValue % 100 !== 0 || rewards?.status !== 'available' || pointsValue > rewards.maxPoints)
@@ -99,6 +104,9 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
     if (busy) return
     setBusy(true)
     setError('')
+    setAddOnError('')
+    const repricing = action === 'reprice'
+    setUpdatingAddOns(repricing)
     try {
       if (action === 'quote') await initializeCheckout()
       const next = await api(action, body)
@@ -106,10 +114,19 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
       setSavedId(next.id)
       storageSet(referenceKey, next.id)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Something went wrong. Check the existing attempt before retrying.')
+      const message = reason instanceof Error ? reason.message : 'Please try again.'
+      if (repricing) setAddOnError(message)
+      else setError(message)
       if (forgetMissingAttempt(reason)) { storageRemove(referenceKey); setSavedId(null); setAttempt(null) }
     }
-    finally { setBusy(false) }
+    finally { setBusy(false); setUpdatingAddOns(false) }
+  }
+
+  function changeAddOn(id: number, quantity: number) {
+    if (!attempt || busy) return
+    const addOns = selectedAddOns.filter(selected => selected.id !== id)
+    if (quantity > 0) addOns.push({ id, quantity })
+    void run('reprice', { id: attempt.id, quoteRevision, addOns })
   }
 
   function startOver() {
@@ -151,6 +168,36 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
             </div>
           </dl> : null}
           {attempt.state === 'quoted' ? <div className="mt-6 space-y-5"><p className="text-sm leading-relaxed">Review your stay and total, then choose a payment method.</p>
+            {attempt.quote.addOns?.length ? <fieldset disabled={busy} aria-describedby="checkout-add-ons-help" aria-busy={updatingAddOns}
+              className="min-w-0 border border-gold/25 px-4 pb-4 sm:px-5">
+              <legend className="px-2 text-xl text-dark">Add to your stay <span className="ml-1 align-middle font-sans text-xs text-dark/65">Optional</span></legend>
+              <p id="checkout-add-ons-help" className="mb-3 text-sm leading-relaxed text-dark/70">Choose any extras for your stay. Your total updates automatically.</p>
+              <div className="divide-y divide-gold/20">
+                {attempt.quote.addOns.map(addOn => {
+                  const quantity = selectedAddOns.find(item => item.id === addOn.id)?.quantity ?? 0
+                  const price = addOn.amountType === 'percent' ? `${addOn.amount / 100}%` : money(addOn.amount)
+                  return <div key={addOn.id} className={quantity ? 'bg-gold/10' : 'hover:bg-gold/5'}>
+                    <label className="grid min-h-12 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 px-3 py-3 text-sm focus-within:ring-2 focus-within:ring-inset focus-within:ring-dark/60">
+                      <input type="checkbox" checked={quantity > 0} onChange={event => changeAddOn(addOn.id, event.target.checked ? 1 : 0)} className="mt-0.5 size-4 accent-gold" />
+                      <span className="font-medium text-dark">{addOn.title}
+                        {addOn.description ? <span className="mt-1 block text-xs font-normal leading-relaxed text-dark/70">{addOn.description}</span> : null}
+                      </span>
+                      <span className="text-right tabular-nums text-dark/80">{price}
+                        {addOn.unit ? <span className="mt-1 block text-xs text-dark/65">{addOn.unit}</span> : null}
+                      </span>
+                    </label>
+                    {quantity > 0 && addOn.maxQuantity > 1 ? <label className="flex w-fit items-center gap-3 pb-3 pl-10 text-xs font-medium text-dark">
+                      Quantity <select aria-label={`Quantity for ${addOn.title}`} value={quantity} onChange={event => changeAddOn(addOn.id, Number(event.target.value))}
+                        className="min-h-9 border border-gold/30 bg-white px-2 text-sm focus-visible:outline-dark">
+                        {Array.from({ length: addOn.maxQuantity }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
+                      </select>
+                    </label> : null}
+                  </div>
+                })}
+              </div>
+            </fieldset> : null}
+            {updatingAddOns ? <p role="status" className="text-xs text-dark/70">Updating your total...</p> : null}
+            {addOnError ? <p role="alert" className="text-sm text-red-700">{addOnError}</p> : null}
             {rewards?.status === 'available' ? <div className="space-y-2 border border-gold/25 bg-gold/5 p-4 text-sm">
               <p className="font-semibold">RestNest Rewards</p>
               <p>{rewards.balance.toLocaleString('en-CA')} points available</p>
@@ -160,12 +207,12 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
                   onChange={event => setPoints(event.target.value)} className="w-full max-w-52 border border-gold/40 bg-white px-3 py-2"
                   aria-describedby="checkout-reward-limit" aria-invalid={invalidPoints} />
                 <p id="checkout-reward-limit" className="text-xs text-dark/70">Up to {rewards.maxPoints.toLocaleString('en-CA')} points. Use multiples of 100.</p>
-                {points && !invalidPoints ? <p>Credit {money(pointsValue)} CAD. E-transfer amount {money(attempt.quote.totalCents - pointsValue)} CAD.</p> : null}
+                {points && !invalidPoints ? <p>Credit {money(pointsValue)} CAD. E-transfer due now {money(dueNowCents({ totalCents: attempt.quote.totalCents - pointsValue, balanceDueDate: attempt.quote.balanceDueDate }))} CAD.</p> : null}
               </> : null}
             </div> : rewards?.status === 'different_email' ? <p className="text-sm">Use the same email for your account and this booking to redeem points.</p> : null}
             <div className="flex flex-wrap gap-3">
-              <button className={button} disabled={busy || points !== ''} onClick={() => void run('setup', { id: attempt.id })}>Continue to card payment</button>
-              <button className="min-h-12 border border-gold px-5 text-sm font-semibold text-dark hover:bg-gold/10 disabled:opacity-50" disabled={busy || invalidPoints} onClick={() => void run('etransfer', { id: attempt.id, points: pointsValue })}>Choose e-transfer</button>
+              <button className={button} disabled={busy || points !== ''} onClick={() => void run('setup', { id: attempt.id, quoteRevision })}>Continue to card payment</button>
+              <button className="min-h-12 border border-gold px-5 text-sm font-semibold text-dark hover:bg-gold/10 disabled:opacity-50" disabled={busy || invalidPoints} onClick={() => void run('etransfer', { id: attempt.id, quoteRevision, points: pointsValue })}>Choose e-transfer</button>
             </div>
             {!rewards || rewards.status === 'sign_in' ? <Link href={guestSignIn} className="inline-block text-sm underline underline-offset-4">Returning guest? Sign in</Link> : null}</div> : null}
           {attempt.paymentProvider === 'etransfer' && attempt.state === 'pending' ? <div className="mt-6 space-y-4 border border-gold/25 bg-gold/5 p-5 text-sm">
@@ -183,7 +230,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
             </ol>
             <dl className="space-y-2">
               <div className="flex flex-wrap justify-between gap-2"><dt>Recipient</dt><dd className="break-all font-medium">Reservations@restnest.ca</dd></div>
-              <div className="flex justify-between gap-2"><dt>Amount</dt><dd className="font-medium">{money(attempt.remainingCents)} CAD</dd></div>
+              <div className="flex justify-between gap-2"><dt>Amount</dt><dd className="font-medium">{money(attempt.dueNowCents)} CAD</dd></div>
               <div className="flex flex-wrap justify-between gap-2"><dt>Reference</dt><dd className="font-medium">{testReference(attempt.reservationId)}</dd></div>
             </dl>
             <p className="leading-relaxed text-dark/70">Your booking stays pending until RestNest confirms the transfer.</p>
@@ -199,7 +246,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
                 <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gold text-white shadow-[0_8px_24px_rgba(172,149,118,0.28)]" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-6 w-6"><path strokeLinecap="round" strokeLinejoin="round" d="m5 12.5 4.25 4.25L19 7" /></svg>
                 </span>
-                <div><p className="font-semibold">Your stay is confirmed</p><p className="mt-1 text-xs text-dark/55">Confirmation {testReference(attempt.reservationId)}</p></div>
+                <div><p className="font-semibold">{attempt.remainingCents > 0 ? 'Your deposit is confirmed' : 'Your stay is confirmed'}</p><p className="mt-1 text-xs text-dark/55">Confirmation {testReference(attempt.reservationId)}</p></div>
               </div>
               <span className="w-fit border border-gold/40 bg-gold/10 px-3 py-1.5 text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-gold">Test mode</span>
             </div>
@@ -215,7 +262,7 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
             </dl>
             <div className="grid gap-4 border-t border-gold/20 px-5 py-6 sm:grid-cols-2 md:px-7">
               <div><p className="text-xs text-dark/55">Amount paid</p><p className="mt-1 text-xl font-semibold">{money(attempt.paidCents)}</p></div>
-              <div className="sm:text-right"><p className="text-xs text-dark/55">Balance remaining</p><p className="mt-1 text-xl font-semibold">{money(attempt.remainingCents)}</p></div>
+              <div className="sm:text-right"><p className="text-xs text-dark/55">Balance remaining</p><p className="mt-1 text-xl font-semibold">{money(attempt.remainingCents)}</p>{attempt.quote.balanceDueDate && attempt.remainingCents > 0 ? <p className="mt-1 text-xs text-dark/70">Due {displayDate(attempt.quote.balanceDueDate)}</p> : null}</div>
             </div>
             <div className="border-t border-gold/20 px-5 py-5 md:px-7"><Link className={`${button} inline-flex items-center justify-center`} href={`/guest?email=${encodeURIComponent(attempt.guest.email)}&reservation=${encodeURIComponent(testReference(attempt.reservationId))}`}>View booking</Link></div>
           </div> : null}
@@ -228,7 +275,11 @@ export default function CheckoutPayment({ propertyId, propertyTitle, propertyIma
       </section>
       <aside className="h-fit self-start border border-gold/30 bg-gold/5 p-6 text-dark rounded-none md:sticky md:top-6 md:p-8">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-dark/70">Your stay</p><h2 className="mt-3 text-2xl font-light">{attempt?.quote.title ?? propertyTitle}</h2>
-        {attempt ? <><dl className="mt-8 space-y-4 text-sm">{attempt.quote.components.map(component => <div key={component.title} className="flex justify-between gap-4"><dt className="text-dark/70">{component.title}</dt><dd>{money(component.cents)}</dd></div>)}</dl><div className="mt-6 flex justify-between gap-4 border-t border-gold/30 pt-6"><span>Total CAD</span><strong className="text-xl text-dark">{money(attempt.quote.totalCents)}</strong></div></> : <p className="mt-6 text-sm leading-relaxed text-dark/70">Your selected dates and guest details will appear here before payment.</p>}
+        {attempt ? <><dl className="mt-8 space-y-4 text-sm">{attempt.quote.components.map((component, index) => <div key={`${component.title}-${index}`} className="flex justify-between gap-4"><dt className="text-dark/70">{component.title}</dt><dd>{money(component.cents)}</dd></div>)}</dl><div className="mt-6 flex justify-between gap-4 border-t border-gold/30 pt-6"><span>Total CAD</span><strong aria-live="polite" className="text-xl text-dark">{money(attempt.quote.totalCents)}</strong></div>
+          {attempt.state !== 'paid' ? <dl className="mt-5 space-y-3 border-t border-gold/30 pt-5 text-sm">
+            <div className="flex justify-between gap-4"><dt>{attempt.quote.balanceDueDate ? 'Deposit due now (50%)' : 'Due now'}</dt><dd className="font-semibold tabular-nums">{money(attempt.dueNowCents)}</dd></div>
+            {attempt.quote.balanceDueDate ? <div className="flex justify-between gap-4"><dt>Balance due {displayDate(attempt.quote.balanceDueDate)}</dt><dd className="font-semibold tabular-nums">{money(attempt.quote.totalCents - attempt.dueNowCents)}</dd></div> : null}
+          </dl> : null}</> : <p className="mt-6 text-sm leading-relaxed text-dark/70">Your selected dates and guest details will appear here before payment.</p>}
       </aside>
     </div>
   </div>

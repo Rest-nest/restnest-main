@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkoutMode } from './config.ts'
-import { DEMO_PROPERTY, selection, owned, mockQuote, prepare, confirm, authenticate, reconcile, RETENTION_MS } from './domain.ts'
+import { DEMO_PROPERTY, selection, owned, balanceDueDate, publicAttempt, mockQuote, prepare, confirm, authenticate, reconcile, RETENTION_MS } from './domain.ts'
 import { MockCheckoutStore } from './store.ts'
 import { CheckoutService } from './service.ts'
 import { normalizeFinancials } from './financials.ts'
@@ -42,6 +42,27 @@ test('server calculation ignores client amounts and does not invent fees or taxe
   assert.equal(quote.totalCents, 120000)
   assert.deepEqual(quote.components.map(({ kind }) => kind), ['accommodation'])
   assert.equal(quote.totalCents, quote.components.reduce((sum, c) => sum + c.cents, 0))
+})
+
+test('45-day payment cutoff follows the property calendar', () => {
+  const now = Date.now()
+  assert.equal(balanceDueDate('2027-04-14', now), undefined)
+  assert.equal(balanceDueDate('2027-04-15', now), undefined)
+  assert.equal(balanceDueDate('2027-04-16', now), '2027-03-02')
+  assert.equal(balanceDueDate('2027-04-15', Date.parse('2027-03-01T05:00:00Z')), '2027-03-01')
+  assert.equal(balanceDueDate('2027-04-15', Date.parse('2027-03-01T09:00:00Z')), undefined)
+})
+
+test('deposit settlement preserves the unpaid balance and rounds odd cents once', () => {
+  const value = attempt()
+  value.quote.totalCents = 10001
+  value.quote.balanceDueDate = '2027-03-02'
+  prepare(value)
+  assert.equal(publicAttempt(value).dueNowCents, 5001)
+  assert.throws(() => confirm(value, 'payment-operation-1', 'success', 10001), { status: 409 })
+  confirm(value, 'payment-operation-1', 'success', 5001)
+  assert.equal(publicAttempt(value).paidCents, 5001)
+  assert.equal(publicAttempt(value).remainingCents, 5000)
 })
 
 test('ownership and expiration protect every attempt lookup', () => {

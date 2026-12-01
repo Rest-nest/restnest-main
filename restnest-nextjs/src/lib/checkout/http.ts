@@ -1,14 +1,15 @@
 import 'server-only'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { checkoutOrigin } from './config.ts'
-import { CheckoutError, hash, owned, prepare, publicAttempt } from './domain.ts'
+import { CheckoutError, freshQuote, hash, owned, prepare, publicAttempt } from './domain.ts'
 import { CheckoutService } from './service.ts'
-import { MockCheckoutStore } from './store.ts'
+import { limit, MockCheckoutStore } from './store.ts'
 import { checkoutProperty } from './property.ts'
 import { StagingCheckoutProjection } from './staging-projection'
 import { hostawayQuote } from './hostaway'
 import { stripeSettings } from './stripe'
+import { requestedAddOns } from './add-ons'
 
 const cookie = 'restnest_mock_checkout'
 const headers = { 'Cache-Control': 'no-store', Pragma: 'no-cache' }
@@ -31,7 +32,7 @@ export async function bootstrapCheckout(request: NextRequest) {
 }
 
 /** Hostaway is read only here; the only external mutation is Stripe test mode after explicit payment. */
-export async function checkoutHandler(request: NextRequest, action: 'quote' | 'setup' | 'confirm' | 'status') {
+export async function checkoutHandler(request: NextRequest, action: 'quote' | 'reprice' | 'setup' | 'confirm' | 'status') {
   const session = request.cookies.get(cookie)?.value
   try {
     if (!available(request)) throw new CheckoutError('Checkout is not available.', 404)
@@ -49,9 +50,24 @@ export async function checkoutHandler(request: NextRequest, action: 'quote' | 's
     const projection = new StagingCheckoutProjection()
     const owner = hash(session)
     const id = String(action === 'status' ? request.nextUrl.searchParams.get('id') ?? '' : body.id ?? '')
-    if (action === 'setup' || action === 'status') {
+    if (action === 'reprice' || action === 'setup' || action === 'status') {
       if (!/^[a-f0-9]{64}$/.test(id)) throw new CheckoutError('Checkout not found.', 404)
       const attempt = owned(await projection.load(id, owner) ?? undefined, owner)
+      if (action === 'reprice' || action === 'setup') {
+        if ((body.quoteRevision ?? null) !== (attempt.quote.revision ?? null)) {
+          throw new CheckoutError('Your quote has changed. Review the latest total before continuing.', 409)
+        }
+      }
+      if (action === 'reprice') {
+        if (attempt.state !== 'quoted') throw new CheckoutError('Add-ons can only be changed before choosing a payment method.', 409)
+        freshQuote(attempt)
+        const selections = requestedAddOns(body.addOns)
+        await new MockCheckoutStore().transaction(data => { limit(data, `${owner}:quote`, 30, Date.now()) })
+        const { propertyId, checkIn, checkOut, guests, balanceDueDate } = attempt.quote
+        const updated = await hostawayQuote({ propertyId, checkIn, checkOut, guests }, attempt.property, selections)
+        const repriced = await projection.reprice(attempt, { ...updated, balanceDueDate, revision: randomUUID() })
+        return NextResponse.json(publicAttempt(repriced), { headers })
+      }
       if (action === 'setup' && attempt.state === 'quoted') {
         prepare(attempt)
         await projection.prepare(attempt)

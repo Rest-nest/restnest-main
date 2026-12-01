@@ -7,12 +7,15 @@ const money = (value: number | null | undefined, currency: string) => value == n
 export default function GuestPaymentsOverview({ payment, demo, onHelp }: { payment: PaymentSummary; demo: boolean; onHelp: () => void }) {
   const paid = payment.paid ?? (payment.total != null && payment.balance != null ? Math.max(0, payment.total - payment.balance) : null)
   const settled = payment.balance === 0 && paid != null && paid > 0
+  const balanceDeadline = payment.balanceDueDate && paid != null && paid > 0 && payment.balance != null && payment.balance > 0
+    ? new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${payment.balanceDueDate}T00:00:00Z`))
+    : null
   return <div className={styles.paymentsLayout}>
     <div className={styles.paymentsMain}>
       <article className={styles.paymentPanel}>
         <div className={styles.paymentPanelHeading}><h3>Payments & documents</h3>{!demo ? <a className={styles.signOut} href="/api/guest/payments/summary" download>Download invoice summary <span aria-hidden="true">↓</span></a> : null}</div>
         <div className={styles.paymentPaid}><div><span>Paid to date</span><strong>{money(paid, payment.currency)}</strong></div><span className={styles.bookingBadge}>{settled ? 'Paid in full' : paid != null && paid > 0 ? 'Partially paid' : 'Awaiting payment'}</span></div>
-        <div className={styles.paymentBalance}><div><strong>Remaining balance</strong><span>{settled ? 'Your stay is fully paid.' : 'The outstanding amount for this reservation.'}</span></div><strong>{money(payment.balance, payment.currency)}</strong></div>
+        <div className={styles.paymentBalance}><div><strong>Remaining balance</strong><span>{settled ? 'Your stay is fully paid.' : balanceDeadline ? `Balance due ${balanceDeadline}.` : 'The outstanding amount for this reservation.'}</span></div><strong>{money(payment.balance, payment.currency)}</strong></div>
         <h4 className={styles.paymentActivityTitle}>Payment activity</h4>
         {payment.charges?.map(charge => <div key={charge.id} className={styles.paymentActivityRow}><div><strong>{charge.title}</strong><p>{charge.paymentMethod.replaceAll('_', ' ')} · {charge.status}{charge.date ? ` · ${charge.date.slice(0, 10)}` : ''}</p></div><strong>{money(charge.amount, charge.currency)}</strong></div>)}
         {payment.chargesAvailable && !payment.charges?.length ? <p className={styles.paymentHint}>No transactions are recorded for this booking yet.</p> : null}

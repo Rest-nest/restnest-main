@@ -93,6 +93,7 @@ export async function GET(request: NextRequest) {
     }) : []
     if (feeResult.status === 'rejected') console.error('Hostaway listing fee settings could not be loaded')
     const financials = normalizeFinancials(reservation, chargeResult.status === 'fulfilled' ? chargeResult.value : null)
+    let balanceDueDate: string | undefined
     let priceBreakdown = (reservation.financeField ?? []).flatMap(field => {
       const amount = field.total ?? field.value
       const title = field.name?.trim()
@@ -106,6 +107,7 @@ export async function GET(request: NextRequest) {
         .eq('reservation_number', String(reservation.id)).eq('guest_email', session.email).maybeSingle()
       if (!error) {
         const attempt = data?.attempt as Attempt | undefined
+        balanceDueDate = attempt?.quote.balanceDueDate
         priceBreakdown = attempt?.quote?.components.map(item => ({ title: item.title, amount: item.cents / 100, currency })) ?? []
       }
     }
@@ -114,6 +116,7 @@ export async function GET(request: NextRequest) {
         ...financials,
         currency,
         paymentUrl,
+        balanceDueDate,
         charges,
         chargesAvailable,
         bookingFees,

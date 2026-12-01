@@ -54,7 +54,7 @@ function PaymentForm({ attempt, onAttempt }: { attempt: PublicAttempt; onAttempt
         disabled={!stripe || !elements || submitting}
         className="w-full bg-gold px-6 py-4 text-sm font-semibold uppercase tracking-[0.12em] text-white transition hover:bg-dark disabled:cursor-not-allowed disabled:opacity-55"
       >
-        {submitting ? 'Processing test payment…' : `Pay test amount · ${money(attempt.quote.totalCents)}`}
+        {submitting ? 'Processing test payment…' : `${attempt.quote.balanceDueDate ? 'Pay test deposit' : 'Pay test amount'} · ${money(attempt.dueNowCents)}`}
       </button>
       <p className="text-center text-xs leading-5 text-dark/50">
         Stripe Sandbox · Use a Stripe test card. No real charge will be made.

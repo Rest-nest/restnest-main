@@ -1,4 +1,4 @@
-import { hash, selection, guestContact, mockQuote, owned, prepare, confirm, reconcile, authenticate, publicAttempt, CheckoutError, type Attempt, type MockProperty, type Outcome, type Quote, type Selection } from './domain.ts'
+import { balanceDueDate, hash, selection, guestContact, mockQuote, owned, prepare, confirm, reconcile, authenticate, publicAttempt, CheckoutError, type Attempt, type MockProperty, type Outcome, type Quote, type Selection } from './domain.ts'
 import { MockCheckoutStore, limit } from './store.ts'
 
 type CheckoutLifecycle = { load(id: string, owner: string): Promise<Attempt | null>; save(attempt: Attempt): Promise<void> }
@@ -36,7 +36,7 @@ export class CheckoutService {
         return publicAttempt(previous)
       }
       const now = this.clock()
-      const attempt = { id, owner, fingerprint, quote, guest, property, createdAt: now, expiresAt: now + 15 * 60000, state: 'quoted' as const,
+      const attempt = { id, owner, fingerprint, quote: { ...quote, balanceDueDate: this.lifecycle ? balanceDueDate(quote.checkIn, now) : undefined }, guest, property, createdAt: now, expiresAt: now + 15 * 60000, state: 'quoted' as const,
         mockReservationId: `RN-STG-${id.slice(0, 10).toUpperCase()}` }
       data.attempts[id] = attempt
       await this.lifecycle?.save(attempt)

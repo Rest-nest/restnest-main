@@ -140,6 +140,7 @@ type StagingBookingRow = {
   total_price: number | null
   base_price: number | null
   currency: string | null
+  deposit_amount: number | null
   payment_status: string | null
   status: string | null
   booking_property_title?: string | null
@@ -163,7 +164,7 @@ function stagingReservation(row: StagingBookingRow): GuestReservation {
     listingMapId: row.property?.hostaway_listing_id ?? null,
     status: row.status === 'cancelled' ? 'cancelled' : row.status === 'confirmed' ? 'new' : 'inquiry',
     currency: row.currency || 'CAD', totalPrice: row.total_price ?? 0,
-    remainingBalance: row.payment_status === 'paid' ? 0 : row.total_price ?? 0,
+    remainingBalance: row.payment_status === 'paid' ? 0 : Math.max(0, (row.total_price ?? 0) - (row.payment_status === 'partial' ? row.deposit_amount ?? 0 : 0)),
     paymentStatus: row.payment_status, channelId: 2000, channelName: 'RestNest Staging',
     numberOfGuests: (row.guests_adults ?? 0) + (row.guests_children ?? 0),
     adults: row.guests_adults ?? 0, children: row.guests_children ?? 0,
@@ -171,7 +172,7 @@ function stagingReservation(row: StagingBookingRow): GuestReservation {
   }
 }
 
-const stagingSelect = `confirmation_code,created_at,payment_method,check_in_date,check_out_date,guests_adults,guests_children,total_price,base_price,currency,payment_status,status,booking_property_title,
+const stagingSelect = `confirmation_code,created_at,payment_method,check_in_date,check_out_date,guests_adults,guests_children,total_price,base_price,currency,deposit_amount,payment_status,status,booking_property_title,
   guest:guest_id(first_name,last_name,email,phone),property:property_id(title,hostaway_listing_id)`
 
 async function getStagingReservation(email: string, reference: string): Promise<GuestReservation | null> {
@@ -443,11 +444,13 @@ export async function getListingGuestGuide(listingId: number): Promise<HostawayL
 
 export async function getGuestCharges(reservationId: string): Promise<GuestCharge[]> {
   if (isStagingReference(reservationId)) {
-    const { data } = await guestGuideStore().from('bookings').select('total_price,currency,payment_status,payment_date,payment_method')
-      .eq('confirmation_code', reservationId).maybeSingle()
-    if (!data || data.payment_status !== 'paid') return []
+    const { data, error } = await guestGuideStore().from('bookings').select('total_price,deposit_amount,currency,payment_status,payment_date,payment_method')
+      .eq('confirmation_code', reservationId).eq('platform', 'restnest_staging').maybeSingle()
+    if (error) throw new Error('Could not read staging payment activity')
+    if (!data || !['paid', 'partial'].includes(data.payment_status)) return []
+    const amount = Number((data.payment_status === 'partial' ? data.deposit_amount : data.total_price) || 0)
     return [{ id: 1, reservationId, type: 'charge', title: data.payment_method === 'etransfer' ? 'Staging e-transfer' : 'RestNest staging payment', currency: data.currency || 'CAD',
-      paymentMethod: 'Staging simulation', amount: Number(data.total_price || 0), capturedAmount: Number(data.total_price || 0),
+      paymentMethod: data.payment_method === 'stripe_test' ? 'Stripe Sandbox' : data.payment_method === 'etransfer' ? 'Interac e-transfer' : 'Staging simulation', amount, capturedAmount: amount,
       status: 'successful', chargeDate: data.payment_date ?? null, paymentProvider: data.payment_method === 'etransfer' ? 'Interac e-transfer' : 'staging' }]
   }
   if (!/^[1-9]\d{0,11}$/.test(reservationId)) return []

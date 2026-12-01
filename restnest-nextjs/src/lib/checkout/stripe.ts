@@ -2,6 +2,7 @@ import 'server-only'
 import Stripe from 'stripe'
 import { checkoutMode } from './config'
 import { CheckoutError, type Attempt } from './domain'
+import { dueNowCents } from './payment-schedule'
 
 type StripeSettings = {
   publishableKey: string
@@ -38,13 +39,14 @@ export async function findStagingStripeCustomer(stripe: Stripe, email: string, o
 }
 
 export function applyPaymentIntent(attempt: Attempt, intent: Stripe.PaymentIntent) {
-  if (intent.id !== attempt.stripePaymentIntentId || intent.amount !== attempt.quote.totalCents
+  if (intent.id !== attempt.stripePaymentIntentId || intent.amount !== dueNowCents(attempt.quote)
     || intent.currency.toUpperCase() !== attempt.quote.currency) {
     throw new CheckoutError('Stripe payment does not match this checkout.', 409)
   }
   attempt.paymentProvider = 'stripe_test'
   attempt.stripePaymentStatus = intent.status
   if (intent.status === 'succeeded') {
+    if (intent.amount_received !== dueNowCents(attempt.quote)) throw new CheckoutError('Stripe received an unexpected amount.', 409)
     attempt.state = 'paid'
     attempt.message = undefined
   } else if (intent.status === 'processing') {

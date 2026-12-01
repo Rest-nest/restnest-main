@@ -19,9 +19,12 @@ export async function POST(request: NextRequest) {
   if (!owner || !/^[a-f0-9]{64}$/.test(owner)) return respond({ error: 'Initialize checkout first.' }, 401)
   const body = await request.text()
   if (body.length > 1024) return respond({ error: 'Invalid request.' }, 400)
-  let input: { id?: unknown; points?: unknown }
+  let input: { id?: unknown; points?: unknown; quoteRevision?: unknown }
   try { input = JSON.parse(body) ?? {} } catch { return respond({ error: 'Invalid request.' }, 400) }
-  const { id, points = 0 } = input
+  const { id, points = 0, quoteRevision = null } = input
+  if (quoteRevision !== null && (typeof quoteRevision !== 'string' || !/^[a-f0-9-]{36}$/.test(quoteRevision))) {
+    return respond({ error: 'Invalid quote revision.' }, 400)
+  }
   if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) return respond({ error: 'Checkout not found.' }, 404)
 
   try {
@@ -31,7 +34,8 @@ export async function POST(request: NextRequest) {
     if (points && !checkoutRewardsShareDatabase()) return respond({ error: 'Checkout credits are unavailable.' }, 503)
     const session = points ? await guestSession(request) : null
     if (points && !session) return respond({ error: 'Sign in to use points.' }, 401)
-    const { data, error } = await guestGuideStore().rpc('start_staging_etransfer', {
+    const { data, error } = await guestGuideStore().rpc('start_staging_etransfer_for_quote', {
+      expected_revision: quoteRevision,
       target_id: id, checkout_owner: hash(owner), verified_email: session?.email ?? null, reward_points: points,
     })
     if (error?.code === 'P0002') return respond({ error: 'Checkout not found.' }, 404)

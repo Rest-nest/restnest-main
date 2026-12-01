@@ -91,7 +91,7 @@ function TransferConfirmation({ action, pending, onClose, onConfirm }: {
     </p>
     <dl className="my-5 space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm">
       <div className="flex flex-wrap justify-between gap-x-4"><dt className="text-gray-600">Booking</dt><dd className="font-medium">#{booking.number}</dd></div>
-      <div className="flex flex-wrap justify-between gap-x-4"><dt className="text-gray-600">Amount</dt><dd className="font-medium tabular-nums">{money(booking.total, booking.currency)} {booking.currency}</dd></div>
+      <div className="flex flex-wrap justify-between gap-x-4"><dt className="text-gray-600">Transfer amount</dt><dd className="font-medium tabular-nums">{money(booking.deposit || booking.total, booking.currency)} {booking.currency}</dd></div>
     </dl>
     {error ? <p role="alert" className="mb-4 text-sm text-red-700">{error}</p> : null}
     <footer className="flex flex-wrap justify-end gap-2">
