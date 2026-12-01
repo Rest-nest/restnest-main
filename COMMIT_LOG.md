@@ -2,7 +2,7 @@
 
 **Repository:** `Rest-nest/restnest-main`  
 **Branch:** `main`  
-**Latest code commit recorded here:** `58c81dbcf085f8b3ef580988b3505d40c52ba022` (staging D1 scaffold and parity evidence). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
+**Latest code commit recorded here:** `7ef8041696b640b8d6b40143ddcc9dc6f4944c32` (D1 application rewrite plan). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
 **Scope:** Every commit and tag push made during this engagement. The private source repository `RestNestHQ/restnest` was reference-only and was never committed to or pushed.
 
 ## Policy evidence
@@ -44,6 +44,7 @@ Times are UTC, taken from GitHub run creation times where available and from com
 | `b4a5ac5` | 2026-11-28 20:59 | docs: record sitemap hardening CI evidence | `46189257134` | Success, 4/4 jobs |
 | `83146a3` | 2026-11-29 14:57 | docs: admin-owned content engine refactor | `46275696279` | Success, 4/4 jobs |
 | `58c81db` | 2026-12-01 08:37 | feat: add staging D1 scaffold and data parity evidence | `46608585535` | Success, 5/5 jobs |
+| `7ef8041` | 2026-12-01 09:05 | docs: add D1 application rewrite plan (plan only) | `46613258880` | Success, 5/5 jobs |
 
 ## Tag and release pushes
 
