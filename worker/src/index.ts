@@ -164,6 +164,9 @@ async function handleLogin(context: RouteContext): Promise<Response> {
   if (!user || !credential) {
     return json({ error: 'invalid_credentials' }, 401, headers)
   }
+  if (credential.locked_until && new Date(credential.locked_until) > new Date()) {
+    return json({ error: 'account_locked' }, 423, headers)
+  }
   const valid = await verifyPassword(password, credential.password_hash)
   if (!valid) {
     await context.db.run(
@@ -171,10 +174,6 @@ async function handleLogin(context: RouteContext): Promise<Response> {
       [nowIso(), user.id],
     )
     return json({ error: 'invalid_credentials' }, 401, headers)
-  }
-
-  if (credential?.locked_until && new Date(credential.locked_until) > new Date()) {
-    return json({ error: 'account_locked' }, 423, headers)
   }
 
   await context.db.run(
@@ -222,7 +221,7 @@ async function listRows(context: RouteContext, table: string): Promise<Response>
   const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
   try {
     const rows = await context.db.all<Record<string, unknown>>(
-      `SELECT * FROM "${table}" ORDER BY 1 LIMIT ? OFFSET ?`,
+      `SELECT * FROM "${table}" ORDER BY rowid DESC LIMIT ? OFFSET ?`,
       [limit, offset],
     )
     return json({ rows, limit, offset }, 200, headers)
