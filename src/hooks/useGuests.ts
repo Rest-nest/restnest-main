@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { supabase, type Guest } from '../lib/supabase';
+import { supabase, type Guest, isSupabaseMigrationComplete } from '@/lib/supabase';
 import {
   createAdminRow,
   deleteAdminRow,
@@ -28,6 +28,7 @@ export function useGuests() {
   const [guests, setGuests] = useState<Guest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
 
   const fetchGuests = async () => {
     try {
@@ -39,20 +40,46 @@ export function useGuests() {
         return;
       }
 
-      const { data: { user } } = await supabase.auth.getUser();
+      // Verify authentication — during migration, check both Supabase and Worker mode
+      let user: any = null;
+
+      if (isSupabaseMigrationComplete()) {
+        const { data: { user: supaUser } } = await supabase.auth.getUser();
+        user = supaUser;
+      } else {
+        const { data: adminData } = await fetch('/api/admin/session', {
+          credentials: 'include',
+        });
+        user = adminData.user;
+      }
+
       if (!user) {
         setError('Authentication required');
         return;
       }
 
-      const { data, error } = await supabase
-        .from('guests')
-        .select('*')
-        .order('created_at', { ascending: false });
+      // Fetch guests from the appropriate source
+      let data: Guest[] = [];
 
-      if (error) throw error;
+      if (isSupabaseMigrationComplete()) {
+        // Supabase mode: direct query
+        const { data: supaData, error } = await supabase
+          .from('guests')
+          .select('*')
+          .order('created_at', { ascending: false });
 
-      setGuests(data || []);
+        if (error) throw error;
+        data = supaData || [];
+      } else {
+        // D1/Worker mode: proxy through API
+        const resp = await fetch('/api/admin/guests', {
+          credentials: 'include',
+        });
+        if (!resp.ok) throw new Error('Failed to fetch guests');
+        data = (await resp.json()) || [];
+      }
+
+      setGuests(data);
     } catch (err: any) {
       console.error('Error fetching guests:', err);
       setError(err instanceof Error ? err.message : 'Failed to fetch guests');
@@ -69,17 +96,20 @@ export function useGuests() {
         return result.row ?? result;
       }
 
-      const clean = cleanValues(guestData as Record<string, unknown>);
-      const { data, error } = await supabase
-        .from('guests')
-        .insert([clean])
-        .select()
-        .single();
+      // D1/Worker mode: create through API
+      const resp = await fetch('/api/admin/guests', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(guestData),
+        credentials: 'include',
+      });
 
-      if (error) throw error;
+      if (!resp.ok) throw new Error('Failed to create guest');
 
       await fetchGuests();
-      return data;
+      return await resp.json();
     } catch (error: any) {
       console.error('Error creating guest:', error);
       throw error;
@@ -94,13 +124,17 @@ export function useGuests() {
         return true;
       }
 
-      const clean = cleanValues(updates as Record<string, unknown>);
-      const { error } = await supabase
-        .from('guests')
-        .update(clean)
-        .eq('id', id);
+      // D1/Worker mode: update through API
+      const resp = await fetch(`/api/admin/guests/${id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(updates),
+        credentials: 'include',
+      });
 
-      if (error) throw error;
+      if (!resp.ok) throw new Error('Failed to update guest');
 
       await fetchGuests();
       return true;
@@ -118,12 +152,13 @@ export function useGuests() {
         return true;
       }
 
-      const { error } = await supabase
-        .from('guests')
-        .delete()
-        .eq('id', id);
+      // D1/Worker mode: delete through API
+      const resp = await fetch(`/api/admin/guests/${id}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
 
-      if (error) throw error;
+      if (!resp.ok) throw new Error('Failed to delete guest');
 
       await fetchGuests();
       return true;
@@ -149,3 +184,18 @@ export function useGuests() {
     deleteGuest
   };
 }
+
+// ---- Migration helper ---------------------------------------------------
+
+/**
+ * MIGRATION NOTES:
+ * ----------------
+ * This hook uses `isSupabaseMigrationComplete()` to transition from
+ * Supabase direct queries to Worker API proxies.
+ * 
+ * Admin routes: /api/admin/guests, /api/admin/session
+ * 
+ * After full migration:
+ *   - All supabase.from('guests') calls replaced with /api/admin/guests
+ *   - Auth uses PBKDF2 D1 sessions (ADR-008)
+ */

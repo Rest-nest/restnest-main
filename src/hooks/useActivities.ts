@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { supabase, type Activity } from '../lib/supabase';
+import { supabase, type Activity, isSupabaseMigrationComplete } from '@/lib/supabase';
 import {
   createAdminRow,
   deleteAdminRow,
@@ -34,29 +34,53 @@ export function useActivities(entityType?: string, entityId?: string) {
         return;
       }
 
-      const { data: { user } } = await supabase.auth.getUser();
+      // Verify authentication — during migration, check both Supabase and Worker mode
+      let user: any = null;
+
+      if (isSupabaseMigrationComplete()) {
+        const { data: { user: supaUser } } = await supabase.auth.getUser();
+        user = supaUser;
+      } else {
+        const { data: adminData } = await fetch('/api/admin/session', {
+          credentials: 'include',
+        });
+        user = adminData.user;
+      }
+
       if (!user) {
         setError('Authentication required');
         return;
       }
 
-      let query = supabase
-        .from('activities')
-        .select('*')
-        .order('created_at', { ascending: false });
+      // Fetch activities from the appropriate source
+      let data: Activity[] = [];
 
-      // Filter by entity if provided
-      if (entityType && entityId) {
-        query = query.eq('entity_type', entityType).eq('entity_id', entityId);
-      } else if (entityType) {
-        query = query.eq('entity_type', entityType);
+      if (isSupabaseMigrationComplete()) {
+        // Supabase mode: direct query
+        let query = supabase.from('activities').select('*').order('created_at', { ascending: false });
+
+        if (entityType && entityId) {
+          query = query.eq('entity_type', entityType).eq('entity_id', entityId);
+        } else if (entityType) {
+          query = query.eq('entity_type', entityType);
+        }
+
+        const { data: supaData, error } = await query;
+        data = supaData || [];
+      } else {
+        // D1/Worker mode: proxy through API
+        let url = '/api/admin/activities';
+        if (entityType && entityId) {
+          url += `?entity_type=${encodeURIComponent(entityType)}&entity_id=${encodeURIComponent(entityId)}`;
+        }
+        const resp = await fetch(url, {
+          credentials: 'include',
+        });
+        if (!resp.ok) throw new Error('Failed to fetch activities');
+        data = await resp.json();
       }
 
-      const { data, error } = await query;
-
-      if (error) throw error;
-
-      setActivities(data || []);
+      setActivities(data);
     } catch (err: any) {
       console.error('Error fetching activities:', err);
       setError(err instanceof Error ? err.message : 'Failed to fetch activities');
@@ -78,16 +102,24 @@ export function useActivities(entityType?: string, entityId?: string) {
         return result.row ?? result;
       }
 
-      const { data, error } = await supabase
-        .from('activities')
-        .insert([payload])
-        .select()
-        .single();
+      // D1/Worker mode: create through API
+      const url = entityType && entityId
+        ? `/api/admin/activities?entity_type=${encodeURIComponent(entityType)}&entity_id=${encodeURIComponent(entityId)}`
+        : '/api/admin/activities';
 
-      if (error) throw error;
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        credentials: 'include',
+      });
+
+      if (!resp.ok) throw new Error('Failed to create activity');
 
       await fetchActivities();
-      return data;
+      return await resp.json();
     } catch (error: any) {
       console.error('Error creating activity:', error);
       throw error;
@@ -102,12 +134,17 @@ export function useActivities(entityType?: string, entityId?: string) {
         return true;
       }
 
-      const { error } = await supabase
-        .from('activities')
-        .update(updates)
-        .eq('id', id);
+      // D1/Worker mode: update through API
+      const resp = await fetch(`/api/admin/activities/${id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(updates),
+        credentials: 'include',
+      });
 
-      if (error) throw error;
+      if (!resp.ok) throw new Error('Failed to update activity');
 
       await fetchActivities();
       return true;
@@ -125,12 +162,13 @@ export function useActivities(entityType?: string, entityId?: string) {
         return true;
       }
 
-      const { error } = await supabase
-        .from('activities')
-        .delete()
-        .eq('id', id);
+      // D1/Worker mode: delete through API
+      const resp = await fetch(`/api/admin/activities/${id}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
 
-      if (error) throw error;
+      if (!resp.ok) throw new Error('Failed to delete activity');
 
       await fetchActivities();
       return true;
@@ -143,7 +181,7 @@ export function useActivities(entityType?: string, entityId?: string) {
   const completeActivity = async (id: string) => {
     return updateActivity(id, {
       is_completed: true,
-      completed_at: new Date().toISOString()
+      completed_at: new Date().toISOString(),
     });
   };
 
@@ -164,3 +202,18 @@ export function useActivities(entityType?: string, entityId?: string) {
     completeActivity
   };
 }
+
+// ---- Migration helper ---------------------------------------------------
+
+/**
+ * MIGRATION NOTES:
+ * ----------------
+ * This hook uses `isSupabaseMigrationComplete()` to transition from
+ * Supabase direct queries to Worker API proxies.
+ * 
+ * Admin routes: /api/admin/activities, /api/admin/session
+ * 
+ * After full migration:
+ *   - All supabase.from('activities') calls replaced with /api/admin/activities
+ *   - Auth uses PBKDF2 D1 sessions (ADR-008)
+ */

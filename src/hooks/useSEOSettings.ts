@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { supabase, SEOSetting } from '@/lib/supabase';
+import { supabase, SEOSetting, isSupabaseMigrationComplete } from '@/lib/supabase';
 import {
   createAdminRow,
   fetchAdminRows,
@@ -28,13 +28,46 @@ export function useSEOSettings() {
         return;
       }
 
-      const { data, error } = await supabase
-        .from('seo_settings')
-        .select('*')
-        .order('created_at', { ascending: false });
+      // Verify authentication — during migration, check both Supabase and Worker mode
+      let user: any = null;
 
-      if (error) throw error;
-      setSEOSettings(data || []);
+      if (isSupabaseMigrationComplete()) {
+        const { data: { user: supaUser } } = await supabase.auth.getUser();
+        user = supaUser;
+      } else {
+        const { data: adminData } = await fetch('/api/admin/session', {
+          credentials: 'include',
+        });
+        user = adminData.user;
+      }
+
+      if (!user) {
+        setError('Authentication required');
+        return;
+      }
+
+      // Fetch SEO settings from the appropriate source
+      let data: SEOSetting[] = [];
+
+      if (isSupabaseMigrationComplete()) {
+        // Supabase mode: direct query
+        const { data: supaData, error } = await supabase
+          .from('seo_settings')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (error) throw error;
+        data = supaData || [];
+      } else {
+        // D1/Worker mode: proxy through API
+        const resp = await fetch('/api/admin/seo_settings', {
+          credentials: 'include',
+        });
+        if (!resp.ok) throw new Error('Failed to fetch SEO settings');
+        data = await resp.json();
+      }
+
+      setSEOSettings(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch SEO settings');
     } finally {
@@ -54,21 +87,21 @@ export function useSEOSettings() {
         return true;
       }
 
-      if (setting.id) {
-        const { error } = await supabase
-          .from('seo_settings')
-          .update(setting)
-          .eq('id', setting.id);
-        if (error) throw error;
-      } else {
-        const { error } = await supabase
-          .from('seo_settings')
-          .insert([setting]);
-        if (error) throw error;
-      }
+      // D1/Worker mode: save through API
+      const resp = await fetch('/api/admin/seo_settings', {
+        method: setting.id ? 'PUT' : 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(setting),
+        credentials: 'include',
+      });
+
+      if (!resp.ok) throw new Error('Failed to save SEO setting');
+
       await fetchSEOSettings();
       return true;
-    } catch (err) {
+    } catch (err: any) {
       setError(err instanceof Error ? err.message : 'Failed to save SEO setting');
       return false;
     }
@@ -82,3 +115,18 @@ export function useSEOSettings() {
 
   return { seoSettings, loading, error, saveSEOSetting, refetch: fetchSEOSettings };
 }
+
+// ---- Migration helper ---------------------------------------------------
+
+/**
+ * MIGRATION NOTES:
+ * ----------------
+ * This hook uses `isSupabaseMigrationComplete()` to transition from
+ * Supabase direct queries to Worker API proxies.
+ * 
+ * Admin routes: /api/admin/seo_settings, /api/admin/session
+ * 
+ * After full migration:
+ *   - All supabase.from('seo_settings') calls replaced with /api/admin/seo_settings
+ *   - Auth uses PBKDF2 D1 sessions (ADR-008)
+ */

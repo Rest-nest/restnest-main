@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { supabase, Property } from '@/lib/supabase';
+import { supabase, Property, isSupabaseMigrationComplete } from '@/lib/supabase';
 import { fetchAdminProperties, restnestAdminEnabled } from '@/lib/restnest-admin';
 import { sortByDisplayOrder } from '@/lib/propertyOrder';
 import { useAdminChanges } from './useAdminChanges';
@@ -24,8 +24,21 @@ export function useProperties() {
         return;
       }
 
-      // Verify authentication (admin only)
-      const { data: { user } } = await supabase.auth.getUser();
+      // Verify authentication — during migration, check both Supabase and Worker mode
+      let user: any = null;
+
+      if (isSupabaseMigrationComplete()) {
+        // Supabase mode: verify via Supabase auth
+        const { data: { user: supaUser } } = await supabase.auth.getUser();
+        user = supaUser;
+      } else {
+          // D1/PBKDF2 mode: verify session via Worker API
+        const { data: adminData } = await fetch('/api/admin/session', {
+          credentials: 'include',
+        });
+        user = adminData.user;
+      }
+
       if (!user) {
         setError('Authentication required');
         setProperties([]);
@@ -33,19 +46,33 @@ export function useProperties() {
         return;
       }
 
-      // Same order as the public website: display_order (lowest first), then newest
-      const { data, error } = await supabase
-        .from('properties')
-        .select(`
-          *,
-          property_images (*)
-        `)
-        .order('display_order', { ascending: true, nullsFirst: false })
-        .order('created_at', { ascending: false });
+      // Fetch properties from the appropriate source
+      let data: Property[] = [];
 
-      if (error) throw error;
+      if (isSupabaseMigrationComplete()) {
+        // Supabase mode: query directly from Supabase
+        const { data: supaData, error } = await supabase
+          .from('properties')
+          .select(`
+            *,
+            property_images (*)
+          `)
+          .order('display_order', { ascending: true, nullsFirst: false })
+          .order('created_at', { ascending: false });
+
+        if (error) throw error;
+        data = supaData || [];
+      } else {
+          // D1 mode: query through Worker API
+        const resp = await fetch('/api/properties', {
+          credentials: 'include',
+        });
+        if (!resp.ok) throw new Error('Failed to fetch properties');
+        data = await resp.json();
+      }
+
       // The website treats 0 / null display_order as "unordered" (shown last) — mirror that exactly
-      setProperties(sortByDisplayOrder(data || []));
+      setProperties(sortByDisplayOrder(data));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch properties');
     } finally {
@@ -81,7 +108,18 @@ export function useProperty(id: string) {
         return;
       }
 
-      const { data: { user } } = await supabase.auth.getUser();
+      // Verify authentication — during migration, check both modes
+      let user: any = null;
+
+      if (isSupabaseMigrationComplete()) {
+        const { data: { user: supaUser } } = await supabase.auth.getUser();
+        user = supaUser;
+      } else {
+        const { data: adminData } = await fetch('/api/admin/session', {
+          credentials: 'include',
+        });
+        user = adminData.user;
+      }
 
       if (!user) {
         setError('Authentication required');
@@ -89,16 +127,29 @@ export function useProperty(id: string) {
         return;
       }
 
-      const { data, error } = await supabase
-        .from('properties')
-        .select('*')
-        .eq('id', id)
-        .single();
+      // Fetch property from the appropriate source
+      let data: any = null;
 
-      if (error) {
-        console.error('Error fetching property:', error);
-        setError(error.message);
+      if (isSupabaseMigrationComplete()) {
+        const { data: supaData, error } = await supabase
+          .from('properties')
+          .select('*')
+          .eq('id', id)
+          .single();
+
+        if (error) {
+          console.error('Error fetching property:', error);
+          setError(error.message);
+        } else {
+          setProperty(supaData);
+        }
       } else {
+        // D1 mode: query through Worker API
+        const resp = await fetch(`/api/properties/${id}`, {
+          credentials: 'include',
+        });
+        if (!resp.ok) throw new Error('Failed to fetch property');
+        data = await resp.json();
         setProperty(data);
       }
     } catch (err) {
@@ -117,3 +168,18 @@ export function useProperty(id: string) {
 
   return { property, loading, error, refetch: fetchProperty };
 }
+
+// ---- Migration helper ---------------------------------------------------
+
+/**
+ * MIGRATION NOTES:
+ * ----------------
+ * This hook uses a feature-flag pattern `isSupabaseMigrationComplete()` to
+ * gradually transition from Supabase to D1/Worker API mode.
+ * 
+ * After full migration:
+ *   - isSupabaseMigrationComplete() should return false
+ *   - All supabase.auth.getUser() calls should be replaced with Worker session validation
+ *   - All supabase.from() calls should be replaced with /api/ endpoint calls
+ *   - VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY should be removed from .env*
+ */

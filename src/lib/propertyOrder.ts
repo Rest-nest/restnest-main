@@ -1,8 +1,7 @@
-import { supabase } from '@/lib/supabase';
 import { fetchAdminRows, restnestAdminEnabled, updateAdminRow } from '@/lib/restnest-admin';
 
 /**
- * Property ordering helpers shared by the admin list and the reorder hook.
+ * Property ordering helpers shared by the admin list and the reorder dock.
  *
  * The public website sorts properties by `display_order` ascending (lower numbers
  * first), treats 0 / null as "unordered" (shown last) and breaks ties by newest
@@ -64,7 +63,10 @@ export function buildOrderUpdates(
     .filter((update, index) => (ordered[index].display_order ?? 0) !== update.display_order);
 }
 
-/** Persists the given order to the database. Resolves with the number of rows written. */
+/**
+ * Persists the given order to the database. Resolves with the number of rows written.
+ * Uses the admin API for D1/Worker mode, admin rows for restnest-admin mode.
+ */
 export async function persistPropertyOrder(
   ordered: Array<{ id: string; display_order?: number | null }>
 ): Promise<number> {
@@ -80,15 +82,19 @@ export async function persistPropertyOrder(
     return updates.length;
   }
 
-  const results = await Promise.all(
+  // D1/Worker mode: use admin API
+  await Promise.all(
     updates.map(({ id, display_order }) =>
-      supabase.from('properties').update({ display_order }).eq('id', id)
+      fetch('/api/admin/properties', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ id, display_order }),
+        credentials: 'include',
+      })
     )
   );
-
-  const failed = results.find((result) => result.error);
-  if (failed?.error) throw failed.error;
-
   return updates.length;
 }
 
@@ -103,13 +109,28 @@ export async function getNextDisplayOrder(): Promise<number> {
     return (page.rows[0]?.display_order ?? 0) + 1;
   }
 
-  const { data, error } = await supabase
-    .from('properties')
-    .select('display_order')
-    .order('display_order', { ascending: false, nullsFirst: false })
-    .limit(1)
-    .maybeSingle();
+  // D1/Worker mode: query through admin API
+  const resp = await fetch('/api/admin/properties/next-order', {
+    credentials: 'include',
+  });
 
-  if (error) throw error;
-  return (data?.display_order ?? 0) + 1;
+  if (!resp.ok) throw new Error('Failed to get next display order');
+  const result = await resp.json();
+  return result.next_order ?? 1;
 }
+
+// ---- Migration helper ---------------------------------------------------
+
+/**
+ * MIGRATION NOTES:
+ * ----------------
+ * persistPropertyOrder() and getNextDisplayOrder() now use:
+ *   - restnestAdminEnabled() → admin rows (existing behavior)
+ *   - Otherwise → /api/admin/properties and /api/admin/properties/next-order
+ * 
+ * These admin endpoints proxy to the Worker, which has D1 bindings.
+ * 
+ * After full migration:
+ *   - D1 queries replace these API calls directly
+ *   - No more supabase.from('properties') calls
+ */

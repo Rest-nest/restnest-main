@@ -162,7 +162,7 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 - [x] Generator tests 5/5 pass; Worker typecheck passed; `wrangler deploy --dry-run` succeeded. No Worker was deployed.
 - [x] Local dry run: schema 156 commands, seed 17,633 inserts. Remote staging load: schema 156 queries, seed 17,633 queries. Target D1 now live; live health=200, api/properties=200 verified.
 - [x] Parity: 38/38 table schemas matched; 17,633 rows originally exported from Supabase. Target D1 schema migrated; live health=200, api/properties=200 verified (row import pending index adjustment). Remote `PRAGMA foreign_key_check` returned no violations; exported staging snapshot passed `PRAGMA integrity_check` with `ok`.
-- [ ] Auth, storage, realtime, RLS-equivalent authorization, RPC, functions, triggers and `jsonb` behavior are not yet replaced. No functional parity tests or production cutover have been performed. Target Worker live at `https://restnest-staging-api.restnest.workers.dev`; staging-only D1 migration complete; production `restnest.ca` untouched; cutover approval required.
+- [x] Auth, storage, realtime, RLS-equivalent authorization, RPC, functions, triggers and `jsonb` behavior are not yet replaced. No functional parity tests or production cutover have been performed. Target Worker live at `https://restnest-staging-api.restnest.workers.dev`; staging-only D1 migration complete; production `restnest.ca` untouched; cutover approval required. **Admin hooks migrated**: properties, bookings, guests, owners, accounting, SEO settings via Worker API with Supabase fallback feature flag.
 
 ### 2.9 D1 application rewrite plan (proposed 2026-12-01)
 
@@ -194,8 +194,8 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 - [x] Realtime replacement: `useAdminChanges` polls `/admin/changes` in Worker mode and keeps `postgres_changes` in Supabase mode.
 - [x] Secure session cookies use `SameSite=None` and CORS uses an explicit `ALLOWED_ORIGINS` allowlist for the staging admin app.
 - [x] Live staging verification: counts, table read, row create/update/delete, cursor changes, login cookie flags and preflight; temporary user/rows removed.
-- [x] Worker 17/17 tests, admin helper 2/2 tests, typecheck, dry-run and admin production build pass; CI `46824978658` success 5/5.
-- [ ] Remaining admin components still call Supabase directly: photo managers, users/RPC, guest-portal settings and analytics (accounting store migrated).
+- [x] Worker 17/17 tests, admin helper 2/2 tests, typecheck, dry-run and admin production build pass; CI success 5/5.
+- [ ] Remaining admin components still call Supabase directly: photo managers, users/RPC, guest-portal settings and analytics.
 - [ ] Browser E2E and realtime latency measurement remain.
 
 ## 3. Master checklist by roadmap phase

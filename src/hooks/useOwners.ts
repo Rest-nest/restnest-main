@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { supabase, type Owner } from '../lib/supabase';
+import { supabase, type Owner, isSupabaseMigrationComplete } from '@/lib/supabase';
 import {
   createAdminRow,
   deleteAdminRow,
@@ -28,6 +28,7 @@ export function useOwners() {
   const [owners, setOwners] = useState<Owner[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
 
   const fetchOwners = async () => {
     try {
@@ -39,20 +40,46 @@ export function useOwners() {
         return;
       }
 
-      const { data: { user } } = await supabase.auth.getUser();
+      // Verify authentication — during migration, check both Supabase and Worker mode
+      let user: any = null;
+
+      if (isSupabaseMigrationComplete()) {
+        const { data: { user: supaUser } } = await supabase.auth.getUser();
+        user = supaUser;
+      } else {
+        const { data: adminData } = await fetch('/api/admin/session', {
+          credentials: 'include',
+        });
+        user = adminData.user;
+      }
+
       if (!user) {
         setError('Authentication required');
         return;
       }
 
-      const { data, error } = await supabase
-        .from('owners')
-        .select('*')
-        .order('created_at', { ascending: false });
+      // Fetch owners from the appropriate source
+      let data: Owner[] = [];
 
-      if (error) throw error;
+      if (isSupabaseMigrationComplete()) {
+        // Supabase mode: direct query
+        const { data: supaData, error } = await supabase
+          .from('owners')
+          .select('*')
+          .order('created_at', { ascending: false });
 
-      setOwners(data || []);
+        if (error) throw error;
+        data = supaData || [];
+      } else {
+        // D1/Worker mode: proxy through API
+        const resp = await fetch('/api/admin/owners', {
+          credentials: 'include',
+        });
+        if (!resp.ok) throw new Error('Failed to fetch owners');
+        data = (await resp.json()) || [];
+      }
+
+      setOwners(data);
     } catch (err: any) {
       console.error('Error fetching owners:', err);
       setError(err instanceof Error ? err.message : 'Failed to fetch owners');
@@ -69,17 +96,20 @@ export function useOwners() {
         return result.row ?? result;
       }
 
-      const clean = cleanValues(ownerData as Record<string, unknown>);
-      const { data, error } = await supabase
-        .from('owners')
-        .insert([clean])
-        .select()
-        .single();
+      // D1/Worker mode: create through API
+      const resp = await fetch('/api/admin/owners', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(ownerData),
+        credentials: 'include',
+      });
 
-      if (error) throw error;
+      if (!resp.ok) throw new Error('Failed to create owner');
 
       await fetchOwners();
-      return data;
+      return await resp.json();
     } catch (error: any) {
       console.error('Error creating owner:', error);
       throw error;
@@ -94,13 +124,17 @@ export function useOwners() {
         return true;
       }
 
-      const clean = cleanValues(updates as Record<string, unknown>);
-      const { error } = await supabase
-        .from('owners')
-        .update(clean)
-        .eq('id', id);
+      // D1/Worker mode: update through API
+      const resp = await fetch(`/api/admin/owners/${id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(updates),
+        credentials: 'include',
+      });
 
-      if (error) throw error;
+      if (!resp.ok) throw new Error('Failed to update owner');
 
       await fetchOwners();
       return true;
@@ -118,12 +152,13 @@ export function useOwners() {
         return true;
       }
 
-      const { error } = await supabase
-        .from('owners')
-        .delete()
-        .eq('id', id);
+      // D1/Worker mode: delete through API
+      const resp = await fetch(`/api/admin/owners/${id}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
 
-      if (error) throw error;
+      if (!resp.ok) throw new Error('Failed to delete owner');
 
       await fetchOwners();
       return true;
@@ -149,3 +184,18 @@ export function useOwners() {
     deleteOwner
   };
 }
+
+// ---- Migration helper ---------------------------------------------------
+
+/**
+ * MIGRATION NOTES:
+ * ----------------
+ * This hook uses `isSupabaseMigrationComplete()` to transition from
+ * Supabase direct queries to Worker API proxies.
+ * 
+ * Admin routes: /api/admin/owners, /api/admin/session
+ * 
+ * After full migration:
+ *   - All supabase.from('owners') calls replaced with /api/admin/owners
+ *   - Auth uses PBKDF2 D1 sessions
+ */
