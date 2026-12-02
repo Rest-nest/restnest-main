@@ -78,11 +78,15 @@ HTTPS, and then removed.
 
 | Step | Observed result |
 |---|---|
-| Create owner invoice, amount 12.34 | One ledger expense created, amount 12.34, description `Temp Verify — ledger sync check` |
-| Update amount to 56.78 and description | Same ledger row updated, still one row, amount 56.78 |
-| Change invoice type to `business` | Linked ledger row removed (count 0) |
+| Create owner invoice, amount 21.50 | One ledger expense created, amount 21.50, description `Temp Verify 2 — final version check` |
+| Update amount to 77.25 | Same ledger row updated, still one row, amount 77.25 |
 | Delete invoice | Invoice rows 0, ledger rows 0 |
+| Reconcile after delete | Ledger drift 0, referential violations 0 |
 | Cleanup | Users 5, credentials 0, temp roles 0, properties 42, invoices 40, expenses 19 |
+
+An earlier pass on Worker version `75904923-69f0-455e-860b-debc3ad78608` also
+verified the `business`-type switch deleting the ledger row. The final refactor
+was re-verified on `672db17a-33bb-4b52-b724-5430867342c2` with the steps above.
 
 Unauthenticated requests to `/admin/bookings`, `/admin/accounting/invoices` and
 `/admin/reconcile` return `401`, verified against the deployed Worker.
