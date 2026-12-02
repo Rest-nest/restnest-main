@@ -89,7 +89,8 @@ the whole bundle.
 `useProperties`, `useProperty`, `useBookings`, `useGuests`, `useOwners`,
 `useAmenities`, `useExperiences`, `useBlogPosts`, `useInquiries`,
 `useGuestInterests`, `useActivities`, `useSEOSettings`, `useAdminCounts`,
-`useDashboardStats`, `usePropertyOrder` and `propertyOrder` persistence.
+`useDashboardStats`, `usePropertyOrder`, `propertyOrder` persistence and the
+accounting store (`useAccountingStore` / `AccountingSystem`).
 
 Each keeps the Supabase path as a fallback and uses the Worker path only when
 `VITE_RESTNEST_API_ORIGIN` is set.
@@ -125,8 +126,8 @@ return `401`.
 ## Still open
 
 - Admin components that still call Supabase directly: `PropertyForm`,
-  `BlogForm`, `OwnerForm`, photo managers, accounting store/tab,
-  `UsersManager`, guest-portal settings and analytics.
+  `BlogForm`, `OwnerForm`, photo managers, `UsersManager`, guest-portal settings
+  and analytics. The accounting store is migrated.
 - Photo upload still uses Supabase Storage in those components; the Worker
   `/admin/media` endpoint exists but is not wired in yet.
 - Admin users/RPC management still uses Supabase functions.
