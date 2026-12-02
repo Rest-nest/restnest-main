@@ -2,7 +2,7 @@
 
 **Repository:** `Rest-nest/restnest-main`  
 **Branch:** `main`  
-**Latest code commit recorded here:** `c59519f5a84f64035232a00ed055c98dc3e03a41` (booking/accounting reconciliation and owner-ledger sync). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
+**Latest code commit recorded here:** `1eba4e146b436030fcb888da932a46770c06625b` (D1 admin adapter and change polling). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
 **Scope:** Every commit and tag push made during this engagement. The private source repository `RestNestHQ/restnest` was reference-only and was never committed to or pushed.
 
 ## Policy evidence
@@ -56,6 +56,8 @@ Times are UTC, taken from GitHub run creation times where available and from com
 | `385b035` | 2026-12-01 12:05 | feat: add D1 storage migration and reconciliation endpoints (staging only) | `46701981973` | Success, 5/5 jobs |
 | `17e0706` | 2026-12-01 12:15 | docs: record storage migration and reconciliation evidence | `46702439481` | Success, 5/5 jobs |
 | `c59519f` | 2026-12-02 06:00 | feat: add booking/accounting reconciliation and owner-ledger sync (staging only) | `46821116293` | Success, 5/5 jobs |
+| `d25e0e7` | 2026-12-02 06:10 | docs: clarify ledger sync verification on final staging version | — | Docs-only follow-up |
+| `1eba4e1` | 2026-12-02 06:45 | feat: add D1 admin adapter and change polling (staging only) | `46824978658` | Success, 5/5 jobs |
 
 ## Tag and release pushes
 
