@@ -1,0 +1,165 @@
+# RestNest Implementation Roadmap
+
+**Version:** 1.1.0  
+**Status:** Updated 2026-12-01: ADR-007 accepted for staging D1 implementation; production cutover remains approval-gated.
+
+## Phase 0 — Access, inventory and baseline
+
+- Authenticate to source and destination GitHub repositories.
+- Verify repository identity, branches, permissions and history.
+- Inspect working tree and current destination state.
+- Inventory apps, packages, services, dependencies and build commands.
+- Inventory environment variables without exposing values.
+- Inspect database migrations and schema.
+- Map current routes, admin modules and user roles.
+- Inventory external integrations.
+- Establish baseline build, lint, typecheck and tests.
+- Capture current staging/production topology without changing production.
+
+**Exit:** Verified repository map, risk register, baseline report and initial project status.
+
+## Phase 1 — Architecture and database decisions
+
+- Document current architecture.
+- Compare D1, PostgreSQL + Hyperdrive and other viable options.
+- Assess compatibility with existing PostgreSQL/Supabase features.
+- Document target public/admin architecture.
+- Define environment configuration strategy.
+- Record ADRs.
+- Obtain approval for high-impact architecture or data changes.
+- ADR-007 accepted: Cloudflare D1 is the target database for a staged rewrite; ADR-001 is retained as the superseded evaluation.
+- ADR-008 proposed: single Worker API, first-party auth, R2 storage, server-side authorization, realtime replacement, and function/trigger migration.
+- ADR-002 (public-site consolidation) still requires approval.
+
+**Exit:** Approved architecture decisions and migration strategy. Staging D1 direction approved; production cutover not approved.
+
+## Phase 2 — Repository foundation and CI
+
+- Establish consistent scripts and checks.
+- Add or refine CI.
+- Configure branch protections where permitted.
+- Establish staging deployment workflow.
+- Centralize environment-specific configuration.
+- Add baseline monitoring and error reporting.
+
+**Exit:** Reproducible build and safe staging deployment.
+
+## Phase 3 — Public website modernization
+
+- Audit legacy and Next.js public implementations.
+- Map route and feature parity.
+- Consolidate public experience on Next.js only after parity tests.
+- Preserve SEO and redirects.
+- Verify property, destination, experience and journal pages.
+- Validate mobile, accessibility and performance.
+
+**Exit:** Staging public site passes parity and acceptance checks.
+
+## Phase 4 — Admin and core operations
+
+- Preserve admin functionality.
+- Audit properties, amenities, experiences, inquiries, guests, owners, bookings, accounting, users and settings.
+- Fix critical defects.
+- Improve permissions, validation and audit logs.
+- Verify Hostaway and guest authentication workflows.
+
+**Exit:** Critical operational journeys verified in staging.
+
+## Phase 5 — Database and infrastructure migration (staging verified; cutover gated)
+
+- Back up.
+- Dry-run.
+- Migrate non-production data. **Done for staging D1: 38/38 counts, 17,633 rows.**
+- Validate records and relationships. **Done at data level: foreign-key and integrity checks clean.**
+- Replace Supabase Auth, Storage, Realtime, RLS, RPC, functions, triggers and `jsonb` behavior.
+- Reconcile financial and booking data.
+- Test rollback.
+- Conduct shadow validation.
+- Request explicit production migration approval before production changes.
+
+**Exit:** Approved and verified data migration with rollback evidence. Staging data parity is achieved; application parity and cutover are not.
+
+## Phase 6 — Analytics foundation
+
+- Event taxonomy and versioning.
+- Consent model.
+- First-party collector.
+- Event validation and deduplication.
+- Storage and aggregation.
+- Attribution model.
+- GA4, GSC and Meta integration foundations.
+
+**Exit:** Verified first-party event collection and integration sync in staging.
+
+## Phase 7 — AI Content Engine foundation
+
+- Content schema.
+- Editorial calendar.
+- Topic discovery.
+- Research and source storage.
+- AI provider abstraction.
+- Generation jobs and cost tracking.
+- Draft validation.
+- Approval workflow.
+
+**Exit:** Draft pipeline generates five draft candidates per week without publishing automatically.
+
+## Phase 8 — Admin analytics and content interfaces
+
+- Executive analytics dashboard.
+- Traffic, acquisition and property analytics.
+- Booking funnel and revenue reporting.
+- Content Engine dashboard.
+- Review queue and editor.
+- Approval, revision and scheduling UX.
+- Integration settings and status.
+
+**Exit:** Admin can review analytics and manage article drafts end to end.
+
+## Phase 9 — Publication, SEO and content measurement
+
+- Approved article publishing.
+- Sitemap and cache revalidation.
+- Structured data and metadata.
+- Article-level analytics.
+- Search Console reporting.
+- Content-to-property and content-to-booking attribution.
+
+**Exit:** Approved content can publish and its performance can be measured.
+
+## Phase 10 — Hardening and acceptance
+
+- Unit, integration and E2E tests.
+- Security review.
+- Accessibility review.
+- Performance review.
+- Data reconciliation.
+- Backup and restore test.
+- Failure/retry testing.
+- Operational documentation.
+
+**Exit:** Release candidate meets acceptance criteria.
+
+## Phase 11 — Staging soak and user acceptance
+
+- Deploy automatically to staging.
+- Run smoke tests.
+- Verify critical workflows.
+- Conduct manual acceptance.
+- Fix blockers.
+- Confirm monitoring and rollback readiness.
+
+**Exit:** User explicitly confirms production readiness.
+
+## Phase 12 — Production release (approval-gated)
+
+- Prepare release plan.
+- Confirm backup and rollback.
+- Confirm DNS and certificate plan.
+- Obtain explicit user approval.
+- Deploy production.
+- Verify smoke tests.
+- Monitor.
+- Do not retire old infrastructure until the user approves and the new production is proven stable.
+
+**Exit:** Production release accepted by user.

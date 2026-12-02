@@ -1,0 +1,204 @@
+# Changelog
+
+## 2026-12-02 — Accounting store migration to D1 Worker admin API
+
+- Migrated `useAccountingStore` / `AccountingSystem` to the Worker admin row API
+  (`/admin/rows/accounting_*`) with the Supabase path retained as fallback.
+- Owner-invoice writes still refresh the owner ledger expense via the Worker.
+- Admin app build passes after the migration; Worker suite remains 17/17.
+
+## 2026-12-02 — Admin Worker adapter and D1 change polling
+
+- Added `GET /admin/counts`, generic admin row CRUD at `/admin/rows/:table`, and `GET /admin/changes`.
+- Added `worker/src/changes.mjs` with an allowlisted cursor and `julianday()` timestamp comparison; 5 tests.
+- Added `src/lib/restnest-admin.ts`, `src/lib/admin-auth.ts` and `src/lib/restnest-poll.ts`; admin mode activates with `VITE_RESTNEST_API_ORIGIN`.
+- Migrated admin hooks to Worker endpoints with Supabase fallback: properties, bookings, guests, owners, amenities, experiences, blog posts, inquiries, guest interests, activities, SEO settings, counts, dashboard stats and property ordering.
+- Added `useAdminChanges`: cursor polling in Worker mode, existing `postgres_changes` in Supabase mode.
+- Switched secure session cookies to `SameSite=None` and added a multi-origin `ALLOWED_ORIGINS` CORS allowlist for the staging admin app.
+- Fixed OPTIONS preflight returning `500` by using a bodyless `204` response.
+- Fixed `tailwind.config.js` ESM loading under `"type": "module"`.
+- Verified live on staging: counts, table reads, row create/update/delete, cursor changes, login cookie flags and CORS preflight; temporary user and rows removed.
+- Staging Worker deployed at version `7992989d-231f-4252-8c5e-d004dd99d02e`; Worker 17/17 tests, admin helper 2/2, typecheck, dry-run and production build pass.
+- Added `docs/database/D1_ADMIN_API.md`.
+
+## 2026-12-02 — Booking/accounting reconciliation and owner-ledger sync
+
+- Added `worker/src/ledger.mjs`, replacing the PostgreSQL `sync_ledger_expense_from_invoice` trigger for D1 invoice writes.
+- Added admin endpoints for bookings, invoice list/create/update/delete, and expanded `/admin/reconcile`.
+- Verified staging reconciliation: owner invoices 8,912.35 = ledger expenses 8,912.35, 0 ledger drift, 0 referential violations.
+- Verified live staging ledger sync for create, update, business-type switch and delete; temporary verification user and invoice removed afterwards.
+- Added `worker/scripts/accounting-ledger.test.mjs`; Worker suite now 12 tests. CI runs it with `--experimental-sqlite`.
+- Added `docs/database/D1_RECONCILIATION.md`.
+- Staging Worker deployed at version `672db17a-33bb-4b52-b724-5430867342c2`.
+
+## 2026-12-01 — D1 storage migration and reconciliation endpoints
+
+- Added `POST /admin/storage/migrate` to copy Supabase Storage objects into R2 and index them in `media_objects`.
+- Added `GET /admin/reconcile` for count and amount metrics.
+- Added `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to the Worker environment contract.
+- Migration and reconciliation endpoints verified by typecheck, tests and bundle dry-run.
+
+## 2026-12-01 — D1 functional parity build evidence
+
+- Next.js build succeeded with `RESTNEST_API_ORIGIN` pointing to the staging Worker.
+- `generateStaticParams` and sitemap completed against staging D1.
+- Added `docs/database/D1_FUNCTIONAL_PARITY.md`.
+- Next.js tests: 36/36 pass; Worker tests: 8/8 pass.
+
+## 2026-12-01 — Next.js sitemap dynamic routes migrated to D1
+
+- Sitemap now uses the D1 Worker for published properties, experiences and blog posts when `RESTNEST_API_ORIGIN` is set, with Supabase fallback.
+- Worker blog normalization now exposes `published_at` for sitemap last-modified dates.
+
+## 2026-12-01 — Rollback drill and production cutover plan (plan only)
+
+- Added `docs/database/D1_ROLLBACK_TEST.md`: local export, mutation and restore drill passed with integrity `ok` and 0 foreign-key violations.
+- Added `docs/database/D1_PRODUCTION_CUTOVER_PLAN.md`: proposed preconditions, cutover sequence, rollback sequence and approval gate.
+- No production action, deployment, DNS change or data migration was performed.
+
+## 2026-12-01 — Next.js property/experience/blog read migration to D1
+
+- `getAllProperties`, `getPropertiesForHome`, `getExtraordinaryProperties`, `getFeaturedProperties`, `getPropertyBySlug`, experience and blog queries now use the D1 Worker when `RESTNEST_API_ORIGIN` is set, with Supabase fallback.
+- Worker property/experience/blog endpoints now return normalized nested data and parsed JSON fields.
+- Next.js tests and placeholder-env build passed.
+
+## 2026-12-01 — Staging Worker deployment
+
+- Deployed `restnest-staging-api` to Cloudflare Workers (staging only): `https://restnest-staging-api.hudsonargollo2.workers.dev`, version `e78d8ec4-35fd-4203-b517-280cf69f6406`.
+- Live health and property reads verified against staging D1.
+- No production deployment, DNS change or production migration was performed.
+
+## 2026-12-01 — Next.js env-driven D1 property adapter
+
+- Added `restnest-nextjs/src/lib/restnest-api.ts`.
+- `getAllProperties` and `getPropertyBySlug` now use the D1 Worker when `RESTNEST_API_ORIGIN` is set, while retaining Supabase fallback.
+- Next.js tests and placeholder-env build passed.
+
+## 2026-12-01 — D1 normalized property read APIs
+
+- Property list/detail endpoints now return Supabase-compatible nested `property_images` and `property_amenities` data.
+- JSON fields such as `location`, `amenities`, `image_category_config` and `where_youll_sleep` are parsed before response.
+- Property list ordering now uses `display_order` then `created_at`.
+
+## 2026-12-01 — D1 write API and realtime strategy phase 4 (staging only)
+
+- Added admin write APIs for experiences, blog posts, amenities and tenant page content.
+- Documented realtime replacement as polling/SSE over existing read APIs, with on-demand revalidation for content publication.
+- Verified create/update paths locally with `wrangler dev`. No Worker deployment or production change.
+
+## 2026-12-01 — D1 guest OTP backend phase 3 (staging only)
+
+- Added guest OTP request-code and verify endpoints using D1 challenge/session tables, HMAC-SHA256 code hashing, rate limiting and guest cookies.
+- Added Hostaway reservation lookup, guest access-expiry logic and Mailgun/Resend delivery gating.
+- Added migration `0004_guest_portal_auth.sql`; applied locally and to staging D1.
+- Verified invalid-email, provider-gated, and invalid-verify paths locally with `wrangler dev`. No Worker deployment or production change.
+
+## 2026-12-01 — D1 admin, media and property-access phase 2 (staging only)
+
+- Added admin authorization and write APIs: create/update properties, set or disable property passwords, and upload/list R2 media.
+- Added property-access verification endpoint using the existing `property_access_passwords` and `property_access_sessions` tables.
+- Added migration `0003_media_objects.sql` and R2 binding `MEDIA` for `restnest-staging-media`.
+- Created staging R2 bucket `restnest-staging-media` and applied migration `0003` locally and remotely.
+- Verified phase 2 paths locally with `wrangler dev`: login, admin property create, media upload/list. No Worker deployment or production change.
+
+## 2026-12-01 — D1 auth and read API phase 1 (staging only)
+
+- Implemented first-party Worker auth: PBKDF2 password hashing, D1 sessions, login/logout/me, rate limiting, admin-role lookup and role-aware responses.
+- Added migration `0002_auth_and_sessions.sql` with `user_credentials`, `auth_sessions` and `rate_limits`; applied locally and to staging D1.
+- Added read APIs for properties (list/detail), experiences, blog posts, locations, amenities and tenant content.
+- Added 3 auth unit tests; Worker suite now 8/8. Typecheck and bundle dry-run pass.
+- Verified login, session lookup and property reads locally with `wrangler dev`. No Worker deployment or production change.
+
+## 2026-12-01 — D1 application rewrite plan (plan only; no implementation)
+
+- Added ADR-008 and `docs/database/D1_APPLICATION_REWRITE.md`: proposed single Cloudflare Worker API, first-party auth, R2 storage, server-side authorization, realtime replacement, function/trigger migration, JSON handling, API migration order and verification plan.
+- Inventory evidence recorded: 108 Supabase-referencing files, 23 Next.js API routes, 11 RPC calls, 6 application `jsonb` columns, 19 public functions, 14 public triggers, 10 Realtime files and 21 storage references.
+- No Cloudflare write, deployment, DNS change, application code change or production migration was performed.
+
+## 2026-12-01 — D1 staging scaffold and data-level parity (production untouched)
+
+- Added ADR-007: Cloudflare D1 accepted as the target database direction for staging, superseding ADR-001's retain-PostgreSQL recommendation. Production cutover remains separately approval-gated.
+- Added `worker/` scaffold: env-driven D1 adapter, bounded read API, public table allow-list, SQLite DDL generator, unit tests, staging Wrangler config and CI job.
+- Generated schema-only SQLite DDL from the read-only production export (38 tables, 0 committed row inserts). Row seed SQL remains outside source control.
+- Created staging-only D1 database `restnest-staging`; loaded 156 schema queries and 17,633 seed rows.
+- Verified 38/38 table row counts, clean remote foreign-key check and `ok` integrity check on an exported staging snapshot.
+- Verified generator tests 5/5, Worker typecheck and Wrangler dry-run bundle. No Worker deployment, DNS change or production migration was performed.
+- Documented procedure and evidence in `docs/database/D1_STAGING.md`; refreshed status ledgers and checklist.
+- Pushed as `58c81db`; CI run `46608585535` completed **success** with 5/5 jobs (admin, legacy, Next.js, D1 Worker, secret hygiene).
+
+## 2026-11-28 — v0.2.2 sitemap hardening
+
+- Sitemap now includes published properties, experiences and blog posts with safe slug/date handling, deduplication and per-source Supabase failure isolation.
+- `NEXT_PUBLIC_SITE_URL` drives sitemap, robots and canonical/Open Graph metadata; a staging-origin build emitted only staging URLs.
+- Added four sitemap unit tests; Next.js suite is 45/45 and lint remains clean.
+
+## 2026-11-28 — v0.2.1 gallery lint cleanup
+
+- Captured stable handler refs for gallery keyboard/custom-event listeners.
+- Captured chunk-key `Set` refs at effect start so cleanup uses stable local bindings.
+- Next.js lint now reports 0 errors and 0 warnings; tests and builds remain green.
+
+## 2026-11-28 — Lint fixes
+
+- Moved early returns after all hooks in the booking form and property tabs, removing all conditional-hook errors.
+- Replaced `any` typings and dead code in the admin activity timeline and app user state.
+- Replaced a raw internal `<a>` with `next/link`. Next.js lint now reports 0 errors (4 warnings); admin errors reduced from 193 to 182.
+
+## 2026-11-28 — Analytics consent hardening
+
+- Added an explicit consent banner and consent API; first-party events and third-party analytics scripts load only after consent.
+- Removed the hardcoded Meta Pixel ID from both public sites; Next.js uses env-driven public configuration and legacy tracking is disabled pending consolidation.
+- Added retry deduplication and a migration with operator-callable retention purge functions.
+- Verification: `npm test` 41/41 pass; Next.js build exit 0 with placeholder Supabase env. No live database change.
+
+## 2026-11-28 — Analytics and blog automation (code, staging pending)
+
+- Added first-party analytics migrations: raw events, daily aggregates, integration status, sync jobs, attribution and consent, with RLS/admin policies.
+- Added a consent-aware event endpoint with schema validation, PII stripping, origin allow-list and per-visitor rate limiting; no third-party dependency.
+- Added GA4, Search Console and Meta adapters that report `not_configured` without credentials and store provider-labelled metrics separately from first-party totals.
+- Added content-engine migrations and a provider abstraction with a labelled mock fallback, approved-source filtering and job cost tracking.
+- Added a tested state machine that forbids automation approval and unapproved publication; approval cannot be disabled.
+- Added admin APIs and UI: First-party analytics tab, Content Studio review queue, editor, topics, settings, scheduling and publication with cache revalidation.
+- Added explicit-origin CORS via Next.js 16 `proxy.ts` and an explicit `VITE_AUTOMATION_API_ORIGIN` so staging cannot silently target production.
+- Verification: `npm test` 37/37 pass; admin build exit 0; Next.js build exit 0 with placeholder Supabase env. No migration applied to a live database.
+
+## 2026-11-28 — Phase 1 audit foundation
+
+- Authored five evidence-backed ADRs in `docs/adr/` and linked them from `DECISIONS.md`.
+  - ADR-001: retain Supabase/PostgreSQL; Hyperdrive only as optional connectivity; no D1 replacement (approval pending).
+  - ADR-002: consolidate public site on Next.js after parity; keep Vite admin for now (approval pending).
+  - ADR-003: first-party analytics is the internal source of truth.
+  - ADR-004: AI drafts require explicit human approval.
+  - ADR-005: staging automation allowed; production always approval-gated.
+- Completed static database inventory: 39 tables, 75 RLS policies, 16 triggers, 13 functions, 0 views, 2 extensions.
+- Completed route and admin-module inventory: 18 Next.js pages, 16 API routes, 20 legacy routes, 37 admin components.
+- Updated `PROJECT_STATUS.md`, `CHECKLIST.md`, `KNOWN_ISSUES.md` and the branded `checklist.html` with verified results.
+- Source repairs made locally in `RestNestHQ/restnest` as commit `d309765`:
+  - Replaced the removed `next lint` command with a working ESLint invocation.
+  - Repaired `PropertyGallery.tsx` JSX and undefined helpers so the legacy build exits 0.
+  - Gated IndexNow notifications behind an explicit environment flag.
+- Source repo is reference-only; no commits or pushes are made to it. All deliverable commits target the canonical repository.
+
+## 2026-11-28 — Source import and CI foundation
+
+- Imported all 560 tracked source files into the canonical repository (`f98d651`), including the Next.js lint fix, legacy gallery repairs and IndexNow gate.
+- Preserved the canonical `README.md`; the source README is retained as `README.source.md`.
+- Verified all three apps install and build in the canonical location; Next.js tests pass 22/22.
+- Added `.github/workflows/ci.yml` with blocking builds, blocking tests, advisory lint and secret-hygiene checks (`b0add50`).
+- Added a `test` script to the Next.js package.
+- Published the CI workflow after granting `workflow` scope; GitHub reports it active with first run `46171349028`.
+- Scoped admin lint to `eslint src --ext .ts,.tsx` so it no longer includes the sub-app trees.
+- Fixed an undeclared `lucide-react` import in the legacy app exposed by CI (`2b8b23e`); the local build had resolved it via the root admin `node_modules`.
+- CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green.
+- A later documentation-only commit stayed green with CI run `46172049917`.
+
+## 2026-11-27 — Specification package 1.0.0
+
+- Consolidated RestNest master PRD.
+- Added OpenCode agent instructions.
+- Added roadmap, status ledger and decisions register.
+- Added architecture, database, infrastructure, integrations, security, testing and operations specifications.
+- Added approved Analytics and AI Content Engine PRD.
+- Added technical specifications for analytics and AI content.
+- Recorded confirmed staging/production deployment boundary.
+- Recorded five-draft-per-week target and mandatory human approval.

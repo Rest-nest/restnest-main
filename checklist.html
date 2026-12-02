@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RestNest — Engagement Checklist | clubemkt</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500;600&family=Montserrat:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --dark:#222933;
+    --gold:#ac9576;
+    --paper:#ffffff;
+    --ink:#222933;
+    --muted:rgba(34,41,51,.62);
+    --line:rgba(34,41,51,.12);
+    --night-a:#1a1a2e;
+    --night-b:#16213e;
+    --white:#fff;
+    --ok:#6f9c7b;
+    --warn:#c08a4b;
+    --bad:#b65d5d;
+    --serif:"Cormorant Garamond", Georgia, serif;
+    --sans:Montserrat, Arial, sans-serif;
+    --mono:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --max:1180px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-weight:400;line-height:1.65;-webkit-font-smoothing:antialiased}
+  a{color:inherit;text-decoration:none}
+  img{display:block;max-width:100%}
+  .topbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;justify-content:space-between;gap:24px;padding:14px clamp(20px,4vw,56px);background:rgba(255,255,255,.94);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:12px}
+  .brand img{width:34px;height:34px}
+  .brand b{font-family:var(--serif);font-weight:500;font-size:22px;letter-spacing:.16em}
+  .brand span{font-family:var(--mono);font-size:10px;letter-spacing:.18em;color:var(--gold);text-transform:uppercase}
+  .topbar .byline{font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+  .topbar nav{display:flex;gap:22px;font-size:11px;letter-spacing:.12em;text-transform:uppercase}
+  .topbar nav a:hover{color:var(--gold)}
+  .wrap{max-width:var(--max);margin:0 auto;padding:0 clamp(20px,4vw,48px)}
+  section{padding:clamp(72px,9vw,132px) 0;position:relative;overflow:hidden}
+  section.dark{background:linear-gradient(160deg,var(--night-a),var(--night-b));color:var(--white)}
+  section.dark.alt{background:linear-gradient(160deg,var(--night-b),var(--night-a))}
+  .num{font-family:var(--mono);font-size:12px;letter-spacing:.24em;color:var(--gold);text-transform:uppercase}
+  h1,h2,h3,h4{font-family:var(--serif);font-weight:300;margin:0;line-height:1.08}
+  h1{font-size:clamp(46px,7.4vw,86px);letter-spacing:-.02em}
+  h2{font-size:clamp(34px,4.6vw,52px);margin-top:14px}
+  h3{font-size:clamp(24px,2.6vw,32px)}
+  h4{font-size:22px}
+  p{max-width:70ch}
+  .lead{font-size:clamp(16px,1.5vw,19px);color:var(--muted);max-width:68ch;margin-top:26px}
+  .dark .lead{color:rgba(255,255,255,.72)}
+  .gold{color:var(--gold)}
+  .hero{min-height:88vh;display:flex;align-items:center;background:radial-gradient(1000px 520px at 82% 10%,rgba(172,149,118,.20),transparent 65%),linear-gradient(180deg,#fff,#faf9f7)}
+  .hero .wrap{width:100%}
+  .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.28em;text-transform:uppercase;color:var(--gold);display:flex;align-items:center;gap:14px}
+  .eyebrow:before{content:"";width:46px;height:1px;background:var(--gold)}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);margin-top:64px;border:1px solid var(--line)}
+  .stat{background:#fff;padding:28px 24px}
+  .stat strong{display:block;font-family:var(--serif);font-size:44px;font-weight:400;line-height:1}
+  .stat span{display:block;margin-top:10px;font-family:var(--mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+  .scroll{margin-top:42px;font-family:var(--mono);font-size:10px;letter-spacing:.24em;text-transform:uppercase;color:var(--muted)}
+  .head{display:grid;grid-template-columns:minmax(180px,.55fr) minmax(0,1.45fr);gap:clamp(28px,5vw,90px);align-items:start;margin-bottom:54px}
+  .head .num{padding-top:12px}
+  .grid{display:grid;gap:1px;background:var(--line);border:1px solid var(--line)}
+  .g2{grid-template-columns:repeat(2,1fr)}
+  .g3{grid-template-columns:repeat(3,1fr)}
+  .g4{grid-template-columns:repeat(4,1fr)}
+  .card{background:#fff;padding:30px}
+  .dark .card{background:rgba(255,255,255,.035);border-color:rgba(255,255,255,.08)}
+  .card h3{margin-bottom:12px}
+  .card p{font-size:14px;color:var(--muted);margin:0}
+  .dark .card p{color:rgba(255,255,255,.68)}
+  .tag{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;padding:6px 10px;border:1px solid var(--line);color:var(--muted)}
+  .dark .tag{border-color:rgba(255,255,255,.18);color:rgba(255,255,255,.7)}
+  .tag.ok{color:var(--ok);border-color:rgba(111,156,123,.45)}
+  .tag.warn{color:var(--warn);border-color:rgba(192,138,75,.45)}
+  .tag.bad{color:var(--bad);border-color:rgba(182,93,93,.45)}
+  .tag.gold{color:var(--gold);border-color:rgba(172,149,118,.5)}
+  .checklist{list-style:none;margin:18px 0 0;padding:0}
+  .checklist li{position:relative;padding:12px 0 12px 34px;border-bottom:1px solid var(--line);font-size:14px}
+  .checklist li:last-child{border-bottom:0}
+  .checklist li:before{content:"";position:absolute;left:0;top:16px;width:15px;height:15px;border:1px solid var(--gold)}
+  .checklist li.done:before{content:"✓";background:var(--gold);color:#fff;font-family:var(--mono);font-size:11px;line-height:14px;text-align:center}
+  .checklist li.blocked:before{content:"!";border-color:var(--bad);color:var(--bad);font-family:var(--mono);font-size:11px;line-height:14px;text-align:center}
+  .tablewrap{overflow-x:auto;border:1px solid var(--line)}
+  table{width:100%;border-collapse:collapse;font-size:13px;min-width:720px}
+  th{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);text-align:left;padding:14px 18px;border-bottom:1px solid var(--line)}
+  td{padding:14px 18px;border-bottom:1px solid var(--line);vertical-align:top}
+  tr:last-child td{border-bottom:0}
+  .dark th,.dark td{border-color:rgba(255,255,255,.1)}
+  .dark th{color:rgba(255,255,255,.55)}
+  .bar{height:5px;background:rgba(34,41,51,.1);margin-top:12px;position:relative}
+  .bar i{display:block;height:100%;background:var(--gold)}
+  details{border:1px solid var(--line);background:#fff;margin-bottom:10px}
+  .dark details{background:rgba(255,255,255,.035);border-color:rgba(255,255,255,.1)}
+  summary{cursor:pointer;padding:18px 22px;display:flex;align-items:center;gap:16px;font-family:var(--serif);font-size:24px;list-style:none}
+  summary::-webkit-details-marker{display:none}
+  summary:after{content:"+";margin-left:auto;color:var(--gold);font-family:var(--mono);font-size:20px}
+  details[open] summary:after{content:"−"}
+  summary .pid{font-family:var(--mono);font-size:11px;letter-spacing:.12em;color:var(--gold);min-width:34px}
+  .phase-body{padding:0 22px 22px 72px;font-size:14px;color:var(--muted)}
+  .dark .phase-body{color:rgba(255,255,255,.7)}
+  .phase-body ul{margin:0;padding-left:18px;columns:2;column-gap:38px}
+  .phase-body li{margin:6px 0;break-inside:avoid}
+  .note{border-left:2px solid var(--gold);padding-left:20px;margin-top:30px;font-size:14px;color:var(--muted)}
+  .dark .note{color:rgba(255,255,255,.72)}
+  footer{background:var(--dark);color:rgba(255,255,255,.62);padding:64px 0 42px}
+  .foot{display:flex;justify-content:space-between;gap:30px;flex-wrap:wrap;align-items:flex-end}
+  .foot .sig{font-family:var(--serif);font-size:32px;color:#fff}
+  .foot small{font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase}
+  .btn{display:inline-flex;background:var(--gold);color:#fff;padding:12px 20px;font-family:var(--mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase;border:0;cursor:pointer}
+  .btn:hover{background:#9a8467}
+  @media(max-width:900px){.stats,.g4{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:1fr}.head{grid-template-columns:1fr;gap:12px}.topbar nav{display:none}.phase-body ul{columns:1}}
+  @media(max-width:560px){.stats,.g2{grid-template-columns:1fr}.brand span{display:none}}
+  @media print{body{font-size:11pt}.topbar{position:static}.hero{min-height:auto}section{padding:34px 0;break-inside:avoid}details{break-inside:avoid}.btn{display:none}}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="#top"><img src="assets/Restnest-gold.svg" alt="RestNest"><b>RESTNEST</b><span>Engagement checklist</span></a>
+  <nav><a href="#completed">Completed</a><a href="#baseline">Baseline</a><a href="#roadmap">Roadmap</a><a href="#standards">Standards</a><a href="#signoff">Sign-off</a></nav>
+  <div class="byline">clubemkt — Hudson Argollo</div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="wrap">
+      <div class="eyebrow">RestNest · Technical engagement</div>
+      <h1>Audit, foundation<br>and <span class="gold">roadmap.</span></h1>
+      <p class="lead">A single, evidence-backed view of everything completed, everything measured, and everything still to approve — from repository access through to a controlled production release. Prepared for client review.</p>
+      <div class="stats">
+        <div class="stat"><strong>2</strong><span>Repositories secured</span></div>
+        <div class="stat"><strong>560</strong><span>Source files inventoried</span></div>
+        <div class="stat"><strong>37</strong><span>Database migrations</span></div>
+        <div class="stat"><strong>9</strong><span>Baseline checks run</span></div>
+        <div class="stat"><strong>5</strong><span>ADRs drafted</span></div>
+      </div>
+      <div class="scroll">Scroll to explore &nbsp;↓</div>
+    </div>
+  </section>
+
+  <section id="guardrails" class="dark">
+    <div class="wrap">
+      <div class="head"><div class="num">00 / Guardrails</div><div><h2>Non-negotiable boundaries.</h2><p class="lead">These rules govern every action in the engagement. They are recorded in <code>AGENTS.md</code>, <code>DECISIONS.md</code> and the client status ledger.</p></div></div>
+      <div class="grid g3">
+        <div class="card"><span class="tag ok">Verified</span><h3>Canonical repository</h3><p><code>Rest-nest/restnest-main</code> on <code>main</code>. Private source <code>RestNestHQ/restnest</code> accessed only after authentication.</p></div>
+        <div class="card"><span class="tag ok">Verified</span><h3>Staging only</h3><p>Automatic deployment is authorized only for <code>restnestnew.clubemkt.digital</code>, isolated from production data.</p></div>
+        <div class="card"><span class="tag bad">Approval gated</span><h3>Production untouched</h3><p><code>restnest.ca</code>, DNS, cutover and production data migration require explicit written approval.</p></div>
+        <div class="card"><span class="tag gold">Policy</span><h3>Safe history</h3><p>No force-push, no history rewrite, no deletion of source history, no overwriting user work.</p></div>
+        <div class="card"><span class="tag gold">Policy</span><h3>Secrets discipline</h3><p>No tokens, keys, <code>.env</code> files or production data in source control or chat. Separate secrets per environment.</p></div>
+        <div class="card"><span class="tag warn">Human control</span><h3>AI publication</h3><p>Five researched drafts per week target. No model or background job may approve or publish an article.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="completed">
+    <div class="wrap">
+      <div class="head"><div class="num">01 / Completed</div><div><h2>Foundation in place.</h2><p class="lead">Every item below is backed by command output, repository state or provider evidence. Nothing is inferred from documentation alone.</p></div></div>
+      <div class="grid g2">
+        <div class="card"><span class="tag ok">Done</span><h3>Access &amp; toolchain</h3><ul class="checklist">
+          <li class="done">SSH key authorized for root@vmi3794435</li>
+          <li class="done">GitHub CLI authenticated as hudsonargollo (scopes: gist, read:org, repo, workflow)</li>
+          <li class="done">Node.js 22.23.5 / npm 10.9.9 installed</li>
+          <li class="done">Git, Docker and gh available on server</li>
+        </ul></div>
+        <div class="card"><span class="tag ok">Done</span><h3>Repository foundation</h3><ul class="checklist">
+          <li class="done">Canonical repo cloned — main now 2b8b23e</li>
+          <li class="done">Private source cloned — HEAD 8755f5f</li>
+          <li class="done">Spec package copied into canonical root</li>
+          <li class="done">Original README preserved separately</li>
+        </ul></div>
+        <div class="card"><span class="tag ok">Done</span><h3>Documentation</h3><ul class="checklist">
+          <li class="done">Three missing draft specs authored</li>
+          <li class="done">PROJECT_STATUS rewritten with verified facts</li>
+          <li class="done">This checklist authored and committed</li>
+          <li class="done">Branded HTML artifact produced</li>
+        </ul></div>
+        <div class="card"><span class="tag ok">Done</span><h3>Source inventory</h3><ul class="checklist">
+          <li class="done">560 tracked files across three apps</li>
+          <li class="done">39 tables, 75 policies, 16 triggers</li>
+          <li class="done">18 pages + 16 API routes + 20 legacy routes</li>
+          <li class="done">Baseline build and lint captured</li>
+        </ul></div>
+        <div class="card"><span class="tag warn">Decisions</span><h3>Architecture decisions</h3><ul class="checklist">
+          <li class="done">ADR-001 — retained as superseded evaluation</li>
+          <li class="done">ADR-002 — consolidate on Next.js (approval pending)</li>
+          <li class="done">ADR-003 — first-party analytics source</li>
+          <li class="done">ADR-004 — human AI approval</li>
+          <li class="done">ADR-005 — production release boundary</li>
+          <li class="done">ADR-006 — admin-owned content engine</li>
+          <li class="done">ADR-007 — D1 target, staging accepted</li>
+          <li class="done">ADR-008 — D1 rewrite plan (accepted for staging)</li>
+        </ul></div>
+        <div class="card"><span class="tag ok">Imported</span><h3>Source repairs</h3><ul class="checklist">
+          <li class="done">Next.js lint script now executes ESLint</li>
+          <li class="done">Legacy Vite build restored — exit 0</li>
+          <li class="done">IndexNow pings gated behind explicit flag</li>
+          <li class="done">All 560 files imported into canonical</li>
+        </ul></div>
+        <div class="card"><span class="tag ok">Green</span><h3>CI foundation</h3><ul class="checklist">
+          <li class="done">Install + build checks for all three apps</li>
+          <li class="done">45 Next.js unit tests pass</li>
+          <li class="done">Secret-hygiene checks configured</li>
+          <li class="done">Run 46608585535 — 5/5 jobs green</li>
+        </ul></div>
+        <div class="card"><span class="tag warn">Code complete</span><h3>Analytics &amp; content automation</h3><ul class="checklist">
+          <li class="done">First-party event store and consent-aware API</li>
+          <li class="done">GA4 / GSC / Meta adapters — no fabricated metrics</li>
+          <li class="done">AI drafts with mandatory human approval</li>
+          <li class="done">Admin review queue, scheduling and publication</li>
+          <li class="blocked">45/45 tests pass; staging verification pending</li>
+        </ul></div>
+        <div class="card"><span class="tag ok">Parity</span><h3>Cloudflare D1 staging</h3><ul class="checklist">
+          <li class="done">Staging D1 created; production untouched</li>
+          <li class="done">Read-only Supabase export: 37 tables, 17,628 rows</li>
+          <li class="done">Schema only DDL committed; seed kept out of repo</li>
+          <li class="done">17,633 rows loaded; 38/38 counts matched</li>
+          <li class="done">Foreign-key and integrity checks clean</li>
+          <li class="done">Owner invoices 8,912.35 = ledger expenses 8,912.35; 0 drift</li>
+          <li class="done">Admin auth adapter, row API, counts and bookings verified</li>
+          <li class="done">Cursor polling replaces Realtime for updated_at tables</li>
+          <li class="blocked">Photo, accounting, users/RPC and analytics components still on Supabase</li>
+        </ul></div>
+      </div>
+      <div class="note">External audit-report findings (CSRF exposure, console logging, parallel public sites, storage bucket typo) are recorded in <code>CHECKLIST.md</code> as report findings and are being verified against source before remediation.</div>
+    </div>
+  </section>
+
+  <section id="baseline" class="dark alt">
+    <div class="wrap">
+      <div class="head"><div class="num">02 / Baseline</div><div><h2>Measured before changing anything.</h2><p class="lead">Nine checks were run on the unmodified source. Results are honest: passing builds, failing lint, a broken legacy build and a Next.js build that needs environment configuration.</p></div></div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Check</th><th>Exit</th><th>Result</th></tr></thead>
+          <tbody>
+            <tr><td>npm ci — admin app</td><td><span class="tag ok">0</span></td><td>469 packages installed from lockfile</td></tr>
+            <tr><td>npm run build — admin app</td><td><span class="tag ok">0</span></td><td>Passes; 513 kB main chunk warning</td></tr>
+            <tr><td>npm run lint — admin app</td><td><span class="tag bad">1</span></td><td>370 problems — 309 errors, 61 warnings</td></tr>
+            <tr><td>npm ci — Next.js</td><td><span class="tag ok">0</span></td><td>448 packages installed</td></tr>
+            <tr><td>npm run lint — Next.js</td><td><span class="tag bad">1</span></td><td><code>next lint</code> invalid in Next.js 16</td></tr>
+            <tr><td>npm run build — Next.js, no env</td><td><span class="tag bad">1</span></td><td><code>supabaseUrl is required</code></td></tr>
+            <tr><td>npm run build — Next.js, placeholder env</td><td><span class="tag ok">0</span></td><td>37 pages generated — placeholders only</td></tr>
+            <tr><td>npm ci — legacy Vite</td><td><span class="tag ok">0</span></td><td>810 packages installed</td></tr>
+            <tr><td>npm run build — legacy Vite</td><td><span class="tag bad">2</span></td><td>Syntax errors in PropertyGallery.tsx</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="grid g4" style="margin-top:34px">
+        <div class="card"><span class="tag warn">Lint</span><h3>171</h3><p>no-explicit-any</p><div class="bar"><i style="width:100%"></i></div></div>
+        <div class="card"><span class="tag warn">Lint</span><h3>94</h3><p>no-unused-vars</p><div class="bar"><i style="width:55%"></i></div></div>
+        <div class="card"><span class="tag warn">Lint</span><h3>38</h3><p>react-refresh</p><div class="bar"><i style="width:22%"></i></div></div>
+        <div class="card"><span class="tag warn">Lint</span><h3>51</h3><p>React hook rules</p><div class="bar"><i style="width:30%"></i></div></div>
+      </div>
+      <div class="note">The 370-problem baseline was measured with unscoped <code>eslint .</code>, which covered all three app trees. After import, lint was scoped per app: the admin tree has 211 problems (193 errors), Next.js 33 problems (29 errors). Since the baseline, repairs restored the legacy build, replaced the removed <code>next lint</code> command and gated IndexNow notifications. Pre-existing lint issues are logged, not suppressed.</div>
+    </div>
+  </section>
+
+  <section id="roadmap">
+    <div class="wrap">
+      <div class="head"><div class="num">03 / Roadmap</div><div><h2>Thirteen phases, one controlled release.</h2><p class="lead">Phase 0 is complete, D1 is accepted for staging, and CI is green. Consolidation, application rewrite, analytics and AI work follow in dependency order. ADR-002 awaits client approval; production and D1 cutover remain approval-gated.</p></div></div>
+      <div id="phases">
+        <details open><summary><span class="pid">00</span> Access, inventory and baseline <span class="tag ok">Complete</span></summary><div class="phase-body"><ul><li>Authenticate to both repositories</li><li>Verify identity, branches and history</li><li>Inventory apps, scripts and env names</li><li>Count migrations and integrations</li><li>Capture build and lint baseline</li><li>Record status ledger and risk register</li></ul></div></details>
+        <details open><summary><span class="pid">01</span> Architecture and database decisions <span class="tag warn">ADR-002 pending</span></summary><div class="phase-body"><ul><li>Document current architecture from code</li><li>Compare PostgreSQL, Hyperdrive, D1, hybrid</li><li>Live export: 37 tables, 71 policies, 19 functions, 14 triggers</li><li>ADR-001..007 in <code>docs/adr/</code></li><li>ADR-007 accepted for staging; ADR-002 approval pending</li></ul></div></details>
+        <details><summary><span class="pid">02</span> Repository foundation and CI <span class="tag ok">CI green</span></summary><div class="phase-body"><ul><li>Fix Next.js lint script — done in canonical</li><li>Repair legacy Vite syntax errors — done in canonical</li><li>Gate IndexNow notifications — done</li><li>Import source into canonical — done</li><li>Add CI checks and secret scanning — active</li><li>Admin lint scoped to its own app</li><li>Fix undeclared legacy dependency found by CI</li><li>Triage 193 + 29 lint errors</li><li>Configure staging deployment</li></ul></div></details>
+        <details><summary><span class="pid">03</span> Public website modernization <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Map route and feature parity</li><li>Preserve SEO, redirects and sitemap</li><li>Verify properties, journal and experiences</li><li>Validate accessibility and performance</li><li>Consolidate on Next.js after parity</li></ul></div></details>
+        <details><summary><span class="pid">04</span> Admin and core operations <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Verify all admin modules</li><li>Add CSRF defense-in-depth</li><li>Gate console logging</li><li>Centralize authorization</li><li>Verify Hostaway and guest OTP</li></ul></div></details>
+        <details><summary><span class="pid">05</span> Database and infrastructure migration <span class="tag bad">Cutover gated</span></summary><div class="phase-body"><ul><li>Live read-only schema and dependency inventory complete</li><li>Staging D1 created; storage bytes not yet migrated</li><li>Local and remote dry runs complete</li><li>Row-count and integrity checks passed on staging</li><li>Booking and financial reconciliation passed; 0 ledger drift</li><li>Admin auth adapter and cursor polling implemented on staging</li><li>Storage bytes and remaining admin components pending</li><li>Explicit approval before production cutover</li></ul></div></details>
+        <details><summary><span class="pid">06</span> Analytics foundation <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>Event taxonomy, consent banner and API — done</li><li>First-party collector with deduplication — done</li><li>GA4, GSC and Meta adapters — gated by consent</li><li>Retention functions — defined, not scheduled</li><li>Metric reconciliation — pending</li></ul></div></details>
+        <details><summary><span class="pid">07</span> AI Content Engine <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>Content schema, settings and calendar fields — done</li><li>Research and approved-source storage — done</li><li>Provider abstraction and cost tracking — done</li><li>Five drafts per week — endpoint ready, generation disabled pending editorial input</li><li>Mandatory human approval — done and unit-tested</li></ul></div></details>
+        <details><summary><span class="pid">08</span> Admin analytics and content UI <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>First-party analytics panel — done</li><li>Booking funnel and revenue reporting — pending</li><li>Review queue and editor — done</li><li>Approval, revision and scheduling UX — done</li></ul></div></details>
+        <details><summary><span class="pid">09</span> Publication, SEO and measurement <span class="tag warn">Partial</span></summary><div class="phase-body"><ul><li>Publish approved articles only — done</li><li>Cache revalidation — done; sitemap updates pending</li><li>Structured data validation — pending</li><li>Article-level analytics and attribution — pending</li></ul></div></details>
+        <details><summary><span class="pid">10</span> Hardening and acceptance <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Unit, integration and E2E tests</li><li>Security and accessibility review</li><li>Performance targets</li><li>Backup/restore and failure testing</li></ul></div></details>
+        <details><summary><span class="pid">11</span> Staging soak and acceptance <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Automatic staging deployment</li><li>Smoke and manual acceptance tests</li><li>Fix blockers</li><li>Confirm monitoring and rollback</li></ul></div></details>
+        <details><summary><span class="pid">12</span> Production release <span class="tag bad">Approval gate</span></summary><div class="phase-body"><ul><li>Release plan and owner</li><li>Backup, rollback and DNS plan</li><li>Explicit written approval</li><li>Deploy, smoke test, monitor</li><li>Do not retire old infrastructure early</li></ul></div></details>
+      </div>
+      <button class="btn" id="toggle" style="margin-top:26px">Expand all phases</button>
+    </div>
+  </section>
+
+  <section id="standards" class="dark">
+    <div class="wrap">
+      <div class="head"><div class="num">04 / Standards</div><div><h2>Best practices we commit to.</h2><p class="lead">These are the working standards for every subsequent change. They are the acceptance criteria for "done".</p></div></div>
+      <div class="grid g3">
+        <div class="card"><span class="tag gold">Repository</span><h3>Safe commits</h3><p>No force-push, no history rewrite, no overwritten work. Small reviewable commits, pushed to canonical <code>main</code>.</p></div>
+        <div class="card"><span class="tag gold">Environment</span><h3>Isolation</h3><p>Separate dev, staging and production config. Centralized URLs, callbacks, cookies, CORS, webhooks and analytics IDs.</p></div>
+        <div class="card"><span class="tag gold">Security</span><h3>Server-side control</h3><p>Authorization on every privileged route and job. Least privilege, rate limits, CSRF defenses and audit logs.</p></div>
+        <div class="card"><span class="tag gold">Data</span><h3>Evidence before migration</h3><p>Backup, dry-run, validate, reconcile, shadow-test, rollback test, then approval. No invented business facts.</p></div>
+        <div class="card"><span class="tag gold">Analytics</span><h3>First-party first</h3><p>Collection works without third parties. No personal identifiers sent to providers. Metrics labeled by source.</p></div>
+        <div class="card"><span class="tag gold">AI</span><h3>Human approval</h3><p>Researched, referenced drafts. No auto-approval, no auto-publication, full revision and reviewer history.</p></div>
+        <div class="card"><span class="tag gold">Quality</span><h3>Definition of done</h3><p>Implemented, tested, linted, reviewed for authorization and privacy, documented, committed and verified in staging.</p></div>
+        <div class="card"><span class="tag gold">Reporting</span><h3>No fabricated success</h3><p>Record commands, output, deploy IDs and migration validation. Never convert "not verified" into "complete".</p></div>
+        <div class="card"><span class="tag gold">Documentation</span><h3>Living ledger</h3><p>Keep status, roadmap, decisions, changelog and known issues current alongside every change.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="blockers">
+    <div class="wrap">
+      <div class="head"><div class="num">05 / Blockers</div><div><h2>Open items and decisions.</h2><p class="lead">These require client input, credentials or engineering work before the roadmap can advance.</p></div></div>
+      <div class="grid g2">
+        <div class="card"><span class="tag bad">Credentials</span><h3>Real environment values</h3><p>Supabase URLs, keys and provider credentials are needed for a truthful Next.js build and runtime verification.</p></div>
+        <div class="card"><span class="tag ok">Resolved</span><h3>CI workflow</h3><p><code>.github/workflows/ci.yml</code> is active on GitHub; run <code>46171646831</code> completed <strong>success</strong> with all four jobs green. Token scopes now include <code>workflow</code>.</p></div>
+        <div class="card"><span class="tag warn">Approval</span><h3>ADR-002 and cutover</h3><p>Public consolidation needs client sign-off. ADR-007 is accepted for staging only; D1 cutover needs separate approval.</p></div>
+        <div class="card"><span class="tag warn">Quality debt</span><h3>193 + 29 lint errors</h3><p>Triage deliberately: fix code and types first, then adjust rules only where justified. The earlier 309 figure was unscoped.</p></div>
+        <div class="card"><span class="tag ok">Verified</span><h3>Cloudflare account</h3><p>Read-only verification complete and staging D1 created. Production DNS and hosting topology remain unverified.</p></div>
+        <div class="card"><span class="tag ok">Reconciled</span><h3>Audit discrepancy</h3><p>The external report says "100% builds green"; the legacy Vite build originally failed. It is now repaired in canonical and verified by green CI.</p></div>
+        <div class="card"><span class="tag warn">Editorial</span><h3>AI content inputs</h3><p>Brand voice, target languages, approved research sources and image licensing are placeholders. Generation stays disabled until editorial review in staging.</p></div>
+        <div class="card"><span class="tag warn">Staging</span><h3>Application journeys pending</h3><p>D1 data parity is verified, but analytics, consent and content migrations plus publication flows are not applied to Supabase or exercised in staging.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="signoff" class="dark alt">
+    <div class="wrap">
+      <div class="head"><div class="num">06 / Sign-off</div><div><h2>Delivered and awaiting approval.</h2><p class="lead">The client-facing artifacts are committed to the canonical repository. Production work begins only after explicit approval.</p></div></div>
+      <div class="grid g2">
+        <div class="card"><span class="tag ok">Delivered</span><h3>Artifacts</h3><ul class="checklist">
+          <li class="done">CHECKLIST.md — master evidence record</li>
+          <li class="done">checklist.html — this branded view</li>
+          <li class="done">PROJECT_STATUS.md — honest status ledger</li>
+          <li class="done">docs/adr/ — eight evidence-backed ADRs</li>
+          <li class="done">docs/database/D1_STAGING.md — parity evidence</li>
+          <li class="done">docs/database/D1_APPLICATION_REWRITE.md — rewrite plan</li>
+          <li class="done">docs/database/D1_RECONCILIATION.md — ledger evidence</li>
+          <li class="done">docs/database/D1_ADMIN_API.md — admin adapter and polling</li>
+          <li class="done">Spec package + three new draft specs</li>
+          <li class="done">Commit pushed to canonical main</li>
+          <li class="done">Source imported — canonical commit f98d651</li>
+          <li class="done">CI green — run 46608585535 (5/5 jobs)</li>
+        </ul></div>
+        <div class="card"><span class="tag gold">Client action</span><h3>Approval items</h3><ul class="checklist">
+          <li>Confirm priorities and phase sequence</li>
+          <li>Provide or authorize environment secrets</li>
+          <li>Approve ADR-002</li>
+          <li>Accept staging deployment criteria</li>
+          <li>Approve D1 rewrite scope and cutover plan</li>
+          <li class="blocked">Grant explicit production release approval</li>
+        </ul></div>
+      </div>
+      <button class="btn" onclick="window.print()" style="margin-top:34px">Print / save as PDF</button>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <div><div class="sig">RESTNEST</div><small>Engagement checklist · v1.1 · 2026-12-01</small></div>
+    <div style="max-width:520px"><small>Prepared by clubemkt — Hudson Argollo</small></div>
+  </div>
+</footer>
+
+<script>
+  var btn=document.getElementById('toggle');
+  var details=[].slice.call(document.querySelectorAll('#phases details'));
+  btn.addEventListener('click',function(){
+    var expand=details.some(function(d){return !d.open});
+    details.forEach(function(d){d.open=expand});
+    btn.textContent=expand?'Collapse all phases':'Expand all phases';
+  });
+</script>
+</body>
+</html>

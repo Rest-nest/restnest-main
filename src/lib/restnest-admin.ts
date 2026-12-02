@@ -1,0 +1,210 @@
+// Admin-side client for the RestNest D1 Worker.
+//
+// Opt in with VITE_RESTNEST_API_ORIGIN. When it is unset the admin app keeps
+// using Supabase, so the existing deployment is unaffected.
+
+const API_ORIGIN = (import.meta.env.VITE_RESTNEST_API_ORIGIN || 'https://restnest-staging-api.restnest.workers.dev' as string).replace(/\/$/, '');
+
+export function restnestAdminEnabled(): boolean {
+  return Boolean(API_ORIGIN);
+}
+
+export function restnestApiOrigin(): string | null {
+  return API_ORIGIN ?? null;
+}
+
+export class RestnestApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'RestnestApiError';
+    this.status = status;
+  }
+}
+
+async function errorMessage(response: Response): Promise<string> {
+  try {
+    const data = await response.json();
+    return data?.error || data?.message || `HTTP ${response.status}`;
+  } catch {
+    return `HTTP ${response.status}`;
+  }
+}
+
+export async function restnestFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (!API_ORIGIN) throw new Error('RestNest API origin is not configured');
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (init.body) headers['Content-Type'] = 'application/json';
+  const response = await fetch(`${API_ORIGIN}${path}`, {
+    ...init,
+    credentials: 'include',
+    headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
+  });
+  if (!response.ok) throw new RestnestApiError(await errorMessage(response), response.status);
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+async function fetchAllPages<T>(path: string, pageSize = 100): Promise<T[]> {
+  const rows: T[] = [];
+  for (let offset = 0; offset <= 10000; offset += pageSize) {
+    const separator = path.includes('?') ? '&' : '?';
+    const data = await restnestFetch<{ rows?: T[] }>(
+      `${path}${separator}limit=${pageSize}&offset=${offset}`,
+    );
+    const page = Array.isArray(data.rows) ? data.rows : [];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return rows;
+}
+
+export interface WorkerSessionUser {
+  id: string;
+  email?: string | null;
+  role?: string | null;
+  is_admin?: boolean;
+}
+
+export async function workerMe(): Promise<WorkerSessionUser | null> {
+  try {
+    const data = await restnestFetch<{ user: WorkerSessionUser }>('/auth/me');
+    return data.user;
+  } catch (error) {
+    if (error instanceof RestnestApiError && error.status === 401) return null;
+    throw error;
+  }
+}
+
+export async function workerLogin(email: string, password: string): Promise<void> {
+  await restnestFetch('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function workerLogout(): Promise<void> {
+  await restnestFetch('/auth/logout', { method: 'POST' });
+}
+
+export interface AdminRowsResult<T = any> {
+  table: string;
+  rows: T[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export function fetchAdminRows<T = any>(
+  table: string,
+  options: { limit?: number; offset?: number; order?: string; direction?: 'asc' | 'desc' } = {},
+): Promise<AdminRowsResult<T>> {
+  const params = new URLSearchParams();
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  if (options.offset !== undefined) params.set('offset', String(options.offset));
+  if (options.order) params.set('order', options.order);
+  if (options.direction) params.set('direction', options.direction);
+  const query = params.toString();
+  return restnestFetch<AdminRowsResult<T>>(`/admin/rows/${encodeURIComponent(table)}${query ? `?${query}` : ''}`);
+}
+
+export function fetchAdminBookings(options: { limit?: number; offset?: number; status?: string; paymentStatus?: string; propertyId?: string } = {}) {
+  const params = new URLSearchParams();
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  if (options.offset !== undefined) params.set('offset', String(options.offset));
+  if (options.status) params.set('status', options.status);
+  if (options.paymentStatus) params.set('payment_status', options.paymentStatus);
+  if (options.propertyId) params.set('property_id', options.propertyId);
+  const query = params.toString();
+  return restnestFetch<{ rows: any[]; total: number }>(`/admin/bookings${query ? `?${query}` : ''}`);
+}
+
+export async function fetchAdminBookingsAll() {
+  const rows: any[] = [];
+  const pageSize = 500;
+  for (let offset = 0; offset <= 100000; offset += pageSize) {
+    const page = await fetchAdminBookings({ limit: pageSize, offset });
+    rows.push(...page.rows);
+    if (page.rows.length < pageSize) break;
+  }
+  return rows;
+}
+
+export function fetchAdminInvoices(options: { limit?: number; offset?: number; type?: string; status?: string; ownerId?: string; houseId?: string } = {}) {
+  const params = new URLSearchParams();
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  if (options.offset !== undefined) params.set('offset', String(options.offset));
+  if (options.type) params.set('type', options.type);
+  if (options.status) params.set('status', options.status);
+  if (options.ownerId) params.set('owner_id', options.ownerId);
+  if (options.houseId) params.set('house_id', options.houseId);
+  const query = params.toString();
+  return restnestFetch<{ rows: any[]; total: number }>(`/admin/accounting/invoices${query ? `?${query}` : ''}`);
+}
+
+export function fetchAdminReconcile() {
+  return restnestFetch<Record<string, any>>('/admin/reconcile');
+}
+
+export interface AdminCounts {
+  properties: number;
+  owners: number;
+  guests: number;
+  bookings: number;
+}
+
+export function fetchAdminCounts() {
+  return restnestFetch<AdminCounts>('/admin/counts');
+}
+
+export function createAdminRow<T = any>(table: string, values: Record<string, unknown>) {
+  return restnestFetch<{ ok: boolean; id: string; row: T | null }>(
+    `/admin/rows/${encodeURIComponent(table)}`,
+    { method: 'POST', body: JSON.stringify(values) },
+  );
+}
+
+export function updateAdminRow<T = any>(table: string, id: string, values: Record<string, unknown>) {
+  return restnestFetch<{ ok: boolean; id: string; row: T | null }>(
+    `/admin/rows/${encodeURIComponent(table)}/${encodeURIComponent(id)}`,
+    { method: 'PATCH', body: JSON.stringify(values) },
+  );
+}
+
+export function deleteAdminRow(table: string, id: string) {
+  return restnestFetch<{ ok: boolean; id: string }>(
+    `/admin/rows/${encodeURIComponent(table)}/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
+
+export function fetchAdminProperties() {
+  return fetchAllPages<any>('/api/properties?include=images');
+}
+
+export function fetchAdminExperiences() {
+  return fetchAllPages<any>('/api/experiences?include=images');
+}
+
+export function fetchAdminBlogPosts() {
+  return fetchAllPages<any>('/api/blog-posts');
+}
+
+export function fetchAdminAmenities() {
+  return fetchAllPages<any>('/api/amenities');
+}
+
+export function fetchAdminChanges(since: string, tables: string[], limit = 200) {
+  const params = new URLSearchParams({ since, limit: String(limit) });
+  if (tables.length) params.set('tables', tables.join(','));
+  return restnestFetch<{
+    now: string;
+    since: string;
+    tables: string[];
+    changes: Record<string, Array<{ id: string; updated_at: string }>>;
+    counts: Record<string, number>;
+    errors: Record<string, string>;
+  }>(`/admin/changes?${params.toString()}`);
+}

@@ -1,0 +1,18 @@
+name = "db"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+ENVIRONMENT = "staging"
+# Staging-only CORS allowlist. Add the deployed admin origin here before
+# pointing the admin app at this Worker.
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173,https://restnestnew.clubemkt.digital"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "restnest-staging"
+database_id = "6db8f37a-565f-43dc-82fa-576ee5dfa620"
+
+[[r2_buckets]]
+binding = "restnest_staging_media"
+bucket_name = "restnest-staging-media"
