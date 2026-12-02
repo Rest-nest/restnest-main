@@ -2,7 +2,7 @@
 
 **Repository:** `Rest-nest/restnest-main`  
 **Branch:** `main`  
-**Latest code commit recorded here:** `1eba4e146b436030fcb888da932a46770c06625b` (D1 admin adapter and change polling). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
+**Latest code commit recorded here:** `c635be39cea98537797d81356e7a7676d617064a` (migrate accounting store to D1 worker admin API). Ledger-only commits that follow are not self-recorded; consult `git log` for current HEAD.
 **Scope:** Every commit and tag push made during this engagement. The private source repository `RestNestHQ/restnest` was reference-only and was never committed to or pushed.
 
 ## Policy evidence
@@ -58,6 +58,7 @@ Times are UTC, taken from GitHub run creation times where available and from com
 | `c59519f` | 2026-12-02 06:00 | feat: add booking/accounting reconciliation and owner-ledger sync (staging only) | `46821116293` | Success, 5/5 jobs |
 | `d25e0e7` | 2026-12-02 06:10 | docs: clarify ledger sync verification on final staging version | — | Docs-only follow-up |
 | `1eba4e1` | 2026-12-02 06:45 | feat: add D1 admin adapter and change polling (staging only) | `46824978658` | Success, 5/5 jobs |
+| `c635be3` | 2026-12-02 06:50 | feat: migrate accounting store to D1 worker admin API (staging only) | — | Build-verified locally; CI pending |
 
 ## Tag and release pushes
 
