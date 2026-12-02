@@ -187,7 +187,9 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 - [x] Worker `GET /admin/counts` and allowlisted `GET/POST/PATCH/DELETE /admin/rows/:table` implemented.
 - [x] Worker `GET /admin/changes` cursor polling with `julianday()` timestamp comparison; 5 tests.
 - [x] Admin auth adapter (`src/lib/admin-auth.ts`) switches login, logout, session and role lookup to the Worker when `VITE_RESTNEST_API_ORIGIN` is set.
-- [x] Core admin hooks migrated with Supabase fallback: properties, bookings, guests, owners, amenities, experiences, blog posts, inquiries, guest interests, activities, SEO settings, counts, dashboard stats and property ordering.
+- [x] Core admin hooks migrated with Supabase fallback: properties, bookings, guests, owners, amenities, experiences, blog posts, inquiries, guest interests, activities, SEO settings, counts, dashboard stats, property ordering and the accounting store.
+- [x] Accounting store migrated to the Worker admin row API; owner-invoice ledger refresh preserved.
+- [ ] Final accounting-table read smoke test via `GET /admin/rows/*` pending network access restoration.
 - [x] Realtime replacement: `useAdminChanges` polls `/admin/changes` in Worker mode and keeps `postgres_changes` in Supabase mode.
 - [x] Secure session cookies use `SameSite=None` and CORS uses an explicit `ALLOWED_ORIGINS` allowlist for the staging admin app.
 - [x] Live staging verification: counts, table read, row create/update/delete, cursor changes, login cookie flags and preflight; temporary user/rows removed.
