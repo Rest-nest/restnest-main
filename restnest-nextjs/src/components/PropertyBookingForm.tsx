@@ -1,9 +1,7 @@
 'use client'
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import dynamic from 'next/dynamic'
-import type { Review, Stay } from '@/components/HostawayCheckout'
-import { readHostawayCheckoutAccess, requestHostawayCheckout, type HostawayCheckoutAccess } from '@/lib/checkout/hostaway-browser'
+import { hostawayCheckoutUrl, hostawayDraftKey, readHostawayCheckoutAccess, readHostawayCheckoutStay, type Stay } from '@/lib/checkout/hostaway-browser'
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react'
 import DatePicker from 'react-datepicker'
 import 'react-datepicker/dist/react-datepicker.css'
@@ -15,10 +13,9 @@ import {
 } from '@/lib/hostaway-client'
 import { trackBookingRedirect, trackPropertyInquiry } from '@/lib/analytics'
 
-const HostawayCheckout = dynamic(() => import('@/components/HostawayCheckout'), { ssr: false })
-
 interface PropertyBookingFormProps {
   propertyId: string
+  propertySlug: string
   propertyTitle: string
   hostawayConnected?: boolean
   hostawayListingId?: number | null
@@ -29,6 +26,7 @@ interface PropertyBookingFormProps {
 
 export default function PropertyBookingForm({
   propertyId,
+  propertySlug,
   propertyTitle,
   hostawayConnected,
   hostawayListingId,
@@ -53,9 +51,7 @@ export default function PropertyBookingForm({
   const [isDesktopViewport, setIsDesktopViewport] = useState(false)
   const [stagingCheckoutEnabled, setStagingCheckoutEnabled] = useState(false)
   const [hostawayCheckoutEnabled, setHostawayCheckoutEnabled] = useState(false)
-  const [hostawayReview, setHostawayReview] = useState<{ stay: Stay; review: Review } | null>(null)
-  const [hostawayRecovery, setHostawayRecovery] = useState<HostawayCheckoutAccess | null>(null)
-  const showHostawayCheckout = Boolean(hostawayReview || hostawayRecovery)
+  const propertyPath = `/properties/${encodeURIComponent(propertySlug)}`
   const formId = useId()
   const mobileBodyRef = useRef<HTMLDivElement | null>(null)
   const mobileTitleRef = useRef<HTMLHeadingElement | null>(null)
@@ -107,11 +103,27 @@ export default function PropertyBookingForm({
         if (!active) return
         setStagingCheckoutEnabled(result.staging === true)
         setHostawayCheckoutEnabled(result.hostaway === true)
-        if (result.hostaway === true) setHostawayRecovery(readHostawayCheckoutAccess())
+        if (result.hostaway !== true) return
+        if (new URLSearchParams(window.location.search).get('booking') !== 'details') {
+          if (!readHostawayCheckoutAccess(propertyPath)) return
+          window.location.replace(hostawayCheckoutUrl(propertySlug))
+          return
+        }
+        if (readHostawayCheckoutAccess(propertyPath)) return
+        const stay = readHostawayCheckoutStay(propertyPath)
+        if (!stay) return
+        setCheckInDate(new Date(`${stay.checkIn}T00:00:00`))
+        setCheckOutDate(new Date(`${stay.checkOut}T00:00:00`))
+        setGuests(stay.guests)
+        setGuestName(stay.name)
+        setGuestEmail(stay.email)
+        setGuestPhone(stay.phone)
+        setBookingStep(2)
+        if (!window.matchMedia('(min-width: 1024px)').matches) setMobileBookingOpen(true)
       })
       .catch(() => { if (active) setStagingCheckoutEnabled(false) })
     return () => { active = false }
-  }, [])
+  }, [propertyPath, propertySlug])
 
   useEffect(() => {
     if (!mobileBookingOpen || !mobileBodyRef.current) return
@@ -283,9 +295,10 @@ export default function PropertyBookingForm({
         }
 
         if (hostawayCheckoutEnabled) {
-          const stay = { checkIn: bookingPayload.check_in_date, checkOut: bookingPayload.check_out_date, guests, name, email, phone }
-          const review = await requestHostawayCheckout<Review>({ action: 'review', checkIn: stay.checkIn, checkOut: stay.checkOut, guests })
-          setHostawayReview({ stay, review })
+          const stay: Stay = { checkIn: bookingPayload.check_in_date, checkOut: bookingPayload.check_out_date, guests, name, email, phone }
+          window.sessionStorage.setItem(hostawayDraftKey(propertyPath), JSON.stringify(stay))
+          trackBookingRedirect(propertyTitle, propertyId)
+          window.location.assign(hostawayCheckoutUrl(propertySlug))
           return
         }
 
@@ -380,12 +393,7 @@ export default function PropertyBookingForm({
         )}
       </div>
 
-      {showHostawayCheckout ? (
-        <HostawayCheckout checkout={hostawayReview} recovery={hostawayRecovery} onBack={() => {
-          setHostawayReview(null)
-          setHostawayRecovery(null)
-        }} />
-      ) : successMessage ? (
+      {successMessage ? (
         <div className="animate-fadeIn py-8 text-center">
           <div className="w-20 h-20 mx-auto mb-6 bg-green-50 flex items-center justify-center border-4 border-green-100">
             <svg xmlns="http://www.w3.org/2000/svg" className="h-10 w-10 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -733,11 +741,11 @@ export default function PropertyBookingForm({
             <DialogPanel className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl">
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-dark/10 px-4 py-3">
                 <div className="min-w-0">
-                  {!successMessage && !showHostawayCheckout && (
+                  {!successMessage && (
                     <p className="text-xs font-semibold text-dark/65">Step {bookingStep} of 2</p>
                   )}
                   <DialogTitle as="h2" ref={mobileTitleRef} tabIndex={-1} className="text-xl font-medium text-dark outline-none">
-                    {showHostawayCheckout ? 'Secure checkout' : successMessage ? bookingTitle : bookingStep === 1 ? 'Dates & guests' : 'Contact details'}
+                    {successMessage ? bookingTitle : bookingStep === 1 ? 'Dates & guests' : 'Contact details'}
                   </DialogTitle>
                 </div>
                 <button
@@ -754,7 +762,7 @@ export default function PropertyBookingForm({
                 {bookingContent}
               </div>
 
-              {!successMessage && !showHostawayCheckout && (
+              {!successMessage && (
                 <div className="shrink-0 border-t border-gold/20 bg-white px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                   {bookingStep === 1 && (!canProceedToNextStep() || displayPrice > 0) && (
                     <div className="mb-2 text-sm text-dark/75" aria-live="polite">

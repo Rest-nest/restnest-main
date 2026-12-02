@@ -466,6 +466,7 @@ export default async function PropertyPage({ params }: PropertyPageProps) {
           <div className="lg:col-span-1">
             <div>
               <PropertyBookingForm
+                propertySlug={property.slug}
                 propertyId={property.id}
                 propertyTitle={property.title}
                 hostawayConnected={hostawayEnabled}
