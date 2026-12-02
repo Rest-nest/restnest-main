@@ -9,8 +9,50 @@ import { MockCheckoutStore } from './store.ts'
 import { CheckoutService } from './service.ts'
 import { hostawayCrmStatus, normalizeFinancials } from './financials.ts'
 import { checkPaymentEvidence } from '../../../scripts/hostaway-payment-evidence.mjs'
-import { hostawayPaymentState, initialChargeMatches } from './hostaway-payment-state.ts'
-import { hostawayCardSetupOrigin } from './config.ts'
+import { hostawayPaymentState, hostawayTransferState, initialChargeMatches } from './hostaway-payment-state.ts'
+import { hostawayCardSetupOrigin, hostawayEtransferSettings } from './config.ts'
+import { hostawayCreditComponent, liveCreditLimit, validLiveCredit } from './hostaway-credit.ts'
+
+test('live transfer credits use eligible accommodation and reduce the Hostaway price in exact cents', () => {
+  const quote = { totalCents: 120000, components: [
+    { cents: 100000, kind: 'accommodation' }, { cents: -6000, kind: 'discount' },
+    { cents: 15000, kind: 'tax' }, { cents: 11000, kind: 'fee' },
+  ] }
+  assert.equal(liveCreditLimit(quote, 20000), 9400)
+  assert.equal(liveCreditLimit(quote, 1250), 1200)
+  assert.equal(validLiveCredit(1250, 9400), false)
+  assert.equal(validLiveCredit(9500, 9400), false)
+  assert.equal(validLiveCredit(9400, 9400), true)
+  const component = hostawayCreditComponent(9400)
+  assert.equal(component.type, 'discount')
+  assert.equal(component.isIncludedInTotalPrice, 1)
+  assert.equal(component.total, -94)
+})
+
+test('live transfer can be configured without Stripe and is disabled without its recipient', () => {
+  const env = { CHECKOUT_MODE: 'hostaway', CHECKOUT_ORIGIN: 'https://restnest.ca',
+    HOSTAWAY_CHECKOUT_REVIEW_ENABLED: 'true', HOSTAWAY_ONSITE_CHECKOUT_ENABLED: 'true',
+    HOSTAWAY_RESERVATION_WRITES_ENABLED: 'true', HOSTAWAY_CHECKOUT_IDEMPOTENCY_SECRET: 'a'.repeat(64),
+    HOSTAWAY_ETRANSFER_ENABLED: 'true' }
+  assert.equal(hostawayEtransferSettings(env), null)
+  assert.deepEqual(hostawayEtransferSettings({ ...env, HOSTAWAY_ETRANSFER_EMAIL: 'payments@example.com' }),
+    { origin: env.CHECKOUT_ORIGIN, email: 'payments@example.com' })
+  assert.equal(hostawayCardSetupOrigin(env), null)
+})
+
+test('a live bank transfer stays pending until Hostaway records matching receipt and confirms the booking', () => {
+  const expected = { reservationId: 10, listingId: 20, totalCents: 10000, dueCents: 5000 }
+  const booking = { id: 10, listingMapId: 20, currency: 'CAD', totalPrice: 100, remainingBalance: 100, status: 'inquiry' }
+  const charge = { id: 1, reservationId: 10, type: 'charge', status: 'paid', currency: 'CAD', paymentProvider: 'offline', paymentMethod: 'bank_transfer', amount: 50 }
+  assert.equal(hostawayTransferState(booking, [], expected), 'transfer_pending')
+  assert.equal(hostawayTransferState({ ...booking, remainingBalance: 50 }, [charge], expected), 'transfer_under_review')
+  assert.equal(hostawayTransferState({ ...booking, status: 'new', remainingBalance: 50 }, [charge], expected), 'deposit_paid')
+  assert.equal(hostawayTransferState({ ...booking, status: 'new', remainingBalance: 0 }, [charge, { ...charge, id: 2 }], expected), 'paid')
+  assert.equal(hostawayTransferState({ ...booking, status: 'new', remainingBalance: 0 }, [charge, charge], expected), 'needs_review')
+  assert.equal(hostawayTransferState({ ...booking, status: 'new', remainingBalance: 50 }, [{ ...charge, paymentProvider: 'stripe' }], expected), 'needs_review')
+  assert.equal(hostawayTransferState({ ...booking, status: 'cancelled' }, [], expected), 'cancelled')
+  assert.equal(hostawayTransferState({ ...booking, status: 'cancelled', remainingBalance: 50 }, [charge], expected), 'needs_review')
+})
 
 test('the on-site flow reports only amounts confirmed by Hostaway', () => {
   const expected = { reservationId: 10, listingId: 20, totalCents: 10000, dueCents: 5000 }

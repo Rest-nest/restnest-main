@@ -4,6 +4,7 @@ import { getHostawayReservations, type GuestReservation } from '@/lib/guest-port
 import { noStoreHeaders } from '@/lib/guest-portal/security'
 import { guestPortalStore } from '@/lib/guest-portal/store'
 import { hostawayCrmStatus } from '@/lib/checkout/financials'
+import { reconcileTransferCredit } from '@/lib/checkout/hostaway-transfer-rewards'
 
 export const runtime = 'nodejs'
 
@@ -32,6 +33,7 @@ export async function POST(request: NextRequest) {
     let cursor: string | undefined
     let synced = 0
     let skipped = 0
+    let creditFailures = 0
     for (let page = 0; page < 20; page++) {
       const result = await getHostawayReservations(cursor)
       for (const booking of result.bookings) {
@@ -52,6 +54,8 @@ export async function POST(request: NextRequest) {
           if (error) throw error
         }
         const { cancelled, paymentStatus, status } = hostawayCrmStatus(booking, dateHasPassed(booking.departureDate))
+        const isRestNestTransfer = booking.channelId === 2000 && typeof booking.source === 'string'
+          && /^rn-et-[0-9a-f-]{36}$/.test(booking.source)
         const { error: bookingError } = await db.from('bookings').upsert({
           hostaway_reservation_id: booking.id, managed_by_hostaway: true, guest_id: guestId, property_id: propertyId,
           check_in_date: booking.arrivalDate, check_out_date: booking.departureDate,
@@ -59,14 +63,19 @@ export async function POST(request: NextRequest) {
           base_price: finance(booking, 'baseRate'), cleaning_fee: finance(booking, 'cleaningFee'),
           total_price: amount(booking.totalPrice), currency: booking.currency || 'CAD', payment_status: paymentStatus,
           status, confirmation_code: `HA-${booking.id}`, platform: booking.channelName || 'hostaway', is_cancelled: cancelled,
+          ...(isRestNestTransfer ? { payment_method: 'etransfer' } : {}),
         }, { onConflict: 'hostaway_reservation_id' })
         if (bookingError) throw bookingError
         synced++
+        if (isRestNestTransfer && Number.isSafeInteger(Number(booking.id))) {
+          try { await reconcileTransferCredit(Number(booking.id)) }
+          catch { creditFailures++ }
+        }
       }
       if (!result.nextCursor) break
       cursor = result.nextCursor
     }
-    return NextResponse.json({ synced, skipped }, { headers })
+    return NextResponse.json({ synced, skipped, creditFailures }, { headers, status: creditFailures ? 503 : 200 })
   } catch {
     return NextResponse.json({ error: 'Hostaway CRM synchronization failed.' }, { status: 503, headers })
   }

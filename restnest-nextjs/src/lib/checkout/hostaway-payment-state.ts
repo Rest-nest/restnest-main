@@ -1,5 +1,35 @@
 type ReservationPayment = { id?: number; listingMapId?: number; status?: string; currency?: string; totalPrice?: number; remainingBalance?: number; paymentStatus?: string }
-type CheckoutCharge = { reservationId?: number; status?: string; type?: string; currency?: string; paymentProvider?: string; amount?: number; scheduledDate?: string }
+type CheckoutCharge = { id?: number; reservationId?: number; status?: string; type?: string; currency?: string; paymentProvider?: string; paymentMethod?: string; amount?: number; scheduledDate?: string }
+
+export function hostawayTransferState(reservation: ReservationPayment, charges: unknown, expected: { reservationId: number; listingId: number; totalCents: number; dueCents: number }) {
+  if (reservation.id !== expected.reservationId || reservation.listingMapId !== expected.listingId
+    || reservation.currency !== 'CAD' || typeof reservation.totalPrice !== 'number'
+    || Math.round(reservation.totalPrice * 100) !== expected.totalCents) return 'needs_review'
+  const cancelled = ['cancelled', 'declined', 'expired', 'inquiryDenied', 'inquiryTimedout', 'inquiryNotPossible'].includes(reservation.status ?? '')
+  if (!Array.isArray(charges)) return 'needs_review'
+  const paid = (charges as (CheckoutCharge | null)[]).filter(charge => charge?.status === 'paid')
+  if (!paid.length) {
+    if (typeof reservation.remainingBalance === 'number' && Math.round(reservation.remainingBalance * 100) !== expected.totalCents) return 'needs_review'
+    return cancelled ? 'cancelled' : 'transfer_pending'
+  }
+  if (cancelled) return 'needs_review'
+  let received = 0
+  const chargeIds = new Set<number>()
+  for (const charge of paid) {
+    if (!charge || charge.reservationId !== expected.reservationId || charge.currency !== 'CAD'
+      || charge.paymentProvider !== 'offline' || charge.paymentMethod !== 'bank_transfer' || charge.type !== 'charge'
+      || typeof charge.id !== 'number' || !Number.isSafeInteger(charge.id) || chargeIds.has(charge.id)
+      || typeof charge.amount !== 'number' || !Number.isFinite(charge.amount) || charge.amount <= 0) return 'needs_review'
+    chargeIds.add(charge.id)
+    received += Math.round(charge.amount * 100)
+  }
+  if (received > expected.totalCents || typeof reservation.remainingBalance !== 'number'
+    || expected.totalCents - received !== Math.round(reservation.remainingBalance * 100)) return 'needs_review'
+  if (!['new', 'modified', 'confirmed'].includes(reservation.status ?? '')) return 'transfer_under_review'
+  if (received === expected.totalCents) return 'paid'
+  if (received === expected.dueCents) return 'deposit_paid'
+  return 'transfer_under_review'
+}
 
 export function initialChargeMatches(charges: unknown, expected: { reservationId: number; totalCents: number; dueCents: number; balanceDate: string | null }) {
   if (!Array.isArray(charges)) return false

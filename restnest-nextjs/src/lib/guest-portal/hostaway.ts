@@ -32,6 +32,7 @@ export interface GuestReservation {
   reservationAgreement?: 'not_required' | 'signed' | 'not_signed' | null
   channelId?: number | null
   channelName?: string | null
+  source?: string | null
   numberOfGuests?: number | null
   adults?: number | null
   children?: number | null

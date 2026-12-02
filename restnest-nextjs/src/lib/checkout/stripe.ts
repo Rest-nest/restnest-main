@@ -38,6 +38,13 @@ export async function findStagingStripeCustomer(stripe: Stripe, email: string, o
   return null
 }
 
+export async function findLiveCheckoutCustomer(stripe: Stripe, email: string, origin: string) {
+  for await (const customer of stripe.customers.list({ email, limit: 100 })) {
+    if (customer.livemode && customer.metadata.restnest_scope === `live:${origin}`) return customer
+  }
+  return null
+}
+
 export function applyPaymentIntent(attempt: Attempt, intent: Stripe.PaymentIntent) {
   if (intent.id !== attempt.stripePaymentIntentId || intent.amount !== dueNowCents(attempt.quote)
     || intent.currency.toUpperCase() !== attempt.quote.currency) {

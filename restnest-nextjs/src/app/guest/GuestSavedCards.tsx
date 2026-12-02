@@ -11,6 +11,7 @@ const cardExpiry = (card: SavedCard) => `${String(card.expiryMonth).padStart(2, 
 export default function GuestSavedCards() {
   const [cards, setCards] = useState<SavedCard[] | null>(null)
   const [enabled, setEnabled] = useState(false)
+  const [live, setLive] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [selectedCard, setSelectedCard] = useState<SavedCard | null>(null)
@@ -27,7 +28,9 @@ export default function GuestSavedCards() {
         if (response.status === 404 || response.status === 401) return
         setEnabled(true)
         if (!response.ok) throw new Error('Saved cards could not be loaded.')
-        setCards((await response.json()).cards)
+        const result = await response.json()
+        setCards(result.cards)
+        setLive(result.live === true)
       })
       .catch(reason => { if (!controller.signal.aborted) setError(reason.message) })
     return () => controller.abort()
@@ -92,7 +95,7 @@ export default function GuestSavedCards() {
           <span aria-hidden="true">+</span> {busy ? 'Opening Stripe…' : 'Add a card'}
         </button>
       </div>
-      <p className={styles.paymentHint}>Save a test card with Stripe Sandbox for future checkouts.</p>
+      <p className={styles.paymentHint}>{live ? 'Save a card with Stripe for future checkouts. Removing a saved card does not change payments already scheduled for a booking.' : 'Save a test card with Stripe Sandbox for future checkouts.'}</p>
       {cards?.length ? (
         <ul className={styles.savedCardsList}>
           {cards.map(card => (

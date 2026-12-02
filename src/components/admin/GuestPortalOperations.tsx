@@ -108,6 +108,11 @@ function isPendingStagingTransfer(booking: PortalBookingRow) {
     && booking.status === 'tentative' && booking.payment === 'pending';
 }
 
+function hostawayTransferId(booking: PortalBookingRow) {
+  if (booking.platform === 'restnest_staging' || booking.paymentMethod !== 'etransfer') return null;
+  return /^HA-([1-9]\d*)$/.exec(booking.number)?.[1] ?? null;
+}
+
 const additionalPreviewBookings: PortalBookingRow[] = [
   { id: 'DEMO-2612', guestId: 'demo-james', number: 'DEMO-2612', guest: 'James Okafor', email: 'james@example.com', home: 'Belmont Estate', start: '2026-09-29', end: '2026-10-04', adults: 9, children: 0, total: 24000, currency: 'CAD', payment: 'paid', status: 'confirmed', platform: 'direct', notes: '', deposit: 24000, depositPaid: true },
   { id: 'DEMO-2650', guestId: 'demo-ryan', number: 'DEMO-2650', guest: 'Ryan Mitchell', email: 'ryan@example.com', home: 'Lakeside Luxe', start: '2026-10-15', end: '2026-10-19', adults: 5, children: 0, total: 9800, currency: 'CAD', payment: 'paid', status: 'confirmed', platform: 'direct', notes: '', deposit: 9800, depositPaid: true },
@@ -219,7 +224,8 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   const statusOf = (row: typeof rows[number]) => row.status === 'cancelled' || row.status === 'lost' ? 'cancelled' : row.status === 'tentative' ? 'tentative' : row.end <= today ? 'past' : row.start > today ? 'upcoming' : 'in-house';
   const bookingSearch = search.trim().toLowerCase();
   const matchingBookings = rows.filter(row => `${row.guest} ${row.home} ${row.number}`.toLowerCase().includes(bookingSearch));
-  const awaitingConfirmation = demo ? [] : matchingBookings.filter(isPendingStagingTransfer);
+  const awaitingConfirmation = demo ? [] : matchingBookings.filter(row => isPendingStagingTransfer(row)
+    || (hostawayTransferId(row) && row.payment === 'pending' && ['tentative', 'confirmed'].includes(row.status)));
   const awaitingConfirmationSelected = filter === 'awaiting-confirmation';
   const visible = awaitingConfirmationSelected
     ? awaitingConfirmation
@@ -365,6 +371,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
           <tbody>
             {displayedBookings.map(row => {
               const pendingTransfer = isPendingStagingTransfer(row);
+              const transferId = hostawayTransferId(row);
               return <tr className="border-b" key={row.id}>
                 <td>
                   <button type="button" className="text-left font-semibold hover:text-[#344054]" onClick={() => setSelectedBooking(row)} aria-label={`Open booking ${row.number} for ${row.guest}`}>{row.guest}</button>
@@ -376,7 +383,8 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
                   <div className={styles.bookingPayment}>
                     <strong>{money(row.total, row.currency)}</strong>
                     <span className={styles.paymentBadge} data-status={row.payment}>
-                      {pendingTransfer ? 'E-transfer pending' : paymentLabels[row.payment]}
+                      {pendingTransfer || (transferId && row.payment === 'pending' && ['tentative', 'confirmed'].includes(row.status))
+                        ? 'E-transfer pending' : paymentLabels[row.payment]}
                     </span>
                   </div>
                 </td>
@@ -390,7 +398,8 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
                     aria-label={`Confirm e-transfer for booking ${row.number}`}
                   >
                     {resolvingTransferId === row.id ? 'Confirming…' : 'Confirm e-transfer'}
-                  </button> : null}
+                  </button> : transferId ? <a href={`https://dashboard.hostaway.com/reservations/${transferId}`}
+                    target="_blank" rel="noopener noreferrer" className={secondary}>Manage in Hostaway</a> : null}
                 </td> : null}
               </tr>;
             })}

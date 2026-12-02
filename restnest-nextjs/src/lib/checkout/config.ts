@@ -43,3 +43,11 @@ export function hostawayCardSetupOrigin(env: Record<string, string | undefined> 
     || !env.STRIPE_PUBLISHABLE_KEY?.startsWith('pk_live_')) return null
   return hostawayReviewOrigin(env) && hostawayCheckoutOrigin(env)
 }
+
+export function hostawayEtransferSettings(env: Record<string, string | undefined> = process.env) {
+  const origin = hostawayReviewOrigin(env) && hostawayCheckoutOrigin(env)
+  const email = env.HOSTAWAY_ETRANSFER_EMAIL?.trim()
+  if (!origin || env.HOSTAWAY_ETRANSFER_ENABLED !== 'true'
+    || env.HOSTAWAY_ONSITE_CHECKOUT_ENABLED !== 'true' || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null
+  return { origin, email }
+}

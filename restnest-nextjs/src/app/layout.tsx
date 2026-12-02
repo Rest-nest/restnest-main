@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import './globals.css'
 import Script from 'next/script'
 import Header from '@/components/Header'
-import { checkoutMode } from '@/lib/checkout/config'
+import { checkoutMode, hostawayReviewOrigin } from '@/lib/checkout/config'
 import Footer from '@/components/Footer'
 import ScrollToTop from '@/components/ScrollToTop'
 import GlobalEnhancements from '@/components/GlobalEnhancements'
@@ -172,7 +172,7 @@ export default function RootLayout({
       <body className="bg-white font-sans text-dark overflow-x-hidden">
         <GlobalEnhancements showDiscountPopup={showDiscountPopup} />
         <div className="noise-overlay"></div>
-        <Header enableGuestSignIn={checkoutMode() === 'staging'} />
+        <Header enableGuestSignIn={checkoutMode() === 'staging' || hostawayReviewOrigin() !== null} />
         {children}
         <Footer />
         <ScrollToTop />
