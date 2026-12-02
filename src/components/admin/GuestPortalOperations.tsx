@@ -145,7 +145,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState({ title: '', description: '', category: 'Concierge', price: '', area: '' });
   const [responses, setResponses] = useState<Record<string, string>>({});
-  const { bookings, loading, error: bookingsError, updateBooking, refetch } = useBookings();
+  const { bookings, loading, error: bookingsError, updateBooking, refetch } = useBookings(!demo && section === 'Bookings');
   const enabled = import.meta.env.VITE_ENABLE_GUEST_PORTAL_OPERATIONS === 'true';
 
   useEffect(() => {

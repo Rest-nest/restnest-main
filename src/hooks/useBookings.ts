@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase, type Booking } from '../lib/supabase';
 
 interface BookingWithDetails extends Omit<Booking, 'guest' | 'property'> {
@@ -15,19 +15,26 @@ interface BookingWithDetails extends Omit<Booking, 'guest' | 'property'> {
   };
 }
 
-export function useBookings() {
+export function useBookings(refreshWhileVisible = false) {
   const [bookings, setBookings] = useState<BookingWithDetails[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestVersion = useRef(0);
+  const fetching = useRef(false);
 
-  const fetchBookings = async () => {
+  const fetchBookings = useCallback(async (background = false) => {
+    if (background && fetching.current) return;
+    const version = ++requestVersion.current;
+    fetching.current = true;
     try {
-      setLoading(true);
-      setError(null);
+      if (!background) {
+        setLoading(true);
+        setError(null);
+      }
 
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
-        setError('Authentication required');
+        if (!background && version === requestVersion.current) setError('Authentication required');
         return;
       }
 
@@ -52,14 +59,20 @@ export function useBookings() {
 
       if (error) throw error;
 
-      setBookings(data || []);
+      if (version === requestVersion.current) {
+        setBookings(data || []);
+        setError(null);
+      }
     } catch (err: any) {
       console.error('Error fetching bookings:', err);
-      setError(err instanceof Error ? err.message : 'Failed to fetch bookings');
+      if (!background && version === requestVersion.current) setError(err instanceof Error ? err.message : 'Failed to fetch bookings');
     } finally {
-      setLoading(false);
+      if (version === requestVersion.current) {
+        fetching.current = false;
+        if (!background) setLoading(false);
+      }
     }
-  };
+  }, []);
 
   const createBooking = async (bookingData: Omit<Booking, 'id' | 'created_at' | 'updated_at' | 'nights'>) => {
     try {
@@ -125,14 +138,28 @@ export function useBookings() {
     const subscription = supabase
       .channel('bookings_changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
-        fetchBookings();
+        void fetchBookings();
       })
       .subscribe();
 
     return () => {
       subscription.unsubscribe();
     };
-  }, []);
+  }, [fetchBookings]);
+
+  useEffect(() => {
+    if (!refreshWhileVisible) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void fetchBookings(true);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 10_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [fetchBookings, refreshWhileVisible]);
 
   return {
     bookings,

@@ -1,7 +1,9 @@
 import 'server-only'
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { after } from 'next/server'
 import Stripe from 'stripe'
 import { guestPortalStore } from '@/lib/guest-portal/store'
+import { syncHostawayCrmBooking } from '@/lib/guest-portal/hostaway-crm'
 import { CheckoutError, type GuestContact, type Quote } from './domain'
 import { attachHostawayCheckoutCard, createHostawayCheckoutInquiry, hostawayStripeKey, readHostawayCheckoutCharges, readHostawayCheckoutReservation } from './hostaway'
 import { hostawayPaymentState, hostawayTransferState, initialChargeMatches } from './hostaway-payment-state'
@@ -149,5 +151,17 @@ async function createHostawayAttempt(body: Record<string, unknown>, attemptId: s
 
   const { error: submittedError } = await table().update({ submitted_at: new Date().toISOString() }).eq('attempt_id', attemptId)
   if (submittedError) throw submittedError
+  if (isTransfer) after(async () => {
+    try {
+      // The scheduled sync may have already imported a newer state from Hostaway.
+      await syncHostawayCrmBooking(guestPortalStore(), {
+        ...booking, id: reservationId, guestEmail: guest.email, guestName: guest.name, guestPhone: guest.phone,
+        numberOfGuests: review.quote.guests, remainingBalance: booking.totalPrice,
+      }, review.quote.propertyId, { insertOnly: true, etransfer: true })
+    } catch {
+      // The Hostaway request exists. The scheduled sync can retry the CRM projection.
+      console.error('Could not add Hostaway e-transfer to CRM immediately', reservationId)
+    }
+  })
   return readHostawayCheckoutStatus(body, review.listingId)
 }
