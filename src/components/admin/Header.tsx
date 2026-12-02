@@ -4,6 +4,18 @@ import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Input } from '@/components/ui/input';
 import { supabase, getLocationDetails } from '@/lib/supabase';
+import {
+  getAdminUser,
+  onAdminAuthChange,
+  signOutAdmin,
+  type AdminSessionUser,
+} from '@/lib/admin-auth';
+import {
+  fetchAdminBlogPosts,
+  fetchAdminExperiences,
+  fetchAdminProperties,
+  restnestAdminEnabled,
+} from '@/lib/restnest-admin';
 import { useToast } from '@/hooks/use-toast';
 
 interface HeaderProps {
@@ -19,7 +31,7 @@ interface SearchResult {
 }
 
 export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
-  const [user, setUser] = React.useState<any>(null);
+  const [user, setUser] = React.useState<AdminSessionUser | null>(null);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [showResults, setShowResults] = React.useState(false);
   const [searchResults, setSearchResults] = React.useState<SearchResult[]>([]);
@@ -28,18 +40,23 @@ export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
   const deferredSearchQuery = useDeferredValue(searchQuery.trim());
 
   React.useEffect(() => {
-    const getUser = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      setUser(user);
-    };
+    let active = true;
+    getAdminUser()
+      .then((nextUser) => {
+        if (active) setUser(nextUser);
+      })
+      .catch(() => {
+        if (active) setUser(null);
+      });
 
-    void getUser();
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user || null);
+    const unsubscribe = onAdminAuthChange((nextUser) => {
+      if (active) setUser(nextUser);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   React.useEffect(() => {
@@ -55,29 +72,45 @@ export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
       try {
         setSearchLoading(true);
 
-        const [propertiesResult, blogPostsResult, experiencesResult] = await Promise.all([
-          supabase.from('properties').select('id, title, location'),
-          supabase.from('blog_posts').select('id, title, excerpt'),
-          supabase.from('experiences').select('id, title, location'),
-        ]);
+        let properties: Array<Record<string, any>> = [];
+        let blogPosts: Array<Record<string, any>> = [];
+        let experiences: Array<Record<string, any>> = [];
+
+        if (restnestAdminEnabled()) {
+          [properties, blogPosts, experiences] = await Promise.all([
+            fetchAdminProperties(),
+            fetchAdminBlogPosts(),
+            fetchAdminExperiences(),
+          ]);
+        } else {
+          const [propertiesResult, blogPostsResult, experiencesResult] = await Promise.all([
+            supabase.from('properties').select('id, title, location'),
+            supabase.from('blog_posts').select('id, title, excerpt'),
+            supabase.from('experiences').select('id, title, location'),
+          ]);
+
+          const firstError =
+            propertiesResult.error ||
+            blogPostsResult.error ||
+            experiencesResult.error;
+
+          if (firstError) {
+            throw firstError;
+          }
+
+          properties = propertiesResult.data ?? [];
+          blogPosts = blogPostsResult.data ?? [];
+          experiences = experiencesResult.data ?? [];
+        }
 
         if (!isActive) {
           return;
         }
 
-        const firstError =
-          propertiesResult.error ||
-          blogPostsResult.error ||
-          experiencesResult.error;
-
-        if (firstError) {
-          throw firstError;
-        }
-
         const query = deferredSearchQuery.toLowerCase();
         const results: SearchResult[] = [];
 
-        (propertiesResult.data ?? []).forEach((property) => {
+        properties.forEach((property) => {
           const locationName = getLocationDetails(property.location).name;
           if (
             property.title.toLowerCase().includes(query) ||
@@ -92,7 +125,7 @@ export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
           }
         });
 
-        (blogPostsResult.data ?? []).forEach((post) => {
+        blogPosts.forEach((post) => {
           if (
             post.title.toLowerCase().includes(query) ||
             post.excerpt?.toLowerCase().includes(query)
@@ -106,7 +139,7 @@ export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
           }
         });
 
-        (experiencesResult.data ?? []).forEach((experience) => {
+        experiences.forEach((experience) => {
           if (
             experience.title.toLowerCase().includes(query) ||
             experience.location?.toLowerCase().includes(query)
@@ -148,7 +181,7 @@ export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
 
   const handleLogout = async () => {
     try {
-      await supabase.auth.signOut();
+      await signOutAdmin();
       toast({
         title: 'Logged out successfully',
         description: 'You have been logged out of your account.',
@@ -236,7 +269,7 @@ export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
             </Avatar>
             <div className="hidden md:block">
               <div className="text-sm font-medium text-gray-900">
-                {user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Admin User'}
+                {user?.email?.split('@')[0] || 'Admin User'}
               </div>
               <div className="text-xs text-gray-500">{user?.email || 'admin@restnest.ca'}</div>
             </div>

@@ -11,7 +11,8 @@
     "content-engine:dev": "tsx watch admin-server/src/main.ts",
     "content-engine:start": "tsx admin-server/src/main.ts",
     "content-engine:test": "node --test admin-server/src/content/*.test.mjs",
-    "content-engine:typecheck": "tsc --noEmit -p admin-server/tsconfig.json"
+    "content-engine:typecheck": "tsc --noEmit -p admin-server/tsconfig.json",
+    "test": "node --test src/lib/*.test.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",

@@ -87,14 +87,16 @@ export function sessionCookie(token, maxAge, secure) {
     'HttpOnly',
     'Path=/',
     `Max-Age=${maxAge}`,
-    'SameSite=Lax',
+    // The admin app is served from a different origin than the Worker, so the
+    // session cookie must be sent on cross-site fetch requests.
+    secure ? 'SameSite=None' : 'SameSite=Lax',
   ]
   if (secure) attributes.push('Secure')
   return attributes.join('; ')
 }
 
 export function clearSessionCookie(secure) {
-  const attributes = ['restnest_session=', 'HttpOnly', 'Path=/', 'Max-Age=0', 'SameSite=Lax']
+  const attributes = ['restnest_session=', 'HttpOnly', 'Path=/', 'Max-Age=0', secure ? 'SameSite=None' : 'SameSite=Lax']
   if (secure) attributes.push('Secure')
   return attributes.join('; ')
 }

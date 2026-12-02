@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { fetchAdminRows, restnestAdminEnabled, updateAdminRow } from '@/lib/restnest-admin';
 
 /**
  * Property ordering helpers shared by the admin list and the reorder hook.
@@ -70,6 +71,15 @@ export async function persistPropertyOrder(
   const updates = buildOrderUpdates(ordered);
   if (updates.length === 0) return 0;
 
+  if (restnestAdminEnabled()) {
+    await Promise.all(
+      updates.map(({ id, display_order }) =>
+        updateAdminRow('properties', id, { display_order })
+      )
+    );
+    return updates.length;
+  }
+
   const results = await Promise.all(
     updates.map(({ id, display_order }) =>
       supabase.from('properties').update({ display_order }).eq('id', id)
@@ -84,6 +94,15 @@ export async function persistPropertyOrder(
 
 /** Next `display_order` value so a newly created property lands at the end of the website list. */
 export async function getNextDisplayOrder(): Promise<number> {
+  if (restnestAdminEnabled()) {
+    const page = await fetchAdminRows<{ display_order?: number | null }>('properties', {
+      limit: 1,
+      order: 'display_order',
+      direction: 'desc',
+    });
+    return (page.rows[0]?.display_order ?? 0) + 1;
+  }
+
   const { data, error } = await supabase
     .from('properties')
     .select('display_order')

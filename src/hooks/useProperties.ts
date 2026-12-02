@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase, Property } from '@/lib/supabase';
+import { fetchAdminProperties, restnestAdminEnabled } from '@/lib/restnest-admin';
 import { sortByDisplayOrder } from '@/lib/propertyOrder';
+import { useAdminChanges } from './useAdminChanges';
 
 // A reorder updates several rows back-to-back; collapse their change events into one refetch
 const REALTIME_REFETCH_DELAY_MS = 300;
@@ -15,6 +17,12 @@ export function useProperties() {
     try {
       // Only show the full loader on first load; later refetches update the list in place
       if (!hasLoadedRef.current) setLoading(true);
+      setError(null);
+
+      if (restnestAdminEnabled()) {
+        setProperties(sortByDisplayOrder((await fetchAdminProperties()) as Property[]));
+        return;
+      }
 
       // Verify authentication (admin only)
       const { data: { user } } = await supabase.auth.getUser();
@@ -38,7 +46,6 @@ export function useProperties() {
       if (error) throw error;
       // The website treats 0 / null display_order as "unordered" (shown last) — mirror that exactly
       setProperties(sortByDisplayOrder(data || []));
-      setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch properties');
     } finally {
@@ -49,25 +56,9 @@ export function useProperties() {
 
   useEffect(() => {
     fetchProperties();
-
-    // Set up real-time subscription
-    let refetchTimer: ReturnType<typeof setTimeout> | undefined;
-    const subscription = supabase
-      .channel('properties_changes')
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'properties' },
-        () => {
-          if (refetchTimer) clearTimeout(refetchTimer);
-          refetchTimer = setTimeout(fetchProperties, REALTIME_REFETCH_DELAY_MS);
-        }
-      )
-      .subscribe();
-
-    return () => {
-      if (refetchTimer) clearTimeout(refetchTimer);
-      subscription.unsubscribe();
-    };
   }, []);
+
+  useAdminChanges(['properties', 'property_images'], fetchProperties);
 
   return { properties, loading, error, refetch: fetchProperties };
 }
@@ -82,6 +73,14 @@ export function useProperty(id: string) {
     setError(null);
 
     try {
+      if (restnestAdminEnabled()) {
+        const rows = (await fetchAdminProperties()) as Property[];
+        const match = rows.find((row) => row.id === id) ?? null;
+        setProperty(match);
+        if (!match) setError('Property not found');
+        return;
+      }
+
       const { data: { user } } = await supabase.auth.getUser();
 
       if (!user) {

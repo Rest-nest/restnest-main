@@ -1,5 +1,13 @@
 import { useState, useEffect } from 'react';
 import { supabase, type Booking } from '../lib/supabase';
+import {
+  createAdminRow,
+  deleteAdminRow,
+  fetchAdminBookingsAll,
+  restnestAdminEnabled,
+  updateAdminRow,
+} from '@/lib/restnest-admin';
+import { useAdminChanges } from './useAdminChanges';
 
 interface BookingWithDetails extends Omit<Booking, 'guest' | 'property'> {
   guest?: {
@@ -15,6 +23,10 @@ interface BookingWithDetails extends Omit<Booking, 'guest' | 'property'> {
   };
 }
 
+function cleanValues(values: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
+}
+
 export function useBookings() {
   const [bookings, setBookings] = useState<BookingWithDetails[]>([]);
   const [loading, setLoading] = useState(true);
@@ -24,6 +36,11 @@ export function useBookings() {
     try {
       setLoading(true);
       setError(null);
+
+      if (restnestAdminEnabled()) {
+        setBookings((await fetchAdminBookingsAll()) as BookingWithDetails[]);
+        return;
+      }
 
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
@@ -63,6 +80,12 @@ export function useBookings() {
 
   const createBooking = async (bookingData: Omit<Booking, 'id' | 'created_at' | 'updated_at' | 'nights'>) => {
     try {
+      if (restnestAdminEnabled()) {
+        const result = await createAdminRow<Booking>('bookings', cleanValues(bookingData as Record<string, unknown>));
+        await fetchBookings();
+        return result.row ?? result;
+      }
+
       const { data, error } = await supabase
         .from('bookings')
         .insert([bookingData])
@@ -81,6 +104,12 @@ export function useBookings() {
 
   const updateBooking = async (id: string, updates: Partial<Booking>) => {
     try {
+      if (restnestAdminEnabled()) {
+        await updateAdminRow('bookings', id, cleanValues(updates as Record<string, unknown>));
+        await fetchBookings();
+        return true;
+      }
+
       const { error } = await supabase
         .from('bookings')
         .update(updates)
@@ -98,6 +127,12 @@ export function useBookings() {
 
   const deleteBooking = async (id: string) => {
     try {
+      if (restnestAdminEnabled()) {
+        await deleteAdminRow('bookings', id);
+        await fetchBookings();
+        return true;
+      }
+
       const { error } = await supabase
         .from('bookings')
         .delete()
@@ -115,18 +150,9 @@ export function useBookings() {
 
   useEffect(() => {
     fetchBookings();
-
-    const subscription = supabase
-      .channel('bookings_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
-        fetchBookings();
-      })
-      .subscribe();
-
-    return () => {
-      subscription.unsubscribe();
-    };
   }, []);
+
+  useAdminChanges(['bookings'], fetchBookings);
 
   return {
     bookings,

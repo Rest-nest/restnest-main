@@ -1,5 +1,28 @@
 import { useState, useEffect } from 'react';
 import { supabase, type Guest } from '../lib/supabase';
+import {
+  createAdminRow,
+  deleteAdminRow,
+  fetchAdminRows,
+  restnestAdminEnabled,
+  updateAdminRow,
+} from '@/lib/restnest-admin';
+import { useAdminChanges } from './useAdminChanges';
+
+function cleanValues(values: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
+}
+
+async function fetchAllGuests(): Promise<Guest[]> {
+  const rows: Guest[] = [];
+  const pageSize = 500;
+  for (let offset = 0; offset <= 100000; offset += pageSize) {
+    const page = await fetchAdminRows<Guest>('guests', { limit: pageSize, offset });
+    rows.push(...page.rows);
+    if (page.rows.length < pageSize) break;
+  }
+  return rows;
+}
 
 export function useGuests() {
   const [guests, setGuests] = useState<Guest[]>([]);
@@ -10,6 +33,11 @@ export function useGuests() {
     try {
       setLoading(true);
       setError(null);
+
+      if (restnestAdminEnabled()) {
+        setGuests(await fetchAllGuests());
+        return;
+      }
 
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
@@ -35,7 +63,13 @@ export function useGuests() {
 
   const createGuest = async (guestData: Omit<Guest, 'id' | 'created_at' | 'updated_at'>) => {
     try {
-      const clean = Object.fromEntries(Object.entries(guestData).filter(([, v]) => v !== undefined));
+      if (restnestAdminEnabled()) {
+        const result = await createAdminRow<Guest>('guests', cleanValues(guestData as Record<string, unknown>));
+        await fetchGuests();
+        return result.row ?? result;
+      }
+
+      const clean = cleanValues(guestData as Record<string, unknown>);
       const { data, error } = await supabase
         .from('guests')
         .insert([clean])
@@ -54,7 +88,13 @@ export function useGuests() {
 
   const updateGuest = async (id: string, updates: Partial<Guest>) => {
     try {
-      const clean = Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined));
+      if (restnestAdminEnabled()) {
+        await updateAdminRow('guests', id, cleanValues(updates as Record<string, unknown>));
+        await fetchGuests();
+        return true;
+      }
+
+      const clean = cleanValues(updates as Record<string, unknown>);
       const { error } = await supabase
         .from('guests')
         .update(clean)
@@ -72,6 +112,12 @@ export function useGuests() {
 
   const deleteGuest = async (id: string) => {
     try {
+      if (restnestAdminEnabled()) {
+        await deleteAdminRow('guests', id);
+        await fetchGuests();
+        return true;
+      }
+
       const { error } = await supabase
         .from('guests')
         .delete()
@@ -89,18 +135,9 @@ export function useGuests() {
 
   useEffect(() => {
     fetchGuests();
-
-    const subscription = supabase
-      .channel('guests_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'guests' }, () => {
-        fetchGuests();
-      })
-      .subscribe();
-
-    return () => {
-      subscription.unsubscribe();
-    };
   }, []);
+
+  useAdminChanges(['guests'], fetchGuests);
 
   return {
     guests,

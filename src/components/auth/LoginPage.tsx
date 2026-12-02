@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { SmartImage } from '@/components/ui/SmartImage';
 import { Loader as Loader2, Lock, Mail, Eye, EyeOff } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { signInAdmin } from '@/lib/admin-auth';
 
 export function LoginPage() {
   const [loading, setLoading] = useState(false);
@@ -35,25 +35,25 @@ export function LoginPage() {
       setLoading(true);
       setError(null);
 
-      const { error } = await supabase.auth.signInWithPassword({
-        email: formData.email,
-        password: formData.password,
-      });
-
-      if (error) {
-        throw error;
-      }
+      await signInAdmin(formData.email, formData.password);
 
       // Success - user will be redirected automatically by auth state change
     } catch (error) {
       console.error('Login error:', error);
-      
-      if (error.message.includes('Invalid login credentials')) {
+      const message = error instanceof Error ? error.message : '';
+
+      if (message.includes('invalid_credentials') || message.includes('Invalid login credentials')) {
         setError('Invalid email or password. Please check your credentials.');
-      } else if (error.message.includes('Email not confirmed')) {
+      } else if (message.includes('forbidden')) {
+        setError('This account does not have admin access.');
+      } else if (message.includes('rate_limited')) {
+        setError('Too many attempts. Please wait a few minutes and try again.');
+      } else if (message.includes('account_locked')) {
+        setError('This account is temporarily locked. Contact your administrator.');
+      } else if (message.includes('Email not confirmed')) {
         setError('Please check your email and click the confirmation link before logging in.');
       } else {
-        setError(error.message || 'Failed to sign in. Please try again.');
+        setError(message || 'Failed to sign in. Please try again.');
       }
     } finally {
       setLoading(false);

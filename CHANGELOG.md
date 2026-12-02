@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-02 — Admin Worker adapter and D1 change polling
+
+- Added `GET /admin/counts`, generic admin row CRUD at `/admin/rows/:table`, and `GET /admin/changes`.
+- Added `worker/src/changes.mjs` with an allowlisted cursor and `julianday()` timestamp comparison; 5 tests.
+- Added `src/lib/restnest-admin.ts`, `src/lib/admin-auth.ts` and `src/lib/restnest-poll.ts`; admin mode activates with `VITE_RESTNEST_API_ORIGIN`.
+- Migrated admin hooks to Worker endpoints with Supabase fallback: properties, bookings, guests, owners, amenities, experiences, blog posts, inquiries, guest interests, activities, SEO settings, counts, dashboard stats and property ordering.
+- Added `useAdminChanges`: cursor polling in Worker mode, existing `postgres_changes` in Supabase mode.
+- Switched secure session cookies to `SameSite=None` and added a multi-origin `ALLOWED_ORIGINS` CORS allowlist for the staging admin app.
+- Fixed OPTIONS preflight returning `500` by using a bodyless `204` response.
+- Fixed `tailwind.config.js` ESM loading under `"type": "module"`.
+- Verified live on staging: counts, table reads, row create/update/delete, cursor changes, login cookie flags and CORS preflight; temporary user and rows removed.
+- Staging Worker deployed at version `7992989d-231f-4252-8c5e-d004dd99d02e`; Worker 17/17 tests, admin helper 2/2, typecheck, dry-run and production build pass.
+- Added `docs/database/D1_ADMIN_API.md`.
+
 ## 2026-12-02 — Booking/accounting reconciliation and owner-ledger sync
 
 - Added `worker/src/ledger.mjs`, replacing the PostgreSQL `sync_ledger_expense_from_invoice` trigger for D1 invoice writes.

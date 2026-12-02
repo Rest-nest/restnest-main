@@ -4,6 +4,9 @@ compatibility_date = "2026-12-01"
 
 [vars]
 ENVIRONMENT = "staging"
+# Staging-only CORS allowlist. Add the deployed admin origin here before
+# pointing the admin app at this Worker.
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173,https://restnestnew.clubemkt.digital"
 
 [[d1_databases]]
 binding = "DB"

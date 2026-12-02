@@ -3,11 +3,23 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error('Missing Supabase environment variables');
+export const supabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+function missingSupabaseClient(): ReturnType<typeof createClient> {
+  const message =
+    'Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, or migrate this feature to the RestNest Worker API.';
+  return new Proxy({}, {
+    get() {
+      throw new Error(message);
+    },
+  }) as ReturnType<typeof createClient>;
 }
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+// Worker-backed admin mode can run without Supabase. Unmigrated features fail
+// with a clear message instead of crashing the whole bundle at import time.
+export const supabase = supabaseConfigured
+  ? createClient(supabaseUrl as string, supabaseAnonKey as string)
+  : missingSupabaseClient();
 
 // Location can be either a string (legacy) or a JSON object with coordinates
 export interface PropertyLocation {

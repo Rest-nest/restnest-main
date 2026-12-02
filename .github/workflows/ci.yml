@@ -28,6 +28,8 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      - name: Admin helper unit tests
+        run: npm test
       - name: Admin-owned content engine typecheck
         run: npm run content-engine:typecheck
       - name: Admin-owned content engine tests

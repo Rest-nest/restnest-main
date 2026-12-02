@@ -1,5 +1,28 @@
 import { useState, useEffect } from 'react';
 import { supabase, type Owner } from '../lib/supabase';
+import {
+  createAdminRow,
+  deleteAdminRow,
+  fetchAdminRows,
+  restnestAdminEnabled,
+  updateAdminRow,
+} from '@/lib/restnest-admin';
+import { useAdminChanges } from './useAdminChanges';
+
+function cleanValues(values: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
+}
+
+async function fetchAllOwners(): Promise<Owner[]> {
+  const rows: Owner[] = [];
+  const pageSize = 500;
+  for (let offset = 0; offset <= 100000; offset += pageSize) {
+    const page = await fetchAdminRows<Owner>('owners', { limit: pageSize, offset });
+    rows.push(...page.rows);
+    if (page.rows.length < pageSize) break;
+  }
+  return rows;
+}
 
 export function useOwners() {
   const [owners, setOwners] = useState<Owner[]>([]);
@@ -11,14 +34,17 @@ export function useOwners() {
       setLoading(true);
       setError(null);
 
-      // Check authentication
+      if (restnestAdminEnabled()) {
+        setOwners(await fetchAllOwners());
+        return;
+      }
+
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
         setError('Authentication required');
         return;
       }
 
-      // Fetch all owners
       const { data, error } = await supabase
         .from('owners')
         .select('*')
@@ -37,7 +63,13 @@ export function useOwners() {
 
   const createOwner = async (ownerData: Omit<Owner, 'id' | 'created_at' | 'updated_at'>) => {
     try {
-      const clean = Object.fromEntries(Object.entries(ownerData).filter(([, v]) => v !== undefined));
+      if (restnestAdminEnabled()) {
+        const result = await createAdminRow<Owner>('owners', cleanValues(ownerData as Record<string, unknown>));
+        await fetchOwners();
+        return result.row ?? result;
+      }
+
+      const clean = cleanValues(ownerData as Record<string, unknown>);
       const { data, error } = await supabase
         .from('owners')
         .insert([clean])
@@ -56,7 +88,13 @@ export function useOwners() {
 
   const updateOwner = async (id: string, updates: Partial<Owner>) => {
     try {
-      const clean = Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined));
+      if (restnestAdminEnabled()) {
+        await updateAdminRow('owners', id, cleanValues(updates as Record<string, unknown>));
+        await fetchOwners();
+        return true;
+      }
+
+      const clean = cleanValues(updates as Record<string, unknown>);
       const { error } = await supabase
         .from('owners')
         .update(clean)
@@ -74,6 +112,12 @@ export function useOwners() {
 
   const deleteOwner = async (id: string) => {
     try {
+      if (restnestAdminEnabled()) {
+        await deleteAdminRow('owners', id);
+        await fetchOwners();
+        return true;
+      }
+
       const { error } = await supabase
         .from('owners')
         .delete()
@@ -91,19 +135,9 @@ export function useOwners() {
 
   useEffect(() => {
     fetchOwners();
-
-    // Real-time subscription
-    const subscription = supabase
-      .channel('owners_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'owners' }, () => {
-        fetchOwners();
-      })
-      .subscribe();
-
-    return () => {
-      subscription.unsubscribe();
-    };
   }, []);
+
+  useAdminChanges(['owners'], fetchOwners);
 
   return {
     owners,

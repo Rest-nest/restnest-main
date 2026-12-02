@@ -6,8 +6,12 @@ import { Header } from '@/components/admin/Header';
 import { Footer } from '@/components/admin/Footer';
 import { Toaster } from '@/components/ui/toaster';
 import { LoginPage } from '@/components/auth/LoginPage';
-import { supabase } from '@/lib/supabase';
-import type { User } from '@supabase/supabase-js';
+import {
+  getAdminRole,
+  getAdminUser,
+  onAdminAuthChange,
+  type AdminSessionUser,
+} from '@/lib/admin-auth';
 
 const AnalyticsManager = lazy(() => import('@/components/admin/AnalyticsManager').then((module) => ({ default: module.AnalyticsManager })));
 const PropertiesManager = lazy(() => import('@/components/admin/PropertiesManager').then((module) => ({ default: module.PropertiesManager })));
@@ -29,25 +33,35 @@ export type AdminRole = 'super_admin' | 'admin';
 const SUPER_ADMIN_ONLY_SECTIONS = ['accounting', 'users'];
 
 function App() {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AdminSessionUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState<AdminRole | null>(null);
   const [activeSection, setActiveSection] = useState(() => localStorage.getItem('activeSection') || 'dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      setLoading(false);
+    let active = true;
+
+    getAdminUser()
+      .then((nextUser) => {
+        if (!active) return;
+        setUser(nextUser);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setUser(null);
+        setLoading(false);
+      });
+
+    const unsubscribe = onAdminAuthChange((nextUser) => {
+      if (active) setUser(nextUser);
     });
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-    });
-
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -56,15 +70,12 @@ function App() {
       return;
     }
     let cancelled = false;
-    supabase
-      .from('admin_user_roles')
-      .select('role')
-      .eq('user_id', user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (cancelled) return;
-        // No row (or table not migrated yet) means super admin.
-        setRole(data?.role === 'admin' ? 'admin' : 'super_admin');
+    getAdminRole(user)
+      .then((nextRole) => {
+        if (!cancelled) setRole(nextRole);
+      })
+      .catch(() => {
+        if (!cancelled) setRole('admin');
       });
     return () => {
       cancelled = true;

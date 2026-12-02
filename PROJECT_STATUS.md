@@ -151,19 +151,21 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Phase 2 started: admin authorization, property create/update, property-password management, property-access verification, media upload/list and migration `0003_media_objects.sql` implemented. R2 bucket `restnest-staging-media` created.
 - [x] Phase 3 started: guest OTP request/verify backend, Hostaway lookup, email delivery gating, migration `0004_guest_portal_auth.sql`, and property-access validation implemented.
 - [x] Phase 4 started: remaining admin write APIs for experiences, blog posts, amenities and tenant content implemented and verified locally.
-- [x] Worker deployed to staging: `https://restnest-staging-api.hudsonargollo2.workers.dev`, version `e78d8ec4-35fd-4203-b517-280cf69f6406`. Live health and property reads verified.
+- [x] Worker deployed to staging: `https://restnest-staging-api.hudsonargollo2.workers.dev`, current version `7992989d-231f-4252-8c5e-d004dd99d02e`. Live health, property reads, admin reads/writes, changes and CORS preflight verified.
 - [x] Parity verification recorded in `docs/database/D1_PARITY_VERIFICATION.md`: counts, foreign keys, integrity, critical null checks and owner-invoice/expense reconciliation passed.
-- [x] Functional parity evidence recorded in `docs/database/D1_FUNCTIONAL_PARITY.md`: Next.js build with `RESTNEST_API_ORIGIN` set to the staging Worker succeeded; 36/36 Next.js tests and 12/12 Worker tests passed.
+- [x] Functional parity evidence recorded in `docs/database/D1_FUNCTIONAL_PARITY.md`: Next.js build with `RESTNEST_API_ORIGIN` set to the staging Worker succeeded; 36/36 Next.js tests, 17/17 Worker tests and 2/2 admin helper tests passed.
 - [x] Booking and accounting reconciliation recorded in `docs/database/D1_RECONCILIATION.md`: owner invoices 8,912.35 = ledger expenses 8,912.35, 0 ledger drift, 0 referential violations.
 - [x] Owner-ledger sync (PostgreSQL trigger replacement) implemented and verified live on staging for create, update, type switch and delete.
 - [x] Admin bookings, invoice list/create/update/delete and expanded reconciliation endpoints added to the staging Worker.
 - [x] Storage migration endpoint and reconciliation endpoint added to the staging Worker; Supabase credentials are still required to run migration.
 - [x] Rollback drill recorded in `docs/database/D1_ROLLBACK_TEST.md`: export, mutate and restore succeeded; integrity `ok`; 0 foreign-key violations.
 - [x] Production cutover plan drafted in `docs/database/D1_PRODUCTION_CUTOVER_PLAN.md` (plan only; approval-gated).
-- [x] Worker tests expanded to 8 (schema generator 5 + auth 3); typecheck and dry-run pass. Phase 4 paths verified locally with `wrangler dev`.
-- [ ] Realtime replacement is documented as polling/SSE using existing read APIs; client migration, functional parity and production cutover remain.
-- [ ] Application integration is not complete: Supabase Auth, Storage, Realtime, RPC, RLS, functions, triggers and PostgreSQL-specific fields still need approved replacements.
-- [ ] No functional parity tests, Hostaway/booking reconciliation, production cutover plan, DNS change or production deployment have been performed.
+- [x] Worker tests expanded to 17 (schema generator 5, auth 3, changes 5, ledger 4); admin helper tests 2; typecheck and dry-run pass.
+- [x] Admin hooks migrated to Worker endpoints with a dual-mode auth adapter: properties, bookings, guests, owners, amenities, experiences, blog posts, inquiries, guest interests, activities, SEO settings, counts, dashboard stats and property ordering.
+- [x] Realtime replacement implemented as cursor polling (`GET /admin/changes` + `startAdminPolling`) with visibility skipping and exponential backoff. Admin components still calling Supabase directly are listed in `docs/database/D1_ADMIN_API.md`.
+- [x] CORS allowlist and cross-origin session cookie (`SameSite=None; Secure`) verified on staging; preflight returns `204` for allowed origins only.
+- [ ] Application integration is not complete: photo managers, accounting store, users/RPC, guest-portal settings and analytics still call Supabase directly.
+- [ ] No browser E2E journeys, Hostaway/booking reconciliation, realtime latency measurement, DNS change or production deployment have been performed.
 
 ## Not yet verified
 
@@ -193,8 +195,8 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | Architecture ADR | ADR-007 accepted for staging | `docs/adr/ADR-001..007.md`, linked from `DECISIONS.md` | ADR-002 approval; separate production cutover approval |
 | Database evaluation | Live inventory done | Read-only Supabase export: 37 public tables, 17,628 rows, 71 policies, 19 functions, 14 triggers; ADR-001/ADR-007 | Backup/PITR verification; storage bytes |
 | D1 staging migration | Data-level parity verified | `worker/`, `docs/database/D1_STAGING.md`; 38/38 counts, 17,633 rows, FK check clean | Auth, storage, realtime, RLS replacement; functional parity |
-| D1 application rewrite | Phase 4 in progress | Phases 1-3 plus experience/blog/amenity/tenant-content write APIs; 8 tests pass | Client migration, realtime polling/SSE, functional parity, cutover |
-| D1 cutover readiness | Plan and rollback drill only | `docs/database/D1_PARITY_VERIFICATION.md`, `D1_ROLLBACK_TEST.md`, `D1_PRODUCTION_CUTOVER_PLAN.md` | Functional parity, reconciliation, approval |
+| D1 application rewrite | Phase 4 in progress | Admin auth adapter, generic row API, counts, bookings/accounting, cursor polling and 17 Worker tests; core admin hooks migrated | Remaining admin components (photo/accounting/users/analytics), browser E2E, cutover |
+| D1 cutover readiness | Plan, rollback drill, parity and reconciliation evidence | `docs/database/D1_PARITY_VERIFICATION.md`, `D1_ROLLBACK_TEST.md`, `D1_RECONCILIATION.md`, `D1_ADMIN_API.md`, `D1_PRODUCTION_CUTOVER_PLAN.md` | Browser E2E, remaining client migration, explicit production approval |
 | CI and staging | CI green, staging pending | `.github/workflows/ci.yml` active; run `46171646831` success (4/4 jobs); first run caught and fixed undeclared dependency | Cloudflare access, real secrets |
 | Public website | Ready for parity audit | Next.js 16 and legacy Vite apps imported into canonical; builds verified | Feature-parity matrix; pre-existing lint errors |
 | Source tooling repairs | Imported | Canonical commit `f98d651` contains all three repairs | None |

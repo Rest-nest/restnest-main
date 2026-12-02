@@ -1,5 +1,17 @@
 import { useState, useEffect } from 'react';
 import { supabase, type Activity } from '../lib/supabase';
+import {
+  createAdminRow,
+  deleteAdminRow,
+  fetchAdminRows,
+  restnestAdminEnabled,
+  updateAdminRow,
+} from '@/lib/restnest-admin';
+import { useAdminChanges } from './useAdminChanges';
+
+function cleanValues(values: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
+}
 
 export function useActivities(entityType?: string, entityId?: string) {
   const [activities, setActivities] = useState<Activity[]>([]);
@@ -10,6 +22,17 @@ export function useActivities(entityType?: string, entityId?: string) {
     try {
       setLoading(true);
       setError(null);
+
+      if (restnestAdminEnabled()) {
+        const page = await fetchAdminRows<Activity>('activities', { limit: 500 });
+        setActivities(page.rows.filter((activity) => {
+          if (entityType && entityId) {
+            return activity.entity_type === entityType && activity.entity_id === entityId;
+          }
+          return entityType ? activity.entity_type === entityType : true;
+        }));
+        return;
+      }
 
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
@@ -44,12 +67,20 @@ export function useActivities(entityType?: string, entityId?: string) {
 
   const createActivity = async (activityData: Omit<Activity, 'id' | 'created_at'>) => {
     try {
+      const payload = {
+        ...activityData,
+        activity_date: activityData.activity_date || new Date().toISOString(),
+      };
+
+      if (restnestAdminEnabled()) {
+        const result = await createAdminRow<Activity>('activities', cleanValues(payload as Record<string, unknown>));
+        await fetchActivities();
+        return result.row ?? result;
+      }
+
       const { data, error } = await supabase
         .from('activities')
-        .insert([{
-          ...activityData,
-          activity_date: activityData.activity_date || new Date().toISOString()
-        }])
+        .insert([payload])
         .select()
         .single();
 
@@ -65,6 +96,12 @@ export function useActivities(entityType?: string, entityId?: string) {
 
   const updateActivity = async (id: string, updates: Partial<Activity>) => {
     try {
+      if (restnestAdminEnabled()) {
+        await updateAdminRow('activities', id, cleanValues(updates as Record<string, unknown>));
+        await fetchActivities();
+        return true;
+      }
+
       const { error } = await supabase
         .from('activities')
         .update(updates)
@@ -82,6 +119,12 @@ export function useActivities(entityType?: string, entityId?: string) {
 
   const deleteActivity = async (id: string) => {
     try {
+      if (restnestAdminEnabled()) {
+        await deleteAdminRow('activities', id);
+        await fetchActivities();
+        return true;
+      }
+
       const { error } = await supabase
         .from('activities')
         .delete()
@@ -106,23 +149,9 @@ export function useActivities(entityType?: string, entityId?: string) {
 
   useEffect(() => {
     fetchActivities();
-
-    // Real-time subscription
-    const channelName = entityType && entityId
-      ? `activities_${entityType}_${entityId}`
-      : 'activities_all';
-
-    const subscription = supabase
-      .channel(channelName)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'activities' }, () => {
-        fetchActivities();
-      })
-      .subscribe();
-
-    return () => {
-      subscription.unsubscribe();
-    };
   }, [entityType, entityId]);
+
+  useAdminChanges(['activities'], fetchActivities);
 
   return {
     activities,

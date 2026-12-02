@@ -1,4 +1,5 @@
 import { createD1Adapter } from './adapter'
+import { changesQuery, parseSince, resolveChangeTables } from './changes.mjs'
 import { ledgerSyncStatements } from './ledger.mjs'
 import { PUBLIC_TABLES } from './tables'
 import {
@@ -31,9 +32,18 @@ interface RouteContext {
   db: ReturnType<typeof createD1Adapter>
 }
 
+function allowedOrigins(env: Env): Set<string> {
+  const values = [env.ALLOWED_ORIGIN, env.ALLOWED_ORIGINS]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .flatMap((value) => value.split(','))
+    .map((value) => value.trim())
+    .filter(Boolean)
+  return new Set(values)
+}
+
 function corsHeaders(request: Request, env: Env): HeadersInit {
   const origin = request.headers.get('Origin')
-  if (!env.ALLOWED_ORIGIN || !origin || origin !== env.ALLOWED_ORIGIN) return {}
+  if (!origin || !allowedOrigins(env).has(origin)) return {}
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
@@ -311,13 +321,29 @@ function normalizeBlogPost(row: Record<string, unknown> | null): Record<string, 
   return result
 }
 
+async function fetchExperienceImages(
+  db: ReturnType<typeof createD1Adapter>,
+  experienceId: unknown,
+): Promise<Record<string, unknown>[]> {
+  return db.all<Record<string, unknown>>(
+    'SELECT * FROM experience_images WHERE experience_id = ? ORDER BY order_index ASC, created_at ASC',
+    [experienceId],
+  )
+}
+
 async function listExperiences(context: RouteContext): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
   const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
+  const include = context.url.searchParams.get('include') || 'images'
   try {
     const rows = await context.db.all<Record<string, unknown>>('SELECT * FROM experiences ORDER BY created_at DESC LIMIT ? OFFSET ?', [limit, offset])
-    return json({ rows: rows.map((row) => normalizeExperience(row)), limit, offset }, 200, headers)
+    const normalized = await Promise.all(rows.map(async (row) => {
+      const experience = normalizeExperience(row) as Record<string, unknown>
+      if (include.includes('images')) experience.experience_images = await fetchExperienceImages(context.db, row.id)
+      return experience
+    }))
+    return json({ rows: normalized, limit, offset }, 200, headers)
   } catch (error) {
     return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
@@ -328,7 +354,9 @@ async function getExperienceBySlug(context: RouteContext, slug: string): Promise
   if (!slug) return json({ error: 'slug_required' }, 400, headers)
   const row = await context.db.first<Record<string, unknown>>('SELECT * FROM experiences WHERE slug = ? LIMIT 1', [slug])
   if (!row) return json({ error: 'not_found' }, 404, headers)
-  return json({ row: normalizeExperience(row) }, 200, headers)
+  const experience = normalizeExperience(row) as Record<string, unknown>
+  experience.experience_images = await fetchExperienceImages(context.db, row.id)
+  return json({ row: experience }, 200, headers)
 }
 
 async function listBlogPosts(context: RouteContext): Promise<Response> {
@@ -926,6 +954,201 @@ async function listBookings(context: RouteContext): Promise<Response> {
   return json({ rows: shaped, total: total?.count ?? 0, limit, offset }, 200, headers)
 }
 
+const ADMIN_TABLES = new Set([
+  'guests', 'owners', 'activities', 'guest_interests', 'inquiries', 'seo_settings',
+  'accounting_owners', 'accounting_houses', 'accounting_bookings', 'accounting_payouts',
+  'locations', 'subscribers', 'owner_properties', 'property_images', 'experience_images',
+  'property_amenities', 'tenant_content', 'tenant_page_content', 'tenants', 'bookings',
+  'properties', 'amenities', 'experiences', 'blog_posts',
+])
+
+const ADMIN_ORDER_COLUMNS = ['created_at', 'updated_at', 'display_order', 'name', 'date', 'id', 'rowid']
+
+interface TableColumn {
+  name: string
+  type: string
+  notnull: number
+  dflt_value: string | null
+  pk: number
+}
+
+async function tableColumns(db: ReturnType<typeof createD1Adapter>, table: string): Promise<TableColumn[]> {
+  return db.all<TableColumn>(`PRAGMA table_info("${table}")`)
+}
+
+function coerceColumnValue(column: TableColumn, value: unknown): unknown {
+  if (value === null || value === undefined) return null
+  const type = (column.type || '').toUpperCase()
+  if (/INT|REAL|FLOA|DOUB|NUM|DEC/.test(type)) {
+    const numeric = typeof value === 'number' ? value : Number(value)
+    return Number.isFinite(numeric) ? numeric : value
+  }
+  if (typeof value === 'object') return JSON.stringify(value)
+  if (typeof value === 'boolean') return value ? 1 : 0
+  return value
+}
+
+function adminTableOrResponse(context: RouteContext, table: string, headers: HeadersInit): Response | null {
+  if (!ADMIN_TABLES.has(table)) return json({ error: 'table_not_allowed' }, 403, headers)
+  return null
+}
+
+async function handleAdminRows(context: RouteContext, table: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const rejected = adminTableOrResponse(context, table, headers)
+  if (rejected) return rejected
+  const limit = boundedInt(context.url.searchParams.get('limit'), 100, 1, 500)
+  const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
+  try {
+    const columns = await tableColumns(context.db, table)
+    const names = new Set(columns.map((column) => column.name))
+    const requestedOrder = context.url.searchParams.get('order')
+    const order = [requestedOrder, ...ADMIN_ORDER_COLUMNS].find((candidate) => candidate && names.has(candidate)) ?? 'rowid'
+    const direction = context.url.searchParams.get('direction') === 'asc' ? 'ASC' : 'DESC'
+    const rows = await context.db.all<Record<string, unknown>>(
+      `SELECT * FROM "${table}" ORDER BY "${order}" ${direction} LIMIT ? OFFSET ?`,
+      [limit, offset],
+    )
+    const total = await context.db.first<{ count: number }>(`SELECT COUNT(*) AS count FROM "${table}"`)
+    return json({ table, rows, total: total?.count ?? 0, limit, offset }, 200, headers)
+  } catch (error) {
+    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  }
+}
+
+async function handleAdminCreateRow(context: RouteContext, table: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const rejected = adminTableOrResponse(context, table, headers)
+  if (rejected) return rejected
+  let body: Record<string, unknown>
+  try { body = await readJson(context.request) } catch { return json({ error: 'invalid_json' }, 400, headers) }
+  try {
+    const columns = await tableColumns(context.db, table)
+    const byName = new Map(columns.map((column) => [column.name, column]))
+    const now = nowIso()
+    const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : crypto.randomUUID()
+    const insert: Record<string, unknown> = {}
+    if (byName.has('id')) insert.id = id
+    if (byName.has('created_at')) insert.created_at = now
+    if (byName.has('updated_at')) insert.updated_at = now
+    for (const [name, value] of Object.entries(body)) {
+      if (name === 'id' || name === 'created_at' || name === 'updated_at') continue
+      const column = byName.get(name)
+      if (!column) continue
+      insert[name] = coerceColumnValue(column, value)
+    }
+    const names = Object.keys(insert)
+    if (names.length === 0) return json({ error: 'no_fields_provided' }, 400, headers)
+    await context.db.run(
+      `INSERT INTO "${table}" (${names.map((name) => `"${name}"`).join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
+      names.map((name) => insert[name]),
+    )
+    const row = byName.has('id')
+      ? await context.db.first<Record<string, unknown>>(`SELECT * FROM "${table}" WHERE id = ?`, [id])
+      : null
+    return json({ ok: true, id, row }, 201, headers)
+  } catch (error) {
+    return json({ error: 'write_failed', message: error instanceof Error ? error.message : String(error) }, 400, headers)
+  }
+}
+
+async function handleAdminUpdateRow(context: RouteContext, table: string, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const rejected = adminTableOrResponse(context, table, headers)
+  if (rejected) return rejected
+  let body: Record<string, unknown>
+  try { body = await readJson(context.request) } catch { return json({ error: 'invalid_json' }, 400, headers) }
+  try {
+    const columns = await tableColumns(context.db, table)
+    const byName = new Map(columns.map((column) => [column.name, column]))
+    const updates: Record<string, unknown> = {}
+    for (const [name, value] of Object.entries(body)) {
+      if (name === 'id' || name === 'created_at') continue
+      const column = byName.get(name)
+      if (!column) continue
+      updates[name] = coerceColumnValue(column, value)
+    }
+    if (byName.has('updated_at') && updates.updated_at === undefined) updates.updated_at = nowIso()
+    const names = Object.keys(updates)
+    if (names.length === 0) return json({ error: 'no_fields_provided' }, 400, headers)
+    await context.db.run(
+      `UPDATE "${table}" SET ${names.map((name) => `"${name}" = ?`).join(', ')} WHERE id = ?`,
+      [...names.map((name) => updates[name]), id],
+    )
+    const row = await context.db.first<Record<string, unknown>>(`SELECT * FROM "${table}" WHERE id = ?`, [id])
+    return json({ ok: true, id, row }, 200, headers)
+  } catch (error) {
+    return json({ error: 'write_failed', message: error instanceof Error ? error.message : String(error) }, 400, headers)
+  }
+}
+
+async function handleAdminDeleteRow(context: RouteContext, table: string, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const rejected = adminTableOrResponse(context, table, headers)
+  if (rejected) return rejected
+  try {
+    await context.db.run(`DELETE FROM "${table}" WHERE id = ?`, [id])
+    return json({ ok: true, id }, 200, headers)
+  } catch (error) {
+    return json({ error: 'write_failed', message: error instanceof Error ? error.message : String(error) }, 400, headers)
+  }
+}
+
+async function handleAdminCounts(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  try {
+    const [properties, owners, guests, bookings] = await Promise.all([
+      context.db.first<{ count: number }>('SELECT COUNT(*) AS count FROM properties'),
+      context.db.first<{ count: number }>('SELECT COUNT(*) AS count FROM owners'),
+      context.db.first<{ count: number }>('SELECT COUNT(*) AS count FROM guests'),
+      context.db.first<{ count: number }>('SELECT COUNT(*) AS count FROM bookings'),
+    ])
+    return json({
+      properties: properties?.count ?? 0,
+      owners: owners?.count ?? 0,
+      guests: guests?.count ?? 0,
+      bookings: bookings?.count ?? 0,
+    }, 200, headers)
+  } catch (error) {
+    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  }
+}
+
+async function handleChanges(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const since = parseSince(context.url.searchParams.get('since'), new Date())
+  if (!since) return json({ error: 'invalid_since' }, 400, headers)
+  const tables = resolveChangeTables(context.url.searchParams.get('tables'))
+  const limit = boundedInt(context.url.searchParams.get('limit'), 200, 1, 500)
+  const changes: Record<string, unknown[]> = {}
+  const counts: Record<string, number> = {}
+  const errors: Record<string, string> = {}
+  for (const table of tables) {
+    const query = changesQuery(table, since, limit)
+    if (!query) continue
+    try {
+      const rows = await context.db.all<Record<string, unknown>>(query.sql, query.params)
+      changes[table] = rows
+      counts[table] = rows.length
+    } catch (error) {
+      errors[table] = error instanceof Error ? error.message : String(error)
+    }
+  }
+  return json({ now: nowIso(), since, tables, changes, counts, errors }, 200, headers)
+}
+
 async function sha256Buffer(buffer: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', buffer)
   return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -1066,7 +1289,7 @@ async function handleReconcile(context: RouteContext): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const headers = corsHeaders(request, env)
-    if (request.method === 'OPTIONS') return json({ ok: true }, 204, headers)
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
     if (!env.DB) return json({ error: 'd1_binding_missing' }, 503, headers)
 
     const db = createD1Adapter(env.DB)
@@ -1123,6 +1346,16 @@ export default {
 
       if (url.pathname === '/admin/storage/migrate' && request.method === 'POST') return await handleStorageMigrate(context)
       if (url.pathname === '/admin/reconcile' && request.method === 'GET') return await handleReconcile(context)
+      if (url.pathname === '/admin/changes' && request.method === 'GET') return await handleChanges(context)
+      if (url.pathname === '/admin/counts' && request.method === 'GET') return await handleAdminCounts(context)
+      if (url.pathname.startsWith('/admin/rows/')) {
+        const rest = decodeURIComponent(url.pathname.replace('/admin/rows/', ''))
+        const [table, id] = rest.split('/')
+        if (request.method === 'GET' && !id) return await handleAdminRows(context, table)
+        if (request.method === 'POST' && !id) return await handleAdminCreateRow(context, table)
+        if (request.method === 'PATCH' && id) return await handleAdminUpdateRow(context, table, id)
+        if (request.method === 'DELETE' && id) return await handleAdminDeleteRow(context, table, id)
+      }
 
       if (url.pathname === '/admin/bookings' && request.method === 'GET') return await listBookings(context)
 
