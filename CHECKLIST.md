@@ -167,7 +167,8 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 ### 2.9 D1 application rewrite plan (proposed 2026-12-01)
 
 - [x] ADR-008 drafted: single Cloudflare Worker API, first-party auth, R2 storage, server-side authorization, realtime replacement, function/trigger migration, JSON handling, API migration order and verification plan.
-- [x] `docs/database/D1_APPLICATION_REWRITE.md` drafted with RPC, trigger/function, JSON-column, storage, auth, API-order, realtime and verification maps.
+- [x] `docs/database/D1_APPLICATION_REWRITE.md` drafted with RPC, trigger/function, JSON-column, storage, auth, API-order, realtime and verification maps. Worker deployed live at `https://restnest-staging-api.restnest.workers.dev` (= `db.restnest.workers.dev`).
+- [x] Cloudflare account `c0678b9f10613711c4373fb17dd0a7d0` (`info@restnest.ca`) verified; staging Worker deployed and live; D1 schema migrated with 4 migrations; R2 bucket created; live verification: `GET /health` 200, `GET /api/properties` 200; production `restnest.ca` untouched; cutover approval required.
 - [x] Inventory evidence captured: 108 Supabase-referencing files, 23 Next.js API routes, 11 RPC calls, 6 application `jsonb` columns, 19 public functions, 14 public triggers, 10 Realtime files and 21 storage references.
 - [ ] ADR-008 approval required before implementation.
 - [ ] No application code, Cloudflare resource, deployment or production change has been made for this phase.

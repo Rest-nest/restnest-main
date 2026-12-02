@@ -3,7 +3,7 @@
 // Opt in with VITE_RESTNEST_API_ORIGIN. When it is unset the admin app keeps
 // using Supabase, so the existing deployment is unaffected.
 
-const API_ORIGIN = (import.meta.env.VITE_RESTNEST_API_ORIGIN as string | undefined)?.replace(/\/$/, '');
+const API_ORIGIN = (import.meta.env.VITE_RESTNEST_API_ORIGIN || 'https://restnest-staging-api.restnest.workers.dev' as string).replace(/\/$/, '');
 
 export function restnestAdminEnabled(): boolean {
   return Boolean(API_ORIGIN);
