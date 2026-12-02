@@ -4,12 +4,12 @@ import { hostawayFlag, hostawayMoneyCents as moneyCents, readCheckoutAddOns, sel
 import { CheckoutError, type CheckoutAddOnSelection, type MockProperty, type Quote, type QuoteComponent, type QuoteComponentKind, type Selection } from './domain'
 import { decodeHostawayCharges, type HostawayCharge } from './financials'
 
-async function read(path: string, calculation?: Record<string, unknown>) {
+async function read(path: string, body?: Record<string, unknown>, method = body ? 'POST' : 'GET') {
   const token = await hostawayAccessToken()
   const response = await fetch(`https://api.hostaway.com/v1/${path}`, {
-    method: calculation ? 'POST' : 'GET', cache: 'no-store', signal: AbortSignal.timeout(15000),
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(calculation ? { 'Content-Type': 'application/json' } : {}) },
-    ...(calculation ? { body: JSON.stringify(calculation) } : {}),
+    method, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
   })
   if (!response.ok) throw new Error('Hostaway read unavailable')
   const data = await response.json()
@@ -160,12 +160,36 @@ export async function attachHostawayCheckoutCard(reservationId: number, paymentM
   return read(`paymentCards/${reservationId}/addPaymentMethodId`, { paymentMethodId })
 }
 
+const normalizeCheckoutId = (value: unknown) => typeof value === 'string' && /^[1-9]\d{0,11}$/.test(value) ? Number(value) : value
+
 export async function readHostawayCheckoutReservation(reservationId: number) {
-  return read(`reservations/${reservationId}?includePayments=1`)
+  const reservation = await read(`reservations/${reservationId}?includePayments=1`)
+  return reservation && { ...reservation, id: normalizeCheckoutId(reservation.id), listingMapId: normalizeCheckoutId(reservation.listingMapId) }
 }
 
 export async function readHostawayCheckoutCharges(reservationId: number) {
-  return read(`guestPayments/charges?reservationId=${reservationId}&limit=100`)
+  const charges = await read(`guestPayments/charges?reservationIds=${reservationId}&limit=500`)
+  return Array.isArray(charges) ? charges.map(charge => charge && {
+    ...charge, id: normalizeCheckoutId(charge.id), reservationId: normalizeCheckoutId(charge.reservationId),
+  }) : charges
+}
+
+export async function confirmHostawayTransferInquiry(reservationId: number) {
+  return read(`reservations/${reservationId}`, { status: 'new' }, 'PUT')
+}
+
+export async function cancelHostawayTransferInquiry(reservationId: number) {
+  return read(`reservations/${reservationId}/statuses/cancelled`, { cancelledBy: 'host' }, 'PUT')
+}
+
+export async function recordHostawayTransferReceipt(reservationId: number, dueCents: number) {
+  return read(`guestPayments/charges/${reservationId}`, {
+    title: `RestNest e-transfer HA-${reservationId}`,
+    amount: dueCents / 100,
+    paymentMethod: 'bank_transfer',
+    status: 'paid',
+    scheduledDate: new Date().toISOString().slice(0, 19).replace('T', ' '),
+  })
 }
 
 /** Call only after verifying the guest owns this reservation. Fake simulation IDs are rejected. */

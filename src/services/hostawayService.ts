@@ -74,5 +74,18 @@ export async function getListingDetails(listingId: number): Promise<HostawayList
   return listings.find(listing => listing.id === listingId) ?? null
 }
 
+export async function hostawayTransferRequest<T>(reservationId: string, resolution?: { action: 'received' | 'cancelled'; dueCents: number }, signal?: AbortSignal): Promise<T> {
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session?.access_token) throw new Error('Please sign in as an administrator.')
+  const response = await fetch(`${guestApiOrigin()}/api/admin/hostaway/etransfer?reservation=${encodeURIComponent(reservationId)}`, {
+    method: resolution ? 'POST' : 'GET', signal, cache: 'no-store',
+    headers: { Authorization: `Bearer ${session.access_token}`, ...(resolution ? { 'Content-Type': 'application/json' } : {}) },
+    ...(resolution ? { body: JSON.stringify(resolution) } : {}),
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok || !result) throw new Error(result?.error || 'The Hostaway transfer service is unavailable.')
+  return result
+}
+
 // Kept for compatibility with existing callers. Tokens are no longer cached in the browser.
 export function clearTokenCache() {}

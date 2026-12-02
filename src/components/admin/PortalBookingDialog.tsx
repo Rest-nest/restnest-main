@@ -59,7 +59,7 @@ export function PortalBookingDialog({ booking, preview, transferPending, onClose
       {error ? <p role="alert" className="mt-4 text-sm text-red-700">{error}</p> : null}
       {transferPending ? <div className="mt-6 flex flex-wrap gap-3">
         <button type="button" disabled={busy} className="rounded-lg bg-[#344054] px-5 py-3 text-sm font-semibold text-white" onClick={() => onRequestTransferResolution('received')}>Confirm e-transfer</button>
-        <button type="button" disabled={busy} className="rounded-lg border border-gray-300 px-4 py-3 text-sm" onClick={() => onRequestTransferResolution('cancelled')}>Cancel transfer</button>
+        {booking.status === 'tentative' && <button type="button" disabled={busy} className="rounded-lg border border-gray-300 px-4 py-3 text-sm" onClick={() => onRequestTransferResolution('cancelled')}>Cancel transfer</button>}
       </div> : <footer className="mt-6 flex justify-end gap-3"><button type="button" disabled={busy} onClick={onClose} className="rounded-lg border border-gray-300 px-4 py-3 text-sm">Cancel</button><button disabled={busy} className="rounded-lg bg-[#344054] px-5 py-3 text-sm font-semibold text-white">{busy ? 'Saving…' : 'Save booking'}</button></footer>}
     </form>
   </dialog>;

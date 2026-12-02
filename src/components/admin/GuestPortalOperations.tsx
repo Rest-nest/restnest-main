@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useBookings } from '../../hooks/useBookings';
+import { hostawayTransferRequest } from '../../services/hostawayService';
 import { demoBookings, demoOffers, type PortalRequest } from '../../../restnest-nextjs/src/lib/guest-portal/catalog';
 import styles from './GuestPortalOperations.module.css';
 import { GuestPortalSettings } from './GuestPortalSettings';
@@ -49,13 +50,16 @@ function TransferConfirmation({ action, pending, onClose, onConfirm }: {
   action: TransferAction;
   pending: boolean;
   onClose: () => void;
-  onConfirm: () => Promise<void>;
+  onConfirm: (dueCents: number) => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState('');
+  const [liveDueCents, setLiveDueCents] = useState<number | null>(null);
   const { booking, resolution } = action;
   const receiving = resolution === 'received';
+  const liveId = hostawayTransferId(booking);
+  const dueCents = liveId ? liveDueCents : Math.round((booking.deposit || booking.total) * 100);
 
   useEffect(() => {
     const element = dialog.current;
@@ -64,13 +68,25 @@ function TransferConfirmation({ action, pending, onClose, onConfirm }: {
     return () => { element?.close(); };
   }, []);
 
+  useEffect(() => {
+    if (!liveId) return;
+    const controller = new AbortController();
+    hostawayTransferRequest<{ dueCents: number }>(liveId, undefined, controller.signal)
+      .then(({ dueCents }) => {
+        if (!Number.isSafeInteger(dueCents) || dueCents < 1) throw new Error('The transfer amount could not be verified.');
+        if (!controller.signal.aborted) setLiveDueCents(dueCents);
+      })
+      .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'The transfer could not be loaded.'); });
+    return () => controller.abort();
+  }, [liveId]);
+
   async function confirm() {
-    if (pending) return;
+    if (pending || dueCents === null) return;
     setError('');
     try {
-      await onConfirm();
-    } catch {
-      setError('Could not update the e-transfer. Check the booking before retrying.');
+      await onConfirm(dueCents);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not update the e-transfer. Check the booking before retrying.');
     }
   }
 
@@ -85,18 +101,20 @@ function TransferConfirmation({ action, pending, onClose, onConfirm }: {
       {receiving ? 'Confirm e-transfer' : 'Cancel e-transfer'}
     </h2>
     <p id="transfer-confirmation-description" className="mt-2 text-sm leading-6 text-gray-600">
-      {receiving
-        ? 'This marks the payment as received and confirms the staging booking.'
-        : 'This cancels the pending e-transfer and its staging booking.'}
+      {liveId
+        ? receiving ? 'Confirm only after this amount has arrived in your bank account. RestNest records the receipt and confirms the booking in Hostaway.'
+          : 'This cancels the unpaid request in Hostaway.'
+        : receiving ? 'This marks the payment as received and confirms the staging booking.'
+          : 'This cancels the pending e-transfer and its staging booking.'}
     </p>
     <dl className="my-5 space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm">
       <div className="flex flex-wrap justify-between gap-x-4"><dt className="text-gray-600">Booking</dt><dd className="font-medium">#{booking.number}</dd></div>
-      <div className="flex flex-wrap justify-between gap-x-4"><dt className="text-gray-600">Transfer amount</dt><dd className="font-medium tabular-nums">{money(booking.deposit || booking.total, booking.currency)} {booking.currency}</dd></div>
+      <div className="flex flex-wrap justify-between gap-x-4"><dt className="text-gray-600">Transfer amount</dt><dd className="font-medium tabular-nums">{dueCents === null ? error ? 'Unavailable' : 'Loading…' : `${money(dueCents / 100, booking.currency)} ${booking.currency}`}</dd></div>
     </dl>
-    {error ? <p role="alert" className="mb-4 text-sm text-red-700">{error}</p> : null}
+    {error ? <p role="alert" className="mb-4 text-sm text-red-700">{error}{liveId && <> <a className="underline" href={`https://dashboard.hostaway.com/reservations/${liveId}`} target="_blank" rel="noopener noreferrer">Open in Hostaway</a></>}</p> : null}
     <footer className="flex flex-wrap justify-end gap-2">
       <button ref={cancelButton} type="button" disabled={pending} className={secondary} onClick={onClose}>Go back</button>
-      <button type="button" disabled={pending} className={`rounded-lg ${styles.confirmTransfer}`} onClick={() => void confirm()}>
+      <button type="button" disabled={pending || dueCents === null} className={`rounded-lg ${styles.confirmTransfer}`} onClick={() => void confirm()}>
         {pending ? 'Saving…' : receiving ? 'Confirm receipt' : 'Cancel transfer'}
       </button>
     </footer>
@@ -111,6 +129,11 @@ function isPendingStagingTransfer(booking: PortalBookingRow) {
 function hostawayTransferId(booking: PortalBookingRow) {
   if (booking.platform === 'restnest_staging' || booking.paymentMethod !== 'etransfer') return null;
   return /^HA-([1-9]\d*)$/.exec(booking.number)?.[1] ?? null;
+}
+
+function isPendingTransfer(booking: PortalBookingRow) {
+  return isPendingStagingTransfer(booking)
+    || (Boolean(hostawayTransferId(booking)) && booking.payment === 'pending' && ['tentative', 'confirmed'].includes(booking.status));
 }
 
 const additionalPreviewBookings: PortalBookingRow[] = [
@@ -191,24 +214,29 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     page === 1 || page === guestPageCount || Math.abs(page - currentGuestPage) <= 1,
   );
   const selectedGuest = selectedGuestId ? guestGroups.get(selectedGuestId) : null;
-  async function resolveTransfer(booking: PortalBookingRow, resolution: TransferResolution) {
-    if (demo || resolvingTransferId || !isPendingStagingTransfer(booking)) {
+  async function resolveTransfer(booking: PortalBookingRow, resolution: TransferResolution, dueCents: number) {
+    if (demo || resolvingTransferId || !isPendingTransfer(booking)) {
       throw new Error('This e-transfer cannot be updated right now.');
     }
     setResolvingTransferId(booking.id);
     setError('');
     setNotice('');
     try {
-      const { error } = await supabase.rpc('resolve_staging_etransfer', {
-        target_booking: booking.id, resolution,
-      });
-      if (error) throw error;
+      const liveId = hostawayTransferId(booking);
+      if (liveId) {
+        await hostawayTransferRequest(liveId, { action: resolution, dueCents });
+      } else {
+        const { error } = await supabase.rpc('resolve_staging_etransfer', {
+          target_booking: booking.id, resolution,
+        });
+        if (error) throw new Error('Could not update the staging e-transfer. Check the booking before retrying.');
+      }
       await refetch();
       setTransferAction(null);
       setSelectedBooking(current => current?.id === booking.id ? null : current);
       setNotice(resolution === 'received'
-        ? `Staging e-transfer confirmed for #${booking.number}.`
-        : `Staging e-transfer cancelled for #${booking.number}.`);
+        ? `E-transfer confirmed for #${booking.number}.`
+        : `E-transfer cancelled for #${booking.number}.`);
     } finally {
       setResolvingTransferId(null);
     }
@@ -224,8 +252,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   const statusOf = (row: typeof rows[number]) => row.status === 'cancelled' || row.status === 'lost' ? 'cancelled' : row.status === 'tentative' ? 'tentative' : row.end <= today ? 'past' : row.start > today ? 'upcoming' : 'in-house';
   const bookingSearch = search.trim().toLowerCase();
   const matchingBookings = rows.filter(row => `${row.guest} ${row.home} ${row.number}`.toLowerCase().includes(bookingSearch));
-  const awaitingConfirmation = demo ? [] : matchingBookings.filter(row => isPendingStagingTransfer(row)
-    || (hostawayTransferId(row) && row.payment === 'pending' && ['tentative', 'confirmed'].includes(row.status)));
+  const awaitingConfirmation = demo ? [] : matchingBookings.filter(isPendingTransfer);
   const awaitingConfirmationSelected = filter === 'awaiting-confirmation';
   const visible = awaitingConfirmationSelected
     ? awaitingConfirmation
@@ -370,7 +397,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
           </thead>
           <tbody>
             {displayedBookings.map(row => {
-              const pendingTransfer = isPendingStagingTransfer(row);
+              const pendingTransfer = isPendingTransfer(row);
               const transferId = hostawayTransferId(row);
               return <tr className="border-b" key={row.id}>
                 <td>
@@ -383,8 +410,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
                   <div className={styles.bookingPayment}>
                     <strong>{money(row.total, row.currency)}</strong>
                     <span className={styles.paymentBadge} data-status={row.payment}>
-                      {pendingTransfer || (transferId && row.payment === 'pending' && ['tentative', 'confirmed'].includes(row.status))
-                        ? 'E-transfer pending' : paymentLabels[row.payment]}
+                      {pendingTransfer ? 'E-transfer pending' : paymentLabels[row.payment]}
                     </span>
                   </div>
                 </td>
@@ -474,7 +500,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
       key={selectedBooking.id}
       booking={selectedBooking}
       preview={demo}
-      transferPending={!demo && isPendingStagingTransfer(selectedBooking)}
+      transferPending={!demo && isPendingTransfer(selectedBooking)}
       onClose={() => setSelectedBooking(null)}
       onSave={saveSelectedBooking}
       onRequestTransferResolution={resolution => setTransferAction({ booking: selectedBooking, resolution })}
@@ -483,7 +509,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
       action={transferAction}
       pending={resolvingTransferId !== null}
       onClose={() => setTransferAction(null)}
-      onConfirm={() => resolveTransfer(transferAction.booking, transferAction.resolution)}
+      onConfirm={dueCents => resolveTransfer(transferAction.booking, transferAction.resolution, dueCents)}
     /> : null}
   </div>;
 }
