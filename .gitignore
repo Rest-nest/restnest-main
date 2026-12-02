@@ -16,7 +16,6 @@ dist-ssr
 *.zip
 tsconfig.app.tsbuildinfo
 .vercel
-.wrangler/
 
 # Editor directories and files
 .vscode/*

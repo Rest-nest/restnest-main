@@ -8,6 +8,16 @@ export interface PriceBreakdown {
   currency: string
   nights: number
   pricePerNight: number
+  components: PriceBreakdownComponent[]
+}
+
+export type PriceComponentKind = 'accommodation' | 'cleaning' | 'tax' | 'fee' | 'discount' | 'other'
+
+export interface PriceBreakdownComponent {
+  title: string
+  amount: number
+  kind: PriceComponentKind
+  name?: string
 }
 
 export interface CalendarDay {
@@ -15,6 +25,9 @@ export interface CalendarDay {
   isAvailable: boolean
   price: number
   minimumStay: number
+  maximumStay?: number
+  closedOnArrival?: boolean
+  closedOnDeparture?: boolean
 }
 
 export interface HostawayBookingRequest {
@@ -46,15 +59,27 @@ interface CalendarApiDay {
   date: string
   isAvailable: number
   minimumStay: number
+  maximumStay?: number
+  closedOnArrival?: boolean | number | null
+  closedOnDeparture?: boolean | number | null
   price?: number
 }
 
 interface PriceComponent {
+  type?: string
   name?: string
   title?: string
-  value?: number
-  total?: number
+  value?: number | string
+  total?: number | string
   isTax?: boolean
+  isIncludedInTotalPrice?: boolean | number | string
+}
+
+interface PriceDetailsResult {
+  totalPrice?: number | string
+  components?: PriceComponent[]
+  extraComponents?: PriceComponent[]
+  selectedComponents?: PriceComponent[]
 }
 
 interface ReservationResult {
@@ -74,28 +99,80 @@ export const getPriceCalculation = async (
   listingId: number,
   startDate: string,
   endDate: string,
-  numberOfGuests = 1,
-  fallbackPricePerNight = 0
+  numberOfGuests = 1
 ): Promise<PriceBreakdown> => {
   const start = new Date(startDate)
   const end = new Date(endDate)
   const nights = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))
-  const fallbackBasePrice = nights * fallbackPricePerNight
+  if (!Number.isSafeInteger(listingId) || listingId < 1 || nights < 1) {
+    throw new Error('Invalid stay details')
+  }
 
-  // Match the React app behavior:
-  // Hostaway's reservationPrice endpoint is not reliable for this setup,
-  // so we use the property's nightly rate as the pricing source.
-  void listingId
-  void numberOfGuests
+  const response = await fetch(`/api/hostaway/v1/listings/${listingId}/calendar/priceDetails`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ startingDate: startDate, endingDate: endDate, numberOfGuests, version: 2 }),
+  })
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { error?: string } | null
+    throw new Error(payload?.error || 'Hostaway pricing is unavailable')
+  }
+
+  const data = await response.json() as HostawayApiResponse<PriceDetailsResult>
+  const result = data.result || {}
+  const totalPrice = Number(result.totalPrice)
+  if (!Number.isFinite(totalPrice) || totalPrice <= 0) {
+    throw new Error('Hostaway did not return a valid price for this stay')
+  }
+
+  const classify = (component: PriceComponent): PriceComponentKind => {
+    const label = `${component.type || ''} ${component.name || ''} ${component.title || ''}`.toLowerCase()
+    if (component.isTax || /\b(tax|vat|gst|hst|pst)\b/.test(label)) return 'tax'
+    if (/clean/.test(label)) return 'cleaning'
+    if (/discount|coupon|promotion|credit/.test(label)) return 'discount'
+    if (/accommodation|base|night|stay|rent/.test(label)) return 'accommodation'
+    if (/fee|charge|service|resort|management|linen|pet/.test(label)) return 'fee'
+    return 'other'
+  }
+  const included = (value: PriceComponent['isIncludedInTotalPrice']) => {
+    if (value === false || value === 0) return false
+    if (typeof value === 'string' && ['0', 'false'].includes(value.trim().toLowerCase())) return false
+    return true
+  }
+  // `components` is Hostaway's authoritative breakdown of `totalPrice`.
+  // The other collections describe optional extras and are not part of this
+  // checkout unless the guest explicitly selects them in a future flow.
+  const rawComponents = result.components || []
+  const components: PriceBreakdownComponent[] = rawComponents.flatMap((component) => {
+    if (!included(component.isIncludedInTotalPrice)) return []
+    const amount = Number(component.total ?? component.value)
+    if (!Number.isFinite(amount) || amount === 0) return []
+    return [{
+      title: component.title?.trim() || component.name?.trim() || component.type?.trim() || 'Price adjustment',
+      name: component.name,
+      amount,
+      kind: classify(component),
+    }]
+  })
+  const componentSum = components.reduce((sum, component) => sum + component.amount, 0)
+  if (Math.abs(componentSum - totalPrice) >= 0.005) {
+    components.push({ title: 'Hostaway price adjustment', amount: totalPrice - componentSum, kind: 'other' })
+  }
+
+  const sumKind = (kind: PriceComponentKind) => components
+    .filter((component) => component.kind === kind)
+    .reduce((sum, component) => sum + component.amount, 0)
+  const basePrice = sumKind('accommodation')
 
   return {
-    basePrice: fallbackBasePrice,
-    cleaningFee: 0,
-    taxAmount: 0,
-    totalPrice: fallbackBasePrice,
+    basePrice,
+    cleaningFee: sumKind('cleaning'),
+    taxAmount: sumKind('tax'),
+    totalPrice,
     currency: 'CAD',
     nights,
-    pricePerNight: fallbackPricePerNight,
+    pricePerNight: basePrice / nights,
+    components,
   }
 }
 
@@ -127,6 +204,9 @@ export const getCalendar = async (
     isAvailable: day.isAvailable === 1,
     price: day.price || defaultPrice,
     minimumStay: day.minimumStay || 1,
+    maximumStay: day.maximumStay,
+    closedOnArrival: day.closedOnArrival === 1 || day.closedOnArrival === true,
+    closedOnDeparture: day.closedOnDeparture === 1 || day.closedOnDeparture === true,
   }))
 }
 

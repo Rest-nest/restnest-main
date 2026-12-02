@@ -216,6 +216,10 @@ export function BookingsManager() {
   };
 
   const handleDelete = async (booking: any) => {
+    if (booking.managed_by_hostaway) {
+      toast.info('This booking is managed in Hostaway. Update or cancel it there; RestNest will synchronize the change.');
+      return;
+    }
     if (!window.confirm(`Are you sure you want to delete this booking? This action cannot be undone.`)) {
       return;
     }
@@ -235,6 +239,10 @@ export function BookingsManager() {
         booking={viewingBooking}
         onClose={() => setViewingBooking(null)}
         onEdit={() => {
+          if (viewingBooking.managed_by_hostaway) {
+            toast.info('This booking is managed in Hostaway. Edit it there and RestNest will synchronize the change.');
+            return;
+          }
           setSelectedBooking(viewingBooking);
           setViewingBooking(null);
           setShowForm(true);
@@ -471,8 +479,12 @@ export function BookingsManager() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={() => { setSelectedBooking(booking); setShowForm(true); }}
-                              title="Edit"
+                              onClick={() => {
+                                if (booking.managed_by_hostaway) { toast.info('This booking is managed in Hostaway.'); return; }
+                                setSelectedBooking(booking); setShowForm(true);
+                              }}
+                              title={booking.managed_by_hostaway ? 'Managed in Hostaway' : 'Edit'}
+                              disabled={booking.managed_by_hostaway}
                             >
                               <Edit className="h-4 w-4" />
                             </Button>
@@ -480,7 +492,8 @@ export function BookingsManager() {
                               variant="ghost"
                               size="sm"
                               onClick={() => handleDelete(booking)}
-                              title="Delete"
+                              title={booking.managed_by_hostaway ? 'Managed in Hostaway' : 'Delete'}
+                              disabled={booking.managed_by_hostaway}
                               className="text-red-600 hover:text-red-700 hover:bg-red-50"
                             >
                               <Trash2 className="h-4 w-4" />

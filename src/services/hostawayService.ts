@@ -1,118 +1,91 @@
-// Hostaway API Service for Admin Panel
+import { supabase } from '@/lib/supabase'
 
 export interface HostawayListing {
-  id: number;
-  name: string;
-  address: string;
-  city: string;
-  state: string;
-  countryCode: string;
-  zipcode: string;
-  bedrooms: number;
-  bathrooms: number;
-  maxGuests: number;
-  propertyTypeId: number;
+  id: number
+  name: string
+  address: string | null
+  city: string | null
+  state: string | null
+  countryCode: string | null
+  zipcode: string | null
+  bedrooms: number | null
+  bathrooms: number | null
+  maxGuests: number | null
+  propertyTypeId: number | null
+  status: string | null
 }
 
-interface TokenResponse {
-  access_token: string;
-  token_type: string;
-  expires_in: number;
+interface ListingsResponse {
+  listings?: HostawayListing[]
+  error?: string
 }
 
-interface HostawayApiResponse<T> {
-  status: string;
-  result: T;
+function guestApiOrigin() {
+  if (
+    typeof window !== 'undefined'
+    && window.location.hostname === 'admin-staging.95.217.57.161.sslip.io'
+  ) {
+    return '/guest-api'
+  }
+
+  const configured = import.meta.env.VITE_GUEST_PORTAL_API_ORIGIN?.trim().replace(/\/$/, '')
+  if (configured) return configured
+
+  if (typeof window !== 'undefined') {
+    if (['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+      return 'http://localhost:3000'
+    }
+  }
+
+  return 'https://restnest.ca'
 }
 
-// Token cache
-let cachedToken: string | null = null;
-let tokenExpiry: number = 0;
-
-export const getAccessToken = async (): Promise<string> => {
-  // Return cached token if still valid (with 5-minute buffer)
-  if (cachedToken && Date.now() < tokenExpiry - 300000) {
-    return cachedToken;
+/**
+ * Loads Hostaway listings through the authenticated Guest server endpoint.
+ * Hostaway credentials never enter the Admin browser bundle.
+ */
+export async function getListings(): Promise<HostawayListing[]> {
+  const { data: { session }, error: sessionError } = await supabase.auth.getSession()
+  if (sessionError || !session?.access_token) {
+    throw new Error('Please sign in as an administrator to load Hostaway listings.')
   }
 
-  const clientId = import.meta.env.VITE_HOSTAWAY_CLIENT_ID;
-  const clientSecret = import.meta.env.VITE_HOSTAWAY_CLIENT_SECRET;
-
-  if (!clientId || !clientSecret) {
-    throw new Error('Hostaway API credentials not configured. Please add VITE_HOSTAWAY_CLIENT_ID and VITE_HOSTAWAY_CLIENT_SECRET to your .env file.');
+  let response: Response
+  try {
+    response = await fetch(`${guestApiOrigin()}/api/admin/hostaway/listings`, {
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Error('Unable to reach the secure Hostaway service. Please refresh and try again.')
   }
-
-  const response = await fetch('/api/hostaway/v1/accessTokens', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'Cache-Control': 'no-cache',
-    },
-    body: new URLSearchParams({
-      grant_type: 'client_credentials',
-      client_id: clientId,
-      client_secret: clientSecret,
-      scope: 'general',
-    }),
-  });
-
+  const payload = await response.json().catch(() => ({})) as ListingsResponse
   if (!response.ok) {
-    const errorText = await response.text();
-    console.error('Hostaway auth error:', errorText);
-    throw new Error('Failed to get Hostaway access token. Please check your API credentials.');
+    throw new Error(payload.error || 'Failed to load Hostaway listings.')
   }
 
-  const data: TokenResponse = await response.json();
-  cachedToken = data.access_token;
-  tokenExpiry = Date.now() + (data.expires_in * 1000);
+  return Array.isArray(payload.listings) ? payload.listings : []
+}
 
-  return cachedToken;
-};
+export async function getListingDetails(listingId: number): Promise<HostawayListing | null> {
+  const listings = await getListings()
+  return listings.find(listing => listing.id === listingId) ?? null
+}
 
-export const getListings = async (): Promise<HostawayListing[]> => {
-  const token = await getAccessToken();
+export async function hostawayTransferRequest<T>(reservationId: string, resolution?: { action: 'received' | 'cancelled'; dueCents: number }, signal?: AbortSignal): Promise<T> {
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session?.access_token) throw new Error('Please sign in as an administrator.')
+  const response = await fetch(`${guestApiOrigin()}/api/admin/hostaway/etransfer?reservation=${encodeURIComponent(reservationId)}`, {
+    method: resolution ? 'POST' : 'GET', signal, cache: 'no-store',
+    headers: { Authorization: `Bearer ${session.access_token}`, ...(resolution ? { 'Content-Type': 'application/json' } : {}) },
+    ...(resolution ? { body: JSON.stringify(resolution) } : {}),
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok || !result) throw new Error(result?.error || 'The Hostaway transfer service is unavailable.')
+  return result
+}
 
-  const response = await fetch('/api/hostaway/v1/listings', {
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-cache',
-    },
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    console.error('Hostaway listings error:', errorText);
-    throw new Error('Failed to fetch Hostaway listings');
-  }
-
-  const data: HostawayApiResponse<HostawayListing[]> = await response.json();
-  return data.result || [];
-};
-
-export const getListingDetails = async (listingId: number): Promise<HostawayListing> => {
-  const token = await getAccessToken();
-
-  const response = await fetch(`/api/hostaway/v1/listings/${listingId}`, {
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-cache',
-    },
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    console.error('Hostaway listing details error:', errorText);
-    throw new Error('Failed to fetch Hostaway listing details');
-  }
-
-  const data: HostawayApiResponse<HostawayListing> = await response.json();
-  return data.result;
-};
-
-// Clear token cache (useful for testing or re-authentication)
-export const clearTokenCache = (): void => {
-  cachedToken = null;
-  tokenExpiry = 0;
-};
+// Kept for compatibility with existing callers. Tokens are no longer cached in the browser.
+export function clearTokenCache() {}

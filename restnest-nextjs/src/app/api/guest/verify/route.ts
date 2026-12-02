@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getVerifiedReservation } from '@/lib/guest-portal/hostaway'
+import { getGuestBookingHistory, getVerifiedReservation } from '@/lib/guest-portal/hostaway'
 import { allowAttempt, clientIp, codeHash, GUEST_COOKIE, newToken, noStoreHeaders, sameOrigin, SESSION_LIFETIME_SECONDS, hashValue } from '@/lib/guest-portal/security'
 import { guestPortalStore } from '@/lib/guest-portal/store'
 
@@ -36,6 +36,32 @@ export async function POST(request: NextRequest) {
     // A booking may have been cancelled or reassigned after the code was sent.
     const reservation = await getVerifiedReservation(verified.verified_reservation_id, verified.verified_email)
     if (!reservation) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
+
+    // The reservation number is required only to establish ownership the first time.
+    // After email verification, attach every booking owned by that Hostaway email so
+    // the account can switch stays without asking for each reservation number again.
+    let cursor: string | undefined
+    let linkedVerifiedBooking = false
+    for (let page = 0; page < 5; page++) {
+      const history = await getGuestBookingHistory(verified.verified_email, cursor)
+      for (const booking of history.bookings) {
+        const { error: accountError } = await guestPortalStore().rpc('link_verified_guest_booking', {
+          guest_email: verified.verified_email,
+          booking_id: String(booking.id),
+        })
+        if (accountError) throw accountError
+        if (String(booking.id) === String(reservation.id)) linkedVerifiedBooking = true
+      }
+      if (!history.nextCursor) break
+      cursor = history.nextCursor
+    }
+    if (!linkedVerifiedBooking) {
+      const { error: accountError } = await guestPortalStore().rpc('link_verified_guest_booking', {
+        guest_email: verified.verified_email,
+        booking_id: String(reservation.id),
+      })
+      if (accountError) throw accountError
+    }
 
     const token = newToken()
     const { error: sessionError } = await guestPortalStore().from('guest_login_sessions').insert({

@@ -1,7 +1,5 @@
 import { useState, useEffect } from 'react';
 import { supabase, BlogPost } from '@/lib/supabase';
-import { fetchAdminBlogPosts, restnestAdminEnabled } from '@/lib/restnest-admin';
-import { useAdminChanges } from './useAdminChanges';
 
 export function useBlogPosts() {
   const [blogPosts, setBlogPosts] = useState<BlogPost[]>([]);
@@ -11,13 +9,6 @@ export function useBlogPosts() {
   const fetchBlogPosts = async () => {
     try {
       setLoading(true);
-      setError(null);
-
-      if (restnestAdminEnabled()) {
-        setBlogPosts((await fetchAdminBlogPosts()) as BlogPost[]);
-        return;
-      }
-
       const { data, error } = await supabase
         .from('blog_posts')
         .select('*')
@@ -34,9 +25,22 @@ export function useBlogPosts() {
 
   useEffect(() => {
     fetchBlogPosts();
-  }, []);
 
-  useAdminChanges(['blog_posts'], fetchBlogPosts);
+    // Set up real-time subscription
+    const subscription = supabase
+      .channel('blog_posts_changes')
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'blog_posts' },
+        () => {
+          fetchBlogPosts();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
 
   return { blogPosts, loading, error, refetch: fetchBlogPosts };
 }

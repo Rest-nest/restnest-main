@@ -43,22 +43,22 @@ export default function Footer() {
             <h3 className="text-gold text-sm tracking-wider mb-6">LINKS</h3>
             <ul className="space-y-3">
               <li>
-                <Link href="/booking-policy" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/booking-policy')}>
+                <Link prefetch={pathname === '/guest' ? false : undefined} href="/booking-policy" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/booking-policy')}>
                   Booking Policy
                 </Link>
               </li>
               <li>
-                <Link href="/collective-rentals" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/collective-rentals')}>
+                <Link prefetch={pathname === '/guest' ? false : undefined} href="/collective-rentals" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/collective-rentals')}>
                   Collective Rentals
                 </Link>
               </li>
               <li>
-                <Link href="/privacy-policy" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/privacy-policy')}>
+                <Link prefetch={pathname === '/guest' ? false : undefined} href="/privacy-policy" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/privacy-policy')}>
                   Privacy Policy
                 </Link>
               </li>
               <li>
-                <Link href="/travel-insurance" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/travel-insurance')}>
+                <Link prefetch={pathname === '/guest' ? false : undefined} href="/travel-insurance" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/travel-insurance')}>
                   Travel Insurance
                 </Link>
               </li>
@@ -69,27 +69,27 @@ export default function Footer() {
             <h3 className="text-gold text-sm tracking-wider mb-6">COMPANY</h3>
             <ul className="space-y-3">
               <li>
-                <Link href="/about" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/about')}>
+                <Link prefetch={pathname === '/guest' ? false : undefined} href="/about" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/about')}>
                   About
                 </Link>
               </li>
               <li>
-                <Link href="/management" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/management')}>
+                <Link prefetch={pathname === '/guest' ? false : undefined} href="/management" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/management')}>
                   Management
                 </Link>
               </li>
               {/* <li>
-                <Link href="/blog" className="text-dark/60 hover:text-gold transition-colors">
+                <Link prefetch={pathname === '/guest' ? false : undefined} href="/blog" className="text-dark/60 hover:text-gold transition-colors">
                   Blog
                 </Link>
               </li> */}
               <li>
-                <Link href="/experiences" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/experiences')}>
+                <Link prefetch={pathname === '/guest' ? false : undefined} href="/experiences" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/experiences')}>
                   Experiences
                 </Link>
               </li>
               <li>
-                <Link href="/journey" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/journey')}>
+                <Link prefetch={pathname === '/guest' ? false : undefined} href="/journey" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/journey')}>
                   Journey
                 </Link>
               </li>

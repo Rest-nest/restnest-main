@@ -7,11 +7,12 @@ export interface PortalBookingRow {
   id: string; guestId?: string; number: string; guest: string; email: string; home: string;
   start: string; end: string; adults: number; children: number; total: number;
   currency: string; payment: Booking['payment_status']; status: Booking['status'];
-  platform: string; notes: string; deposit: number; depositPaid: boolean;
+  platform: string; paymentMethod?: string; notes: string; deposit: number; depositPaid: boolean;
 }
 
-export function PortalBookingDialog({ booking, preview, onClose, onSave }: {
-  booking: PortalBookingRow; preview: boolean; onClose: () => void;
+export function PortalBookingDialog({ booking, preview, transferPending, onClose, onSave, onRequestTransferResolution }: {
+  booking: PortalBookingRow; preview: boolean; transferPending: boolean; onClose: () => void;
+  onRequestTransferResolution: (resolution: 'received' | 'cancelled') => void;
   onSave: (values: Partial<Booking>) => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -27,6 +28,7 @@ export function PortalBookingDialog({ booking, preview, onClose, onSave }: {
   const field = 'mt-2 w-full rounded-lg border border-gray-300 bg-white p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#667085]';
   async function save(event: FormEvent) {
     event.preventDefault(); setError('');
+    if (transferPending) return;
     if (!draft.start || draft.end <= draft.start) { setError('Checkout must be after check-in.'); return; }
     if (![draft.total, draft.deposit, draft.adults, draft.children].every(Number.isFinite) || draft.total < 0 || draft.deposit < 0 || draft.deposit > draft.total || draft.adults < 1 || draft.children < 0 || !Number.isInteger(draft.adults) || !Number.isInteger(draft.children)) { setError('Check the guest counts and amounts. Deposit cannot exceed the total.'); return; }
     setBusy(true);
@@ -39,7 +41,7 @@ export function PortalBookingDialog({ booking, preview, onClose, onSave }: {
   return <dialog ref={dialog} className={styles.bookingDialog} aria-labelledby="portal-booking-title" onCancel={event => { if (busy) event.preventDefault(); else onClose(); }}>
     <form onSubmit={save}>
       <header className="flex items-start justify-between gap-4 border-b border-gray-200 pb-5"><div><p className="text-xs uppercase tracking-widest text-[#344054]">{booking.number}</p><h2 id="portal-booking-title" className="mt-2 font-serif text-3xl">Booking details</h2><p className="mt-2 text-sm text-gray-500">{booking.home}</p></div><button aria-label="Close booking details" type="button" disabled={busy} onClick={onClose} className="rounded-full p-2 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#667085]"><X size={20} /></button></header>
-      <div className="my-6 grid gap-5 sm:grid-cols-2">
+      <fieldset disabled={transferPending || busy} className="my-6 grid gap-5 sm:grid-cols-2">
         <label className="text-sm">Guest name<input readOnly className={`${field} bg-gray-50`} value={booking.guest} /></label>
         <label className="text-sm">Guest email<input readOnly className={`${field} bg-gray-50`} value={booking.email} /></label>
         <label className="text-sm">Check-in date<input required type="date" className={field} value={draft.start} onChange={event => setDraft({ ...draft, start: event.target.value })} /></label>
@@ -52,10 +54,13 @@ export function PortalBookingDialog({ booking, preview, onClose, onSave }: {
         <label className="text-sm">Payment status<select className={field} value={draft.payment} onChange={event => setDraft({ ...draft, payment: event.target.value as Booking['payment_status'] })}>{['pending','partial','paid','refunded'].map(value => <option key={value}>{value}</option>)}</select></label>
         <label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={draft.depositPaid} onChange={event => setDraft({ ...draft, depositPaid: event.target.checked })} />Deposit received</label>
         <label className="text-sm sm:col-span-2">Booking notes<textarea maxLength={2000} rows={3} className={field} value={draft.notes} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label>
-      </div>
-      <p className="flex gap-2 rounded-lg bg-[#f3f4f6] p-3 text-xs leading-6 text-gray-600"><CalendarDays size={18} className="shrink-0 mt-1" />{preview ? 'Changes affect this local preview only.' : 'Updates save to RestNest booking records. Hostaway guest access still uses the verified Hostaway reservation.'} Guest identity is managed in the guest directory.</p>
+      </fieldset>
+      <p className="flex gap-2 rounded-lg bg-[#f3f4f6] p-3 text-xs leading-6 text-gray-600"><CalendarDays size={18} className="shrink-0 mt-1" />{preview ? 'Changes affect this preview only.' : 'Updates are saved to the booking record.'} Guest identity is managed in the guest directory.</p>
       {error ? <p role="alert" className="mt-4 text-sm text-red-700">{error}</p> : null}
-      <footer className="mt-6 flex justify-end gap-3"><button type="button" disabled={busy} onClick={onClose} className="rounded-lg border border-gray-300 px-4 py-3 text-sm">Cancel</button><button disabled={busy} className="rounded-lg bg-[#344054] px-5 py-3 text-sm font-semibold text-white">{busy ? 'Saving…' : 'Save booking'}</button></footer>
+      {transferPending ? <div className="mt-6 flex flex-wrap gap-3">
+        <button type="button" disabled={busy} className="rounded-lg bg-[#344054] px-5 py-3 text-sm font-semibold text-white" onClick={() => onRequestTransferResolution('received')}>Confirm e-transfer</button>
+        {booking.status === 'tentative' && <button type="button" disabled={busy} className="rounded-lg border border-gray-300 px-4 py-3 text-sm" onClick={() => onRequestTransferResolution('cancelled')}>Cancel transfer</button>}
+      </div> : <footer className="mt-6 flex justify-end gap-3"><button type="button" disabled={busy} onClick={onClose} className="rounded-lg border border-gray-300 px-4 py-3 text-sm">Cancel</button><button disabled={busy} className="rounded-lg bg-[#344054] px-5 py-3 text-sm font-semibold text-white">{busy ? 'Saving…' : 'Save booking'}</button></footer>}
     </form>
   </dialog>;
 }

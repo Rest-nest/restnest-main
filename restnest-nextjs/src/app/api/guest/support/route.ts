@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { allowAttempt, guestSession, noStoreHeaders, sameOrigin } from '@/lib/guest-portal/security'
-import { getAuthorizedReservation } from '@/lib/guest-portal/hostaway'
+import { getVerifiedReservation, stayIsCurrent } from '@/lib/guest-portal/hostaway'
 import { guestPortalStore } from '@/lib/guest-portal/store'
 import { eligibleOffers } from '@/lib/guest-portal/services'
 import { parseGuestRequest } from '@/lib/guest-portal/request-validation'
@@ -12,8 +12,8 @@ export async function GET(request: NextRequest) {
   try {
     const session = await guestSession(request)
     if (!session) return respond({ error: 'Sign in to view requests.' }, 401)
-    const booking = await getAuthorizedReservation(session.reservationId, session.email)
-    if (!booking) return respond({ error: 'Stay access has ended.' }, 403)
+    const booking = await getVerifiedReservation(session.reservationId, session.email)
+    if (!booking) return respond({ error: 'This booking is no longer available.' }, 403)
     const { data, error } = await guestPortalStore().from('guest_support_requests')
       .select('id,topic,message,status,reply,created_at').eq('reservation_id', session.reservationId)
       .eq('guest_email', session.email).order('created_at', { ascending: false }).limit(50)
@@ -28,8 +28,8 @@ export async function POST(request: NextRequest) {
   try {
     const session = await guestSession(request)
     if (!session) return respond({ error: 'Sign in to send a request.' }, 401)
-    const booking = await getAuthorizedReservation(session.reservationId, session.email)
-    if (!booking) return respond({ error: 'Stay access has ended.' }, 403)
+    const booking = await getVerifiedReservation(session.reservationId, session.email)
+    if (!booking) return respond({ error: 'This booking is no longer available.' }, 403)
     if (Number(request.headers.get('content-length')) > 12000) return respond({ error: 'Request is too large.' }, 413)
     let body
     try {
@@ -41,6 +41,7 @@ export async function POST(request: NextRequest) {
     const { id, topic, offerId, message } = body
     if (offerId != null) {
       if (process.env.GUEST_PORTAL_SERVICES_ENABLED !== 'true' || topic !== 'Concierge request') return respond({ error: 'Service unavailable.' }, 400)
+      if (!await stayIsCurrent(booking)) return respond({ error: 'Services are unavailable after checkout.' }, 403)
       const offers = await eligibleOffers(booking.listingMapId)
       if (!offers.some(offer => offer.id === offerId)) return respond({ error: 'Service unavailable for this stay.' }, 400)
     }

@@ -1,7 +1,5 @@
 import { useState, useEffect } from 'react';
 import { supabase, Experience } from '@/lib/supabase';
-import { fetchAdminExperiences, restnestAdminEnabled } from '@/lib/restnest-admin';
-import { useAdminChanges } from './useAdminChanges';
 
 export function useExperiences() {
   const [experiences, setExperiences] = useState<Experience[]>([]);
@@ -11,13 +9,6 @@ export function useExperiences() {
   const fetchExperiences = async () => {
     try {
       setLoading(true);
-      setError(null);
-
-      if (restnestAdminEnabled()) {
-        setExperiences((await fetchAdminExperiences()) as Experience[]);
-        return;
-      }
-
       const { data, error } = await supabase
         .from('experiences')
         .select(`
@@ -37,9 +28,33 @@ export function useExperiences() {
 
   useEffect(() => {
     fetchExperiences();
-  }, []);
 
-  useAdminChanges(['experiences', 'experience_images'], fetchExperiences);
+    // Set up real-time subscriptions for experiences and experience_images
+    const experiencesSubscription = supabase
+      .channel('experiences_changes')
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'experiences' },
+        () => {
+          fetchExperiences();
+        }
+      )
+      .subscribe();
+
+    const imagesSubscription = supabase
+      .channel('experience_images_changes')
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'experience_images' },
+        () => {
+          fetchExperiences();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      experiencesSubscription.unsubscribe();
+      imagesSubscription.unsubscribe();
+    };
+  }, []);
 
   return { experiences, loading, error, refetch: fetchExperiences };
 }

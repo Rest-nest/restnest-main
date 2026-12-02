@@ -14,9 +14,8 @@ import {
 } from 'recharts';
 import { ChevronLeft, ChevronRight, TrendingUp, TrendingDown, Users, Eye, Clock, ArrowUpDown, Filter, BarChart3, Globe, MapPin, BarChart2, Search, Calendar } from 'lucide-react';
 import { useAnalytics, useTodayStats } from '@/hooks/useAnalytics';
-import { FirstPartyAnalyticsPanel } from '@/components/admin/FirstPartyAnalyticsPanel';
 
-type TabType = 'overview' | 'pages' | 'locations' | 'first-party';
+type TabType = 'overview' | 'pages' | 'locations';
 
 export function AnalyticsManager() {
   const [days, setDays] = useState(30);
@@ -255,22 +254,7 @@ export function AnalyticsManager() {
             Locations
           </div>
         </button>
-        <button
-          onClick={() => setActiveTab('first-party')}
-          className={`px-4 py-2 font-medium text-sm transition-colors ${
-            activeTab === 'first-party'
-              ? 'text-primary-color border-b-2 border-primary-color'
-              : 'text-gray-500 hover:text-gray-700'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            <BarChart2 className="h-4 w-4" />
-            First-party
-          </div>
-        </button>
       </div>
-
-      {activeTab === 'first-party' && <FirstPartyAnalyticsPanel />}
 
       {activeTab === 'overview' && (
         <>

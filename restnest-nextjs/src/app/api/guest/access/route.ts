@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { doorCodeAvailableAt, reservationUtcHourToLocal } from '@/lib/guest-portal/access-window'
-import { getAuthorizedReservation, getListingArrivalHour } from '@/lib/guest-portal/hostaway'
+import { getVerifiedReservation, getListingGuestGuide, reservationCheckoutAt } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { guestAccessPolicy } from '@/lib/guest-portal/policy'
 
@@ -14,19 +14,21 @@ export async function GET(request: NextRequest) {
   try {
     const session = await guestSession(request)
     if (!session) return NextResponse.json({ error: 'Sign in to view arrival access.' }, { status: 401, headers: noStoreHeaders() })
-    const reservation = await getAuthorizedReservation(session.reservationId, session.email)
+    const reservation = await getVerifiedReservation(session.reservationId, session.email)
     if (!reservation) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
     if (reservation.status === 'inquiry' || reservation.status === 'cancelled') {
       return NextResponse.json({ error: 'Entry details are available after your booking is confirmed.' }, { status: 403, headers: noStoreHeaders() })
     }
-    if (!reservation.doorCode) return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
+    const listingAccess = reservation.listingMapId ? await getListingGuestGuide(reservation.listingMapId) : null
+    const doorCode = reservation.doorCode || listingAccess?.doorSecurityCode
+    if (!doorCode) return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
 
     let checkInHour = reservationUtcHourToLocal(reservation.arrivalDate, reservation.checkInTime)
     if (reservation.checkInTime != null && checkInHour == null) {
       return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
     }
     if (!Number.isInteger(checkInHour) && reservation.listingMapId) {
-      checkInHour = await getListingArrivalHour(reservation.listingMapId)
+      checkInHour = listingAccess?.checkInTimeStart ?? null
     }
     const policy = await guestAccessPolicy()
     const availableAt = doorCodeAvailableAt(reservation.arrivalDate, checkInHour, undefined, policy.door_hours)
@@ -34,10 +36,14 @@ export async function GET(request: NextRequest) {
     if (Date.now() < availableAt.getTime()) {
       return NextResponse.json({ status: 'locked', availableAt: availableAt.toISOString() }, { headers: noStoreHeaders() })
     }
+    const checkoutAt = await reservationCheckoutAt(reservation, listingAccess ?? undefined)
+    if (!checkoutAt || Date.now() >= checkoutAt.getTime()) {
+      return NextResponse.json({ status: 'unavailable' }, { headers: noStoreHeaders() })
+    }
     return NextResponse.json({
       status: 'available',
-      code: reservation.doorCode,
-      instruction: reservation.doorCodeInstruction ?? null,
+      code: doorCode,
+      instruction: reservation.doorCodeInstruction || listingAccess?.accessInstructions || null,
     }, { headers: noStoreHeaders() })
   } catch {
     console.error('Guest arrival access lookup failed')

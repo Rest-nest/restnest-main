@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import Image from '@/components/OptimizedImage'
 
-export default function MobileMenu() {
+export default function MobileMenu({ showGuestSignIn }: { showGuestSignIn: boolean }) {
   const [isOpen, setIsOpen] = useState(false)
   const [isMounted, setIsMounted] = useState(false)
 
@@ -149,6 +149,17 @@ export default function MobileMenu() {
 
         {/* Menu footer */}
         <div className="p-6 border-t border-dark/10">
+          {showGuestSignIn ? (
+            <Link
+              href="/guest"
+              prefetch={false}
+              tabIndex={isOpen ? undefined : -1}
+              onClick={handleLinkClick}
+              className="mb-3 block w-full border border-gold px-6 py-3 text-center text-dark transition-colors hover:bg-gold/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-dark"
+            >
+              Guest sign in
+            </Link>
+          ) : null}
           <Link
             href="/contact"
             onClick={handleLinkClick}

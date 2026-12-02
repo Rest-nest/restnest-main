@@ -3,19 +3,26 @@
 import { useState, useEffect, memo } from 'react'
 import Link from 'next/link'
 import Image from '@/components/OptimizedImage'
+import HeaderGuestAccount, { useHeaderGuestAccount } from '@/components/HeaderGuestAccount'
+import MobileMenu from '@/components/MobileMenu'
 import { usePathname } from 'next/navigation'
 
 interface HeaderProps {
+  enableGuestSignIn?: boolean
   transparent?: boolean
   disableMegaMenus?: boolean
 }
 
-function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
+function Header({ transparent = false, disableMegaMenus = true, enableGuestSignIn = false }: HeaderProps) {
   const [isScrolled, setIsScrolled] = useState(false)
   const pathname = usePathname()
 
   // Auto-detect if we should be transparent (only on home page)
   const shouldBeTransparent = transparent || pathname === '/'
+  const isOverHero = shouldBeTransparent && !isScrolled
+  const showGuestSignIn = enableGuestSignIn && pathname !== '/guest'
+  const guest = useHeaderGuestAccount(showGuestSignIn)
+  const navLinkSpacing = showGuestSignIn ? 'px-3 xl:px-5' : 'px-5'
 
   useEffect(() => {
     if (!shouldBeTransparent) return
@@ -58,95 +65,106 @@ function Header({ transparent = false, disableMegaMenus = true }: HeaderProps) {
   }
 
   return (
-    <header className={headerClasses} id="header">
-      <div className="container mx-auto px-6 md:px-10 py-3 md:py-4 flex items-center justify-between">
-        {/* Logo */}
-        <Link href="/" className="flex-shrink-0 z-10 transition-transform hover:scale-105 duration-300">
-          <Image
-            id="header-logo"
-            src={logoSrc}
-            alt="RestNest - Luxury Vacation Rentals"
-            width={180}
-            height={44}
-            sizes="180px"
-            className="h-10 md:h-11 w-auto"
-            style={{ width: 'auto' }}
-            priority
-          />
-        </Link>
-
-        {/* Main Navigation */}
-        <nav className="hidden lg:flex items-center gap-2 absolute left-1/2 -translate-x-1/2">
-          <Link
-            href="/"
-            className={`${linkClasses('/')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
-          >
-            Home
+    <>
+      <MobileMenu showGuestSignIn={showGuestSignIn && guest.account === null} />
+      <header className={headerClasses} id="header">
+        <div className="container mx-auto px-6 md:px-10 py-3 md:py-4 flex items-center justify-between">
+          {/* Logo */}
+          <Link prefetch={pathname === '/guest' ? false : undefined} href="/" className="flex-shrink-0 z-10 transition-transform hover:scale-105 duration-300">
+            <Image
+              id="header-logo"
+              src={logoSrc}
+              alt="RestNest - Luxury Vacation Rentals"
+              width={44}
+              height={44}
+              sizes="44px"
+              className="h-10 md:h-11 w-auto"
+              style={{ width: 'auto' }}
+              priority
+            />
           </Link>
 
-          <Link
-            href="/properties"
-            className={`${linkClasses('/properties')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
-          >
-            Properties
-          </Link>
+          {/* Main Navigation */}
+          <nav className={`hidden lg:flex items-center gap-2 ${showGuestSignIn ? 'flex-1 justify-center' : 'absolute left-1/2 -translate-x-1/2'}`}>
+            <Link
+              prefetch={pathname === '/guest' ? false : undefined}
+              href="/"
+              className={`${linkClasses('/')} ${navLinkSpacing} py-2.5 font-semibold text-sm tracking-wide uppercase`}
+            >
+              Home
+            </Link>
 
-          <Link
-            href="/experiences"
-            className={`${linkClasses('/experiences')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
-          >
-            Experiences
-          </Link>
+            <Link
+              prefetch={pathname === '/guest' ? false : undefined}
+              href="/properties"
+              className={`${linkClasses('/properties')} ${navLinkSpacing} py-2.5 font-semibold text-sm tracking-wide uppercase`}
+            >
+              Properties
+            </Link>
 
-          <Link
-            href="/blog"
-            className={`${linkClasses('/blog')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
-          >
-            Journal
-          </Link>
+            <Link
+              prefetch={pathname === '/guest' ? false : undefined}
+              href="/experiences"
+              className={`${linkClasses('/experiences')} ${navLinkSpacing} py-2.5 font-semibold text-sm tracking-wide uppercase`}
+            >
+              Experiences
+            </Link>
 
-          <Link
-            href="/contact"
-            className={`${linkClasses('/contact')} px-5 py-2.5 font-semibold text-sm tracking-wide uppercase`}
-          >
-            Contact
-          </Link>
-        </nav>
+            <Link
+              prefetch={pathname === '/guest' ? false : undefined}
+              href="/blog"
+              className={`${linkClasses('/blog')} ${navLinkSpacing} py-2.5 font-semibold text-sm tracking-wide uppercase`}
+            >
+              Journal
+            </Link>
 
-        {/* CTA Button */}
-        <div className="flex items-center gap-4 ml-auto lg:ml-0">
-          <Link
-            href="/properties"
-            className="hidden lg:block bg-gold hover:bg-gold/90 text-white px-6 py-3 text-sm font-bold tracking-wider transition-all duration-300 shadow-md hover:shadow-lg uppercase border-2 border-gold hover:border-gold/90"
+            <Link
+              prefetch={pathname === '/guest' ? false : undefined}
+              href="/contact"
+              className={`${linkClasses('/contact')} ${navLinkSpacing} py-2.5 font-semibold text-sm tracking-wide uppercase`}
+            >
+              Contact
+            </Link>
+          </nav>
+
+          {/* CTA Button */}
+          <div className={`flex items-center ml-auto lg:ml-0 ${showGuestSignIn ? 'shrink-0 gap-3 xl:gap-4' : 'gap-4'}`}>
+            <Link
+              prefetch={pathname === '/guest' ? false : undefined}
+              href="/properties"
+              className={`hidden lg:block bg-gold hover:bg-gold/90 text-white py-3 text-sm font-bold tracking-wider transition-all duration-300 shadow-md hover:shadow-lg uppercase border-2 border-gold hover:border-gold/90 ${showGuestSignIn ? 'whitespace-nowrap px-4 xl:px-6' : 'px-6'}`}
+            >
+              Book Your Stay
+            </Link>
+            {showGuestSignIn ? <HeaderGuestAccount isOverHero={isOverHero} guest={guest} /> : null}
+            <div id="guest-account-slot" className="empty:hidden" />
+          </div>
+
+          {/* Mobile Menu Button */}
+          <button
+            onClick={toggleMobileMenu}
+            className={`lg:hidden p-2 ${shouldBeTransparent && !isScrolled ? 'text-white' : pathname === '/guest' ? 'text-[#302a25]' : 'text-dark'}`}
+            aria-label="Open navigation menu"
           >
-            Book Your Stay
-          </Link>
-          <div id="guest-account-slot" />
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+              strokeWidth="1.5"
+              stroke="currentColor"
+              className="w-6 h-6"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+            </svg>
+          </button>
         </div>
-
-        {/* Mobile Menu Button */}
-        <button
-          onClick={toggleMobileMenu}
-          className={`lg:hidden p-2 ${shouldBeTransparent && !isScrolled ? 'text-white' : pathname === '/guest' ? 'text-[#302a25]' : 'text-dark'}`}
-          aria-label="Open navigation menu"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            fill="none"
-            viewBox="0 0 24 24"
-            strokeWidth="1.5"
-            stroke="currentColor"
-            className="w-6 h-6"
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
-          </svg>
-        </button>
-      </div>
-    </header>
+      </header>
+    </>
   )
 }
 
 export default memo(Header, (prevProps, nextProps) => {
-  return prevProps.transparent === nextProps.transparent &&
+  return prevProps.enableGuestSignIn === nextProps.enableGuestSignIn &&
+         prevProps.transparent === nextProps.transparent &&
          prevProps.disableMegaMenus === nextProps.disableMegaMenus
 })

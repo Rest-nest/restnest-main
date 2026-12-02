@@ -6,12 +6,7 @@ import { Header } from '@/components/admin/Header';
 import { Footer } from '@/components/admin/Footer';
 import { Toaster } from '@/components/ui/toaster';
 import { LoginPage } from '@/components/auth/LoginPage';
-import {
-  getAdminRole,
-  getAdminUser,
-  onAdminAuthChange,
-  type AdminSessionUser,
-} from '@/lib/admin-auth';
+import { supabase } from '@/lib/supabase';
 
 const AnalyticsManager = lazy(() => import('@/components/admin/AnalyticsManager').then((module) => ({ default: module.AnalyticsManager })));
 const PropertiesManager = lazy(() => import('@/components/admin/PropertiesManager').then((module) => ({ default: module.PropertiesManager })));
@@ -25,7 +20,6 @@ const ReEngagementDashboard = lazy(() => import('@/components/admin/ReEngagement
 const SEOManager = lazy(() => import('@/components/admin/SEOManager').then((module) => ({ default: module.SEOManager })));
 const AccountingSystem = lazy(() => import('@/components/admin/accounting/AccountingSystem').then((module) => ({ default: module.AccountingSystem })));
 const UsersManager = lazy(() => import('@/components/admin/UsersManager').then((module) => ({ default: module.UsersManager })));
-const ContentAutomationManager = lazy(() => import('@/components/admin/ContentAutomationManager').then((module) => ({ default: module.ContentAutomationManager })));
 
 export type AdminRole = 'super_admin' | 'admin';
 
@@ -33,35 +27,25 @@ export type AdminRole = 'super_admin' | 'admin';
 const SUPER_ADMIN_ONLY_SECTIONS = ['accounting', 'users'];
 
 function App() {
-  const [user, setUser] = useState<AdminSessionUser | null>(null);
+  const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState<AdminRole | null>(null);
   const [activeSection, setActiveSection] = useState(() => localStorage.getItem('activeSection') || 'dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => {
-    let active = true;
-
-    getAdminUser()
-      .then((nextUser) => {
-        if (!active) return;
-        setUser(nextUser);
-        setLoading(false);
-      })
-      .catch(() => {
-        if (!active) return;
-        setUser(null);
-        setLoading(false);
-      });
-
-    const unsubscribe = onAdminAuthChange((nextUser) => {
-      if (active) setUser(nextUser);
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null);
+      setLoading(false);
     });
 
-    return () => {
-      active = false;
-      unsubscribe();
-    };
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
 
   useEffect(() => {
@@ -70,12 +54,15 @@ function App() {
       return;
     }
     let cancelled = false;
-    getAdminRole(user)
-      .then((nextRole) => {
-        if (!cancelled) setRole(nextRole);
-      })
-      .catch(() => {
-        if (!cancelled) setRole('admin');
+    supabase
+      .from('admin_user_roles')
+      .select('role')
+      .eq('user_id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (cancelled) return;
+        // No row (or table not migrated yet) means super admin.
+        setRole(data?.role === 'admin' ? 'admin' : 'super_admin');
       });
     return () => {
       cancelled = true;
@@ -122,8 +109,6 @@ function App() {
         return <AmenitiesManager />;
       case 'blog':
         return <BlogManager />;
-      case 'content-studio':
-        return <ContentAutomationManager />;
       case 'experiences':
         return <ExperiencesManager />;
       case 'inquiries':

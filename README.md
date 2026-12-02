@@ -1,47 +1,183 @@
-# RestNest Product Requirements & Engineering Specification Package
+# Supabase CLI
 
-**Package version:** 1.0.0  
-**Prepared:** 2026-11-27  
-**Status:** Consolidated working specification  
-**Canonical destination repository:** `https://github.com/Rest-nest/restnest-main/`  
-**Private source repository:** `https://github.com/RestNestHQ/restnest`
+[![Coverage Status](https://coveralls.io/repos/github/supabase/cli/badge.svg?branch=main)](https://coveralls.io/github/supabase/cli?branch=main) [![Bitbucket Pipelines](https://img.shields.io/bitbucket/pipelines/supabase-cli/setup-cli/master?style=flat-square&label=Bitbucket%20Canary)](https://bitbucket.org/supabase-cli/setup-cli/pipelines) [![Gitlab Pipeline Status](https://img.shields.io/gitlab/pipeline-status/sweatybridge%2Fsetup-cli?label=Gitlab%20Canary)
+](https://gitlab.com/sweatybridge/setup-cli/-/pipelines)
 
-This package consolidates the RestNest product and engineering requirements developed collaboratively. It is designed to be copied into the root of the canonical repository and used by OpenCode as its governing specification.
+[Supabase](https://supabase.io) is an open source Firebase alternative. We're building the features of Firebase using enterprise-grade open source tools.
 
-## Included documents
+This repository contains all the functionality for Supabase CLI.
 
-| File | Purpose |
-|---|---|
-| `MASTER_PRD.md` | Complete product requirements and project-wide constraints |
-| `AGENTS.md` | Persistent instructions for the OpenCode coding agent |
-| `ROADMAP.md` | Phased implementation sequence and dependencies |
-| `PROJECT_STATUS.md` | Initial status ledger; agent must update it as work proceeds |
-| `DECISIONS.md` | Confirmed decisions and decisions requiring investigation/approval |
-| `docs/architecture/ARCHITECTURE.md` | Target application and service architecture |
-| `docs/database/DATABASE_AND_MIGRATION.md` | Database evaluation, schema principles and safe migration plan |
-| `docs/infrastructure/INFRASTRUCTURE_AND_DEPLOYMENT.md` | Cloudflare, environments, CI/CD and release controls |
-| `docs/integrations/INTEGRATIONS.md` | Hostaway, guest OTP, maps, messaging, email and analytics integrations |
-| `docs/security/SECURITY_AND_PRIVACY.md` | Security, privacy, authorization and secrets requirements |
-| `docs/testing/TESTING_AND_ACCEPTANCE.md` | Test strategy and acceptance gates |
-| `docs/operations/OPERATIONS.md` | Monitoring, backup, rollback and operational runbooks |
-| `docs/analytics/ANALYTICS_AND_AI_CONTENT_PRD.md` | Full Analytics and AI Content Engine PRD |
-| `docs/analytics/ANALYTICS_TECHNICAL_SPEC.md` | Analytics event model, APIs, data model and integrations |
-| `docs/content-engine/CONTENT_ENGINE_TECHNICAL_SPEC.md` | AI editorial pipeline, data model, state machine and APIs |
+- [x] Running Supabase locally
+- [x] Managing database migrations
+- [x] Creating and deploying Supabase Functions
+- [x] Generating types directly from your database schema
+- [x] Making authenticated HTTP requests to [Management API](https://supabase.com/docs/reference/api/introduction)
 
-## Important status caveat
+## Getting started
 
-These are specifications, not evidence that the features have already been implemented, deployed, audited, or tested. OpenCode must inspect the private source repository and the destination repository after authenticating. It must verify every audit finding against actual code, migrations, configuration and runtime behavior.
+### Install the CLI
 
-## Installation
+Available via [NPM](https://www.npmjs.com) as dev dependency. To install:
 
-1. Authenticate to GitHub with access to both repositories.
-2. Verify the source and destination repository identities and default branches.
-3. Clone the canonical destination repository and inspect its current state.
-4. Copy this package into the repository root, preserving the directory structure.
-5. Read `AGENTS.md`, then `MASTER_PRD.md`, `DECISIONS.md` and `PROJECT_STATUS.md`.
-6. Create/update architecture decision records before committing to unresolved architecture choices.
-7. Begin with the repository and infrastructure audit. Do not start destructive migration or production changes.
+```bash
+npm i supabase --save-dev
+```
 
-## Non-negotiable deployment boundary
+To install the beta release channel:
 
-Automatic deployments are authorized only for staging at `https://restnestnew.clubemkt.digital`. The existing production site at `https://restnest.ca` must remain untouched until the product is ready and the user explicitly approves production deployment and DNS/cutover.
+```bash
+npm i supabase@beta --save-dev
+```
+
+When installing with yarn 4, you need to disable experimental fetch with the following nodejs config.
+
+```
+NODE_OPTIONS=--no-experimental-fetch yarn add supabase
+```
+
+> **Note**
+For Bun versions below v1.0.17, you must add `supabase` as a [trusted dependency](https://bun.sh/guides/install/trusted) before running `bun add -D supabase`.
+
+<details>
+  <summary><b>macOS</b></summary>
+
+  Available via [Homebrew](https://brew.sh). To install:
+
+  ```sh
+  brew install supabase/tap/supabase
+  ```
+
+  To install the beta release channel:
+  
+  ```sh
+  brew install supabase/tap/supabase-beta
+  brew link --overwrite supabase-beta
+  ```
+  
+  To upgrade:
+
+  ```sh
+  brew upgrade supabase
+  ```
+</details>
+
+<details>
+  <summary><b>Windows</b></summary>
+
+  Available via [Scoop](https://scoop.sh). To install:
+
+  ```powershell
+  scoop bucket add supabase https://github.com/supabase/scoop-bucket.git
+  scoop install supabase
+  ```
+
+  To upgrade:
+
+  ```powershell
+  scoop update supabase
+  ```
+</details>
+
+<details>
+  <summary><b>Linux</b></summary>
+
+  Available via [Homebrew](https://brew.sh) and Linux packages.
+
+  #### via Homebrew
+
+  To install:
+
+  ```sh
+  brew install supabase/tap/supabase
+  ```
+
+  To upgrade:
+
+  ```sh
+  brew upgrade supabase
+  ```
+
+  #### via Linux packages
+
+  Linux packages are provided in [Releases](https://github.com/supabase/cli/releases). To install, download the `.apk`/`.deb`/`.rpm`/`.pkg.tar.zst` file depending on your package manager and run the respective commands.
+
+  ```sh
+  sudo apk add --allow-untrusted <...>.apk
+  ```
+
+  ```sh
+  sudo dpkg -i <...>.deb
+  ```
+
+  ```sh
+  sudo rpm -i <...>.rpm
+  ```
+
+  ```sh
+  sudo pacman -U <...>.pkg.tar.zst
+  ```
+</details>
+
+<details>
+  <summary><b>Other Platforms</b></summary>
+
+  You can also install the CLI via [go modules](https://go.dev/ref/mod#go-install) without the help of package managers.
+
+  ```sh
+  go install github.com/supabase/cli@latest
+  ```
+
+  Add a symlink to the binary in `$PATH` for easier access:
+
+  ```sh
+  ln -s "$(go env GOPATH)/bin/cli" /usr/bin/supabase
+  ```
+
+  This works on other non-standard Linux distros.
+</details>
+
+<details>
+  <summary><b>Community Maintained Packages</b></summary>
+
+  Available via [pkgx](https://pkgx.sh/). Package script [here](https://github.com/pkgxdev/pantry/blob/main/projects/supabase.com/cli/package.yml).
+  To install in your working directory:
+
+  ```bash
+  pkgx install supabase
+  ```
+
+  Available via [Nixpkgs](https://nixos.org/). Package script [here](https://github.com/NixOS/nixpkgs/blob/master/pkgs/development/tools/supabase-cli/default.nix).
+</details>
+
+### Run the CLI
+
+```bash
+supabase bootstrap
+```
+
+Or using npx:
+
+```bash
+npx supabase bootstrap
+```
+
+The bootstrap command will guide you through the process of setting up a Supabase project using one of the [starter](https://github.com/supabase-community/supabase-samples/blob/main/samples.json) templates.
+
+## Docs
+
+Command & config reference can be found [here](https://supabase.com/docs/reference/cli/about).
+
+## Breaking changes
+
+We follow semantic versioning for changes that directly impact CLI commands, flags, and configurations.
+
+However, due to dependencies on other service images, we cannot guarantee that schema migrations, seed.sql, and generated types will always work for the same CLI major version. If you need such guarantees, we encourage you to pin a specific version of CLI in package.json.
+
+## Developing
+
+To run from source:
+
+```sh
+# Go >= 1.22
+go run . help
+```

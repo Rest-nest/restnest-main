@@ -1,5 +1,4 @@
 import { MetadataRoute } from 'next'
-import { SITE_URL } from '@/lib/seo'
 
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -10,6 +9,6 @@ export default function robots(): MetadataRoute.Robots {
         disallow: ['/admin', '/api/', '/lodging-router'],
       },
     ],
-    sitemap: `${SITE_URL}/sitemap.xml`,
+    sitemap: 'https://restnest.ca/sitemap.xml',
   }
 }

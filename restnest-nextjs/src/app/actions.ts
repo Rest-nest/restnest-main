@@ -1,7 +1,6 @@
 'use server'
 
 import { createServerClient, type Property, type Experience, type BlogPost } from '@/lib/supabase-server'
-import { fetchPropertiesFromApi, fetchPropertyBySlugFromApi, fetchExperiencesFromApi, fetchExperienceBySlugFromApi, fetchBlogPostsFromApi, fetchBlogPostBySlugFromApi, restnestApiEnabled } from '@/lib/restnest-api'
 import { revalidatePath } from 'next/cache'
 
 // ============================================
@@ -12,15 +11,6 @@ import { revalidatePath } from 'next/cache'
  * Fetch all published properties with images and amenities
  */
 export async function getAllProperties(): Promise<Property[]> {
-  if (restnestApiEnabled()) {
-    try {
-      const rows = await fetchPropertiesFromApi(100, 0)
-      return rows.filter((row: any) => row?.status === 'Published' && row?.hidden !== true) as Property[]
-    } catch (error) {
-      console.error('Error fetching properties from RestNest API:', error)
-    }
-  }
-
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('properties')
@@ -45,15 +35,6 @@ export async function getAllProperties(): Promise<Property[]> {
   return data || []
 }
 export async function getPropertiesForHome() {
-  if (restnestApiEnabled()) {
-    try {
-      const rows = await fetchPropertiesFromApi(100, 0)
-      return rows.filter((row: any) => row?.status === 'Published' && row?.hidden !== true)
-    } catch (error) {
-      console.error('Error fetching properties for home from RestNest API:', error)
-    }
-  }
-
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('properties')
@@ -93,15 +74,6 @@ export async function getPropertiesForHome() {
  * Fetch extraordinary properties for home page
  */
 export async function getExtraordinaryProperties() {
-  if (restnestApiEnabled()) {
-    try {
-      const rows = await fetchPropertiesFromApi(100, 0)
-      return rows.filter((row: any) => row?.status === 'Published' && row?.hidden !== true && row?.is_extraordinary === true)
-    } catch (error) {
-      console.error('Error fetching extraordinary properties from RestNest API:', error)
-    }
-  }
-
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('properties')
@@ -142,17 +114,6 @@ export async function getExtraordinaryProperties() {
  * Fetch a single property by slug with full details
  */
 export async function getPropertyBySlug(slug: string): Promise<Property | null> {
-  if (restnestApiEnabled()) {
-    try {
-      const row = await fetchPropertyBySlugFromApi(slug)
-      if (!row) return null
-      if ((row as any).status && (row as any).status !== 'Published') return null
-      return row as Property
-    } catch (error) {
-      console.error('Error fetching property by slug from RestNest API:', error)
-    }
-  }
-
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('properties')
@@ -181,15 +142,6 @@ export async function getPropertyBySlug(slug: string): Promise<Property | null> 
  * Fetch featured/related properties
  */
 export async function getFeaturedProperties(limit = 3): Promise<Property[]> {
-  if (restnestApiEnabled()) {
-    try {
-      const rows = await fetchPropertiesFromApi(limit, 0)
-      return rows.filter((row: any) => row?.status === 'Published' && row?.hidden !== true).slice(0, limit) as Property[]
-    } catch (error) {
-      console.error('Error fetching featured properties from RestNest API:', error)
-    }
-  }
-
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('properties')
@@ -223,15 +175,6 @@ export async function getFeaturedProperties(limit = 3): Promise<Property[]> {
  * Fetch all published experiences
  */
 export async function getAllExperiences(): Promise<Experience[]> {
-  if (restnestApiEnabled()) {
-    try {
-      const rows = await fetchExperiencesFromApi(100, 0)
-      return rows.filter((row: any) => row?.status === 'Published') as Experience[]
-    } catch (error) {
-      console.error('Error fetching experiences from RestNest API:', error)
-    }
-  }
-
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('experiences')
@@ -254,17 +197,6 @@ export async function getAllExperiences(): Promise<Experience[]> {
  * Fetch a single experience by slug
  */
 export async function getExperienceBySlug(slug: string): Promise<Experience | null> {
-  if (restnestApiEnabled()) {
-    try {
-      const row = await fetchExperienceBySlugFromApi(slug)
-      if (!row) return null
-      if ((row as any).status && (row as any).status !== 'Published') return null
-      return row as Experience
-    } catch (error) {
-      console.error('Error fetching experience by slug from RestNest API:', error)
-    }
-  }
-
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('experiences')
@@ -288,15 +220,6 @@ export async function getExperienceBySlug(slug: string): Promise<Experience | nu
  * Fetch featured experiences
  */
 export async function getFeaturedExperiences(limit = 3): Promise<Experience[]> {
-  if (restnestApiEnabled()) {
-    try {
-      const rows = await fetchExperiencesFromApi(limit, 0)
-      return rows.filter((row: any) => row?.status === 'Published').slice(0, limit) as Experience[]
-    } catch (error) {
-      console.error('Error fetching featured experiences from RestNest API:', error)
-    }
-  }
-
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('experiences')
@@ -324,15 +247,6 @@ export async function getFeaturedExperiences(limit = 3): Promise<Experience[]> {
  * Fetch all published blog posts
  */
 export async function getAllBlogPosts(): Promise<BlogPost[]> {
-  if (restnestApiEnabled()) {
-    try {
-      const rows = await fetchBlogPostsFromApi(100, 0)
-      return rows.filter((row: any) => row?.status === 'Published') as BlogPost[]
-    } catch (error) {
-      console.error('Error fetching blog posts from RestNest API:', error)
-    }
-  }
-
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('blog_posts')
@@ -353,17 +267,6 @@ export async function getAllBlogPosts(): Promise<BlogPost[]> {
  * Fetch a single blog post by slug
  */
 export async function getBlogPostBySlug(slug: string): Promise<BlogPost | null> {
-  if (restnestApiEnabled()) {
-    try {
-      const row = await fetchBlogPostBySlugFromApi(slug)
-      if (!row) return null
-      if ((row as any).status && (row as any).status !== 'Published') return null
-      return row as BlogPost
-    } catch (error) {
-      console.error('Error fetching blog post by slug from RestNest API:', error)
-    }
-  }
-
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('blog_posts')
@@ -384,15 +287,6 @@ export async function getBlogPostBySlug(slug: string): Promise<BlogPost | null> 
  * Fetch featured blog posts
  */
 export async function getFeaturedBlogPosts(limit = 3): Promise<BlogPost[]> {
-  if (restnestApiEnabled()) {
-    try {
-      const rows = await fetchBlogPostsFromApi(limit, 0)
-      return rows.filter((row: any) => row?.status === 'Published').slice(0, limit) as BlogPost[]
-    } catch (error) {
-      console.error('Error fetching featured blog posts from RestNest API:', error)
-    }
-  }
-
   const supabase = createServerClient()
   const { data, error } = await supabase
     .from('blog_posts')

@@ -1,5 +1,5 @@
 interface BookingIdentity {
-  id: number
+  id: number | string
   reservationId?: string | null
   confirmationCode?: string | null
   guestEmail?: string | null
@@ -23,9 +23,17 @@ export function bookingMatchesLocalTestInquiry(
   number: string,
   config: { nodeEnv?: string; origin?: string; databaseUrl?: string; inquiryId?: string },
 ): boolean {
+  let usesLocalDatabase = false
+  try {
+    const databaseUrl = new URL(config.databaseUrl ?? '')
+    usesLocalDatabase = databaseUrl.protocol === 'http:'
+      && ['127.0.0.1', 'localhost', '::1'].includes(databaseUrl.hostname)
+  } catch {
+    usesLocalDatabase = false
+  }
   return config.nodeEnv === 'development'
     && config.origin === 'http://localhost:3000'
-    && config.databaseUrl === 'http://127.0.0.1:54321'
+    && usesLocalDatabase
     && booking.status === 'inquiry'
     && Boolean(config.inquiryId)
     && String(booking.id) === config.inquiryId

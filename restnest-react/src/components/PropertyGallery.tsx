@@ -158,7 +158,7 @@ export default function PropertyGallery({ images: originalImages, propertyName }
           <div className="col-span-2 row-span-2">
             <div
               className="relative h-[350px] lg:h-[550px] overflow-hidden cursor-pointer group"
-              onClick={() => openLightbox(0)}
+              onClick={() => openImageView(0)}
             >
               <ResponsiveImage
                 src={images[0]}
@@ -260,7 +260,7 @@ export default function PropertyGallery({ images: originalImages, propertyName }
                   <div
                     key={index}
                     className="aspect-[3/2] cursor-pointer overflow-hidden group relative shadow-md hover:shadow-xl transition-all duration-300"
-                    onClick={() => openLightbox(index)}
+                    onClick={() => openImageView(index)}
                   >
                     <ResponsiveImage
                       src={image}
@@ -269,9 +269,9 @@ export default function PropertyGallery({ images: originalImages, propertyName }
                       fillParent={true}
                     />
                   </div>
-                ))}
-              </div>
-            </div>
+                </SwiperSlide>
+              ))}
+            </Swiper>
 
             {/* Navigation buttons overlay */}
             <button
@@ -327,7 +327,7 @@ export default function PropertyGallery({ images: originalImages, propertyName }
                   }`}
                 >
                   <img
-                    src={image}
+                    src={getCardImageUrl(image)}
                     alt={`Thumbnail ${index + 1}`}
                     className="w-full h-full object-cover"
                     loading="lazy"

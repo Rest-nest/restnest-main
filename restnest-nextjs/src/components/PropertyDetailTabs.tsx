@@ -116,19 +116,21 @@ export default function PropertyDetailTabs({
 
   return (
     <div className="mb-6 md:mb-8">
-      <div className="flex flex-wrap gap-2 mb-4 md:mb-6">
+      <div className="mb-3 flex gap-1.5 overflow-x-auto py-1 md:mb-6 md:flex-wrap md:gap-2">
         {availableTabs.map((tab) => (
           <button
             key={tab.key}
             type="button"
             onClick={() => setActiveTab(tab.key)}
-            className={`px-6 py-3 font-medium transition-all ${
+            aria-pressed={activeTab === tab.key}
+            aria-label={tab.label}
+            className={`flex min-h-11 shrink-0 items-center whitespace-nowrap border px-2.5 text-sm font-medium transition-colors sm:px-4 md:px-6 md:text-base ${
               activeTab === tab.key
-                ? 'bg-gold text-white shadow-md'
-                : 'bg-white border-2 border-dark/10 text-dark/70 hover:border-gold/50 hover:text-gold'
+                ? 'border-gold bg-gold text-white'
+                : 'bg-white border-dark/10 text-dark/70 hover:border-gold/50 hover:text-gold'
             }`}
           >
-            {tab.label}
+            {tab.key === "bedrooms" ? <><span className="md:hidden">Bedrooms</span><span className="hidden md:inline">{tab.label}</span></> : tab.label}
           </button>
         ))}
       </div>
@@ -211,7 +213,7 @@ export default function PropertyDetailTabs({
             ))}
           </div>
 
-          <div className="relative -ml-5 -mr-5 w-screen overflow-x-auto scrollbar-hide snap-x snap-mandatory scroll-smooth overscroll-x-contain scroll-px-5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden md:hidden">
+          <div className="relative w-full overflow-x-auto scrollbar-hide snap-x snap-mandatory scroll-smooth overscroll-x-contain [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden md:hidden">
             <div className="flex w-fit items-start self-stretch gap-4 px-5">
               {whereYoullSleep.map((room, index) => (
                 <div
