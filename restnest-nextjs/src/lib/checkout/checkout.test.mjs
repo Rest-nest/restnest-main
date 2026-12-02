@@ -75,14 +75,19 @@ test('an equal total across two charges is not a valid single payment', () => {
   assert.equal(initialChargeMatches([{ ...paid, amount: 50 }, { ...upcoming, scheduledDate: '2027-04-02' }], split), false)
 })
 
-test('card checkout requires separate activation and both live Stripe keys', () => {
+test('card checkout accepts standard and restricted live Stripe keys only after activation', () => {
   const env = { CHECKOUT_MODE: 'hostaway', CHECKOUT_ORIGIN: 'https://restnest.ca',
     HOSTAWAY_CHECKOUT_REVIEW_ENABLED: 'true', HOSTAWAY_RESERVATION_WRITES_ENABLED: 'true',
     HOSTAWAY_CHECKOUT_IDEMPOTENCY_SECRET: 'a'.repeat(64), STRIPE_PUBLISHABLE_KEY: 'pk_live_example', STRIPE_SECRET_KEY: 'sk_live_example' }
   assert.equal(hostawayCardSetupOrigin(env), null)
   const enabled = { ...env, HOSTAWAY_ONSITE_CHECKOUT_ENABLED: 'true' }
   assert.equal(hostawayCardSetupOrigin(enabled), env.CHECKOUT_ORIGIN)
-  assert.equal(hostawayCardSetupOrigin({ ...enabled, STRIPE_SECRET_KEY: 'sk_test_example' }), null)
+  const restricted = { ...enabled, STRIPE_SECRET_KEY: 'rk_live_example' }
+  assert.equal(hostawayCardSetupOrigin(restricted), env.CHECKOUT_ORIGIN)
+  assert.equal(hostawayCardSetupOrigin({ ...restricted, HOSTAWAY_RESERVATION_WRITES_ENABLED: 'false' }), null)
+  for (const invalid of ['sk_test_example', 'rk_test_example', 'pk_live_example', 'rk_live_', 'rk_live_example trailing']) {
+    assert.equal(hostawayCardSetupOrigin({ ...enabled, STRIPE_SECRET_KEY: invalid }), null)
+  }
 })
 
 test('Hostaway review can be enabled without enabling reservation writes or staging', () => {

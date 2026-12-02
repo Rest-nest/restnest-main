@@ -39,7 +39,7 @@ export function hostawayReviewOrigin(env: Record<string, string | undefined> = p
 
 export function hostawayCardSetupOrigin(env: Record<string, string | undefined> = process.env) {
   if (env.HOSTAWAY_ONSITE_CHECKOUT_ENABLED !== 'true'
-    || !env.STRIPE_SECRET_KEY?.startsWith('sk_live_')
+    || !/^(sk|rk)_live_\S+$/.test(env.STRIPE_SECRET_KEY ?? '')
     || !env.STRIPE_PUBLISHABLE_KEY?.startsWith('pk_live_')) return null
   return hostawayReviewOrigin(env) && hostawayCheckoutOrigin(env)
 }
