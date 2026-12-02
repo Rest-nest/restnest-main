@@ -23,3 +23,23 @@ export function checkoutRewardsShareDatabase(env: Record<string, string | undefi
 export function checkoutOrigin(env: Record<string, string | undefined> = process.env) {
   return checkoutMode(env) === 'staging' ? new URL(env.CHECKOUT_ORIGIN!).origin : null
 }
+
+export function hostawayCheckoutOrigin(env: Record<string, string | undefined> = process.env) {
+  if (env.CHECKOUT_MODE !== 'hostaway' || env.HOSTAWAY_RESERVATION_WRITES_ENABLED !== 'true'
+    || !/^[a-f0-9]{64}$/i.test(env.HOSTAWAY_CHECKOUT_IDEMPOTENCY_SECRET ?? '')) return null
+  const origin = env.CHECKOUT_ORIGIN
+  return origin === 'https://restnest.ca' || origin === 'https://www.restnest.ca' ? origin : null
+}
+
+export function hostawayReviewOrigin(env: Record<string, string | undefined> = process.env) {
+  if (env.CHECKOUT_MODE !== 'hostaway' || env.HOSTAWAY_CHECKOUT_REVIEW_ENABLED !== 'true') return null
+  const origin = env.CHECKOUT_ORIGIN
+  return origin === 'https://restnest.ca' || origin === 'https://www.restnest.ca' ? origin : null
+}
+
+export function hostawayCardSetupOrigin(env: Record<string, string | undefined> = process.env) {
+  if (env.HOSTAWAY_ONSITE_CHECKOUT_ENABLED !== 'true'
+    || !env.STRIPE_SECRET_KEY?.startsWith('sk_live_')
+    || !env.STRIPE_PUBLISHABLE_KEY?.startsWith('pk_live_')) return null
+  return hostawayReviewOrigin(env) && hostawayCheckoutOrigin(env)
+}

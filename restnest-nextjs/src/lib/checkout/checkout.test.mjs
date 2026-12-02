@@ -3,11 +3,77 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkoutMode } from './config.ts'
+import { checkoutMode, hostawayCheckoutOrigin, hostawayReviewOrigin } from './config.ts'
 import { DEMO_PROPERTY, selection, owned, balanceDueDate, publicAttempt, mockQuote, prepare, confirm, authenticate, reconcile, RETENTION_MS } from './domain.ts'
 import { MockCheckoutStore } from './store.ts'
 import { CheckoutService } from './service.ts'
-import { normalizeFinancials } from './financials.ts'
+import { hostawayCrmStatus, normalizeFinancials } from './financials.ts'
+import { checkPaymentEvidence } from '../../../scripts/hostaway-payment-evidence.mjs'
+import { hostawayPaymentState, initialChargeMatches } from './hostaway-payment-state.ts'
+import { hostawayCardSetupOrigin } from './config.ts'
+
+test('the on-site flow reports only amounts confirmed by Hostaway', () => {
+  const expected = { reservationId: 10, listingId: 20, totalCents: 10000, dueCents: 5000 }
+  const reservation = { id: 10, listingMapId: 20, currency: 'CAD', totalPrice: 100, status: 'new' }
+  assert.equal(hostawayPaymentState({ ...reservation, status: 'inquiry', remainingBalance: 50, paymentStatus: 'Partially Paid' }, expected), 'pending')
+  assert.equal(hostawayPaymentState({ ...reservation, remainingBalance: 50, paymentStatus: 'Partially Paid' }, expected), 'deposit_paid')
+  assert.equal(hostawayPaymentState({ ...reservation, remainingBalance: 0, paymentStatus: 'Paid' }, expected), 'needs_review')
+  assert.equal(hostawayPaymentState({ ...reservation, remainingBalance: 0, paymentStatus: 'Paid' }, { ...expected, dueCents: 10000 }), 'paid')
+  assert.equal(hostawayPaymentState({ ...reservation, remainingBalance: 0, paymentStatus: 'Unknown' }, { ...expected, dueCents: 10000 }), 'pending')
+})
+
+test('an equal total across two charges is not a valid single payment', () => {
+  const expected = { reservationId: 10, totalCents: 10000, dueCents: 10000, balanceDate: null }
+  const paid = { reservationId: 10, type: 'charge', currency: 'CAD', paymentProvider: 'stripe', status: 'paid', amount: 100 }
+  assert.equal(initialChargeMatches([paid], expected), true)
+  assert.equal(initialChargeMatches([{ ...paid, amount: 50 }, { ...paid, amount: 50 }], expected), false)
+  const split = { ...expected, dueCents: 5000, balanceDate: '2027-04-01' }
+  const upcoming = { ...paid, status: 'awaiting', scheduledDate: '2027-04-01 11:00:00', amount: 50 }
+  assert.equal(initialChargeMatches([{ ...paid, amount: 50 }, upcoming], split), true)
+  assert.equal(initialChargeMatches([{ ...paid, amount: 50 }, { ...upcoming, scheduledDate: '2027-04-02' }], split), false)
+})
+
+test('card checkout requires separate activation and both live Stripe keys', () => {
+  const env = { CHECKOUT_MODE: 'hostaway', CHECKOUT_ORIGIN: 'https://restnest.ca',
+    HOSTAWAY_CHECKOUT_REVIEW_ENABLED: 'true', HOSTAWAY_RESERVATION_WRITES_ENABLED: 'true',
+    HOSTAWAY_CHECKOUT_IDEMPOTENCY_SECRET: 'a'.repeat(64), STRIPE_PUBLISHABLE_KEY: 'pk_live_example', STRIPE_SECRET_KEY: 'sk_live_example' }
+  assert.equal(hostawayCardSetupOrigin(env), null)
+  const enabled = { ...env, HOSTAWAY_ONSITE_CHECKOUT_ENABLED: 'true' }
+  assert.equal(hostawayCardSetupOrigin(enabled), env.CHECKOUT_ORIGIN)
+  assert.equal(hostawayCardSetupOrigin({ ...enabled, STRIPE_SECRET_KEY: 'sk_test_example' }), null)
+})
+
+test('Hostaway review can be enabled without enabling reservation writes or staging', () => {
+  const env = { CHECKOUT_MODE: 'hostaway', CHECKOUT_ORIGIN: 'https://restnest.ca' }
+  assert.equal(hostawayReviewOrigin(env), null)
+  const review = { ...env, HOSTAWAY_CHECKOUT_REVIEW_ENABLED: 'true' }
+  assert.equal(hostawayReviewOrigin(review), env.CHECKOUT_ORIGIN)
+  assert.equal(hostawayCheckoutOrigin(review), null)
+  assert.equal(checkoutMode(review), 'disabled')
+  assert.equal(hostawayReviewOrigin({ ...review, CHECKOUT_ORIGIN: 'https://restnest.ca.example.com' }), null)
+})
+
+test('Hostaway CRM keeps pending stays tentative and requires payment evidence for refunds', () => {
+  assert.deepEqual(hostawayCrmStatus({ status: 'awaitingPayment', totalPrice: 100, remainingBalance: 100 }, false),
+    { status: 'tentative', paymentStatus: 'pending', cancelled: false })
+  assert.deepEqual(hostawayCrmStatus({ status: 'cancelled' }, false),
+    { status: 'cancelled', paymentStatus: 'pending', cancelled: true })
+  assert.deepEqual(hostawayCrmStatus({ status: 'new', totalPrice: 100, remainingBalance: 50 }, false),
+    { status: 'confirmed', paymentStatus: 'partial', cancelled: false })
+})
+
+test('Hostaway payment evidence distinguishes the 45-day cutoff from an early merged charge', () => {
+  const booking = { id: 10, listingMapId: 20, channelId: 2000, currency: 'CAD', status: 'new',
+    totalPrice: 100, remainingBalance: 0, reservationDate: '2027-01-01 10:00:00', arrivalDate: '2027-02-15' }
+  const charge = { id: 1, reservationId: 10, type: 'charge', status: 'paid', currency: 'CAD',
+    paymentProvider: 'stripe', isManual: 0, amount: 100, chargeDate: '2027-01-01' }
+  assert.equal(checkPaymentEvidence(booking, [charge], 20).result, 'match')
+  const later = { ...booking, arrivalDate: '2027-02-16' }
+  assert.equal(checkPaymentEvidence(later, [charge], 20).result, 'mismatch')
+  const balance = { ...charge, id: 2, status: 'awaiting', chargeDate: null, scheduledDate: '2027-01-02', amount: 50 }
+  assert.equal(checkPaymentEvidence({ ...later, remainingBalance: 50 }, [{ ...charge, amount: 50 }, balance], 20).result, 'match')
+  assert.equal(checkPaymentEvidence(booking, [{ ...charge, isManual: 1 }], 20).result, 'inconclusive')
+})
 
 // Keep calendar, quote age and durable cleanup tests independent of the execution date.
 test.mock.method(Date, 'now', () => Date.parse('2027-03-01T12:00:00Z'))

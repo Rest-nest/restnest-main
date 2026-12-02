@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { dueNowCents } from './payment-schedule.ts'
+import { BALANCE_LEAD_DAYS, dueNowCents } from './payment-schedule.ts'
 
 export class CheckoutError extends Error {
   status: number
@@ -38,7 +38,7 @@ export function balanceDueDate(checkIn: string, now: number): string | undefined
   const parts = new Intl.DateTimeFormat('en', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now)
   const datePart = (type: string) => parts.find(part => part.type === type)?.value
   const today = `${datePart('year')}-${datePart('month')}-${datePart('day')}`
-  const deadline = new Date(Date.parse(checkIn) - 45 * 86400000).toISOString().slice(0, 10)
+  const deadline = new Date(Date.parse(checkIn) - BALANCE_LEAD_DAYS * 86400000).toISOString().slice(0, 10)
   return deadline > today ? deadline : undefined
 }
 

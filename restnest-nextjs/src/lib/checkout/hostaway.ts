@@ -23,6 +23,22 @@ export async function readHostawayQuote(listingId: number, startingDate: string,
   return read(`listings/${listingId}/calendar/priceDetails`, { startingDate, endingDate, numberOfGuests, version: 2, ...(components?.length ? { components } : {}) })
 }
 
+export async function requireCadHostawayListing(listingId: number) {
+  if (!Number.isSafeInteger(listingId) || listingId < 1) throw new CheckoutError('Property unavailable.', 404)
+  const listing = await read(`listings/${listingId}`)
+  if (Number(listing?.id) !== listingId || listing?.currencyCode !== 'CAD') {
+    throw new CheckoutError('This property does not have verified CAD pricing.', 409)
+  }
+}
+
+export async function hostawayStripeKey(listingId: number): Promise<string> {
+  const result = await read(`stripe/publishableKey/${listingId}`)
+  if (typeof result?.stripePublishableApiKey !== 'string' || !result.stripePublishableApiKey.startsWith('pk_live_')) {
+    throw new CheckoutError('The payment account for this property is unavailable.', 503)
+  }
+  return result.stripePublishableApiKey
+}
+
 type HostawayPriceComponent = {
   listingFeeSettingId?: unknown
   isDeleted?: unknown
@@ -100,6 +116,10 @@ export function decodeHostawayQuote(input: Selection, property: MockProperty, ra
 
 /** Read-only Hostaway pricing. It never creates a reservation or payment. */
 export async function hostawayQuote(input: Selection, property: MockProperty, selectedAddOns: CheckoutAddOnSelection[] = []): Promise<Quote> {
+  return (await hostawayPricedStay(input, property, selectedAddOns)).quote
+}
+
+export async function hostawayPricedStay(input: Selection, property: MockProperty, selectedAddOns: CheckoutAddOnSelection[] = []) {
   if (!property.hostawayListingId) throw new CheckoutError('This property is not connected to Hostaway pricing.', 409)
   try {
     const { hostawayListingId } = property
@@ -116,14 +136,36 @@ export async function hostawayQuote(input: Selection, property: MockProperty, se
     const includedIds = new Set(source.filter(component => component && !hostawayFlag(component.isDeleted)
       && isIncludedInTotal(component.isIncludedInTotalPrice)).map(component => Number(component.listingFeeSettingId)))
     const addOns = readCheckoutAddOns(Array.isArray(feeSettings) ? feeSettings : [], includedIds)
-    if (!selectedAddOns.length) return { ...baseline, addOns }
+    if (!selectedAddOns.length) return { quote: { ...baseline, addOns }, financeField: baseResult?.components }
     const components = selectCheckoutAddOns(addOns, selectedAddOns)
     const result = await readHostawayQuote(hostawayListingId, checkIn, checkOut, guests, components)
-    return { ...decodeHostawayQuote(input, property, result, selectedAddOns), addOns }
+    return { quote: { ...decodeHostawayQuote(input, property, result, selectedAddOns), addOns }, financeField: result?.components }
   } catch (error) {
     if (error instanceof CheckoutError) throw error
     throw new CheckoutError('Hostaway pricing is temporarily unavailable.', 503)
   }
+}
+
+export async function createHostawayCheckoutInquiry(listingId: number, quote: Quote, guest: import('./domain').GuestContact, financeField: unknown, reference: string) {
+  if (!Array.isArray(financeField) || !financeField.length) throw new CheckoutError('Hostaway did not return booking price details.', 409)
+  return read('reservations?provider=' + encodeURIComponent(reference), {
+    listingMapId: listingId, channelId: 2000, status: 'inquiry',
+    arrivalDate: quote.checkIn, departureDate: quote.checkOut, numberOfGuests: quote.guests,
+    guestName: guest.name, guestEmail: guest.email, guestPhone: guest.phone,
+    totalPrice: quote.totalCents / 100, currency: quote.currency, financeField,
+  })
+}
+
+export async function attachHostawayCheckoutCard(reservationId: number, paymentMethodId: string) {
+  return read(`paymentCards/${reservationId}/addPaymentMethodId`, { paymentMethodId })
+}
+
+export async function readHostawayCheckoutReservation(reservationId: number) {
+  return read(`reservations/${reservationId}?includePayments=1`)
+}
+
+export async function readHostawayCheckoutCharges(reservationId: number) {
+  return read(`guestPayments/charges?reservationId=${reservationId}&limit=100`)
 }
 
 /** Call only after verifying the guest owns this reservation. Fake simulation IDs are rejected. */

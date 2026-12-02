@@ -6,7 +6,7 @@ The accepted architecture keeps checkout in RestNest and collection in Hostaway 
 
 An explicitly enabled staging flow connects the public property form, RestNest checkout, staging Admin Dashboard, and Guest Portal. Starting checkout creates a tentative/pending staging booking. A successful simulated payment updates the same booking to confirmed/paid and links its `RN-STG-*` reference to the verified Guest Portal account. Decline, authentication, timeout, availability and price-change states remain available for review. It creates no Hostaway reservation, card, SetupIntent or Stripe charge and collects no card information.
 
-External collection is unavailable. Setting `CHECKOUT_MODE=test`, `mock`, or `live` cannot activate it. Only the explicit staging mode can create staging database records, and live RestNest hostnames are rejected.
+Staging also supports Stripe Sandbox when explicitly configured. It updates staging records without creating a Hostaway reservation. External live collection is unavailable. Setting `CHECKOUT_MODE=live` or switching to live Stripe keys cannot activate it. The checkout rejects production RestNest hostnames.
 
 ### Staging configuration
 
@@ -39,6 +39,24 @@ These findings were supplied from the preceding authorized read-only inspection;
 - `GET /v1/guestPayments/charges?reservationId={id}` supplies charge state and provider references. Guest reads remain restricted to the verified reservation owner. If charges cannot be read, the existing reservation summary remains available with `transactionsAvailable: false`.
 
 ## External prerequisites that remain incomplete
+
+The production review endpoint `POST /properties/<slug>/checkout-quote` resolves the listing server-side, checks the existing property access cookie when required, verifies CAD with Hostaway and calculates the expected deposit and balance from the current quote. Review is enabled by `CHECKOUT_MODE=hostaway`, `HOSTAWAY_CHECKOUT_REVIEW_ENABLED=true`, and an exact production `CHECKOUT_ORIGIN`.
+
+The same route now handles card setup, submission and status. The property form selects this flow only when the on-site flag is on. Stripe Elements verifies the card against a SetupIntent. RestNest rechecks the price and schedule before claiming the attempt in the database, creates a Hostaway direct inquiry using the original price components, and associates the verified Stripe PaymentMethod. To show the initial payment as confirmed, RestNest checks Hostaway's reservation balance and charge timeline. It expects one full charge for the short stay or a paid deposit and the correctly scheduled balance for the split. A successful SetupIntent never counts as payment. The checkout does not use the legacy inquiry proxy or issue a Stripe charge directly.
+
+Keep `HOSTAWAY_ONSITE_CHECKOUT_ENABLED` unset until the provider flow is verified. Before release, apply `20261202000000_hostaway_checkout_handoffs.sql` and then `20261202010000_hostaway_checkout_payment_state.sql` to the server-side guest portal database. The on-site flag also requires `HOSTAWAY_RESERVATION_WRITES_ENABLED=true`, a dedicated 64-character hex `HOSTAWAY_CHECKOUT_IDEMPOTENCY_SECRET`, and the client's live `STRIPE_PUBLISHABLE_KEY` and `STRIPE_SECRET_KEY`. The listing's Stripe publishable key must match the configured key. Verify that attaching the PaymentMethod through the API promotes or otherwise activates the inquiry, starts the first payment and supports charge-level 3DS. This implementation does not force a status change or schedule an independent charge. Confirm the charge timeline for both sides of the 45-day boundary before inviting guests to use this flow.
+
+If an attempt reaches Hostaway but its result is uncertain, RestNest does not automatically retry the create or attachment. Look up the attempt in `hostaway_checkout_handoffs`. A create uses the Hostaway source `restnest-<attempt_id>`; use it to locate the provider record before deciding how to resolve the attempt.
+
+The 2 December 2026 read-only recheck authenticated and fetched reservations successfully. Hostaway returned a live-mode Stripe publishable key for listing `259116` and two online card policy groups with 50% at booking and the remainder 45 days before arrival. The rule response did not expose listing or channel assignments. This establishes credential access and rule configuration only. No reservation, card, or charge was created.
+
+To repeat the account checks from the repository root, run `node --env-file=<path-to-site-env> restnest-nextjs/scripts/check-hostaway.mjs 259116`. The script prints the detected Stripe mode and matching policy count without printing credentials or guest records.
+
+Optionally pass IDs of existing direct reservations on the same listing after the listing ID. The script reads their payment timelines and reports whether RestNest's expected deposit and balance were observed. For the split case, use a reservation whose deposit was paid and whose balance is still scheduled. Include samples booked at 45 and 46 days before arrival. A match is evidence for that reservation only. The script does not create reservations or run charges.
+
+A follow-up read of listing `259116` found nine eligible direct CAD reservations and no samples booked at exactly 45 or 46 days before arrival. The account's behavior at that boundary remains unverified.
+
+Hostaway documents that automatic charges due within 24 hours of one another are merged and that this behavior cannot be disabled. That can move the second charge into the first for a reservation just outside the 45-day cutoff. Verify this boundary with the account or obtain an approved change to the payment policy before activating live checkout. The API documents attaching a Stripe PaymentMethod to a reservation, but that call alone does not establish when the first amount is collected or how the on-site flow handles charge-level 3DS. The hosted Guest Portal is a documented alternative if a redirect is approved.
 
 1. Obtain a verified isolated Hostaway account/listing and a supported test-mode Stripe connection. Never use the inspected live connection as a payment sandbox.
 2. Confirm account-specific applicability of the auto-payment rules to direct reservations (`channelId: 2000`), timing, deposits, cancellations and short-notice bookings.

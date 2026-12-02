@@ -1,6 +1,9 @@
 'use client'
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
+import type { Review, Stay } from '@/components/HostawayCheckout'
+import { readHostawayCheckoutAccess, requestHostawayCheckout, type HostawayCheckoutAccess } from '@/lib/checkout/hostaway-browser'
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react'
 import DatePicker from 'react-datepicker'
 import 'react-datepicker/dist/react-datepicker.css'
@@ -11,6 +14,8 @@ import {
   type PriceBreakdown,
 } from '@/lib/hostaway-client'
 import { trackBookingRedirect, trackPropertyInquiry } from '@/lib/analytics'
+
+const HostawayCheckout = dynamic(() => import('@/components/HostawayCheckout'), { ssr: false })
 
 interface PropertyBookingFormProps {
   propertyId: string
@@ -47,6 +52,10 @@ export default function PropertyBookingForm({
   const [pricingError, setPricingError] = useState<string | null>(null)
   const [isDesktopViewport, setIsDesktopViewport] = useState(false)
   const [stagingCheckoutEnabled, setStagingCheckoutEnabled] = useState(false)
+  const [hostawayCheckoutEnabled, setHostawayCheckoutEnabled] = useState(false)
+  const [hostawayReview, setHostawayReview] = useState<{ stay: Stay; review: Review } | null>(null)
+  const [hostawayRecovery, setHostawayRecovery] = useState<HostawayCheckoutAccess | null>(null)
+  const showHostawayCheckout = Boolean(hostawayReview || hostawayRecovery)
   const formId = useId()
   const mobileBodyRef = useRef<HTMLDivElement | null>(null)
   const mobileTitleRef = useRef<HTMLHeadingElement | null>(null)
@@ -94,7 +103,12 @@ export default function PropertyBookingForm({
     let active = true
     fetch('/api/checkout/config', { cache: 'no-store' })
       .then(response => response.ok ? response.json() : { staging: false })
-      .then(result => { if (active) setStagingCheckoutEnabled(result.staging === true) })
+      .then(result => {
+        if (!active) return
+        setStagingCheckoutEnabled(result.staging === true)
+        setHostawayCheckoutEnabled(result.hostaway === true)
+        if (result.hostaway === true) setHostawayRecovery(readHostawayCheckoutAccess())
+      })
       .catch(() => { if (active) setStagingCheckoutEnabled(false) })
     return () => { active = false }
   }, [])
@@ -268,7 +282,14 @@ export default function PropertyBookingForm({
           throw new Error('Please enter your phone number to continue to checkout.')
         }
 
-        if (!stagingCheckoutEnabled) throw new Error('Staging checkout is temporarily unavailable. Please try again shortly.')
+        if (hostawayCheckoutEnabled) {
+          const stay = { checkIn: bookingPayload.check_in_date, checkOut: bookingPayload.check_out_date, guests, name, email, phone }
+          const review = await requestHostawayCheckout<Review>({ action: 'review', checkIn: stay.checkIn, checkOut: stay.checkOut, guests })
+          setHostawayReview({ stay, review })
+          return
+        }
+
+        if (!stagingCheckoutEnabled) throw new Error('Checkout is temporarily unavailable. Please try again shortly.')
         sessionStorage.setItem(`restnest-staging-checkout-prefill:${propertyId}`, JSON.stringify({
           checkIn: bookingPayload.check_in_date,
           checkOut: bookingPayload.check_out_date,
@@ -359,7 +380,12 @@ export default function PropertyBookingForm({
         )}
       </div>
 
-      {successMessage ? (
+      {showHostawayCheckout ? (
+        <HostawayCheckout checkout={hostawayReview} recovery={hostawayRecovery} onBack={() => {
+          setHostawayReview(null)
+          setHostawayRecovery(null)
+        }} />
+      ) : successMessage ? (
         <div className="animate-fadeIn py-8 text-center">
           <div className="w-20 h-20 mx-auto mb-6 bg-green-50 flex items-center justify-center border-4 border-green-100">
             <svg xmlns="http://www.w3.org/2000/svg" className="h-10 w-10 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -707,11 +733,11 @@ export default function PropertyBookingForm({
             <DialogPanel className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl">
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-dark/10 px-4 py-3">
                 <div className="min-w-0">
-                  {!successMessage && (
+                  {!successMessage && !showHostawayCheckout && (
                     <p className="text-xs font-semibold text-dark/65">Step {bookingStep} of 2</p>
                   )}
                   <DialogTitle as="h2" ref={mobileTitleRef} tabIndex={-1} className="text-xl font-medium text-dark outline-none">
-                    {successMessage ? bookingTitle : bookingStep === 1 ? 'Dates & guests' : 'Contact details'}
+                    {showHostawayCheckout ? 'Secure checkout' : successMessage ? bookingTitle : bookingStep === 1 ? 'Dates & guests' : 'Contact details'}
                   </DialogTitle>
                 </div>
                 <button
@@ -728,7 +754,7 @@ export default function PropertyBookingForm({
                 {bookingContent}
               </div>
 
-              {!successMessage && (
+              {!successMessage && !showHostawayCheckout && (
                 <div className="shrink-0 border-t border-gold/20 bg-white px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                   {bookingStep === 1 && (!canProceedToNextStep() || displayPrice > 0) && (
                     <div className="mb-2 text-sm text-dark/75" aria-live="polite">

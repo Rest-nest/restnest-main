@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getHostawayReservations, type GuestReservation } from '@/lib/guest-portal/hostaway'
 import { noStoreHeaders } from '@/lib/guest-portal/security'
 import { guestPortalStore } from '@/lib/guest-portal/store'
+import { hostawayCrmStatus } from '@/lib/checkout/financials'
 
 export const runtime = 'nodejs'
 
@@ -50,10 +51,7 @@ export async function POST(request: NextRequest) {
           const { error } = await db.from('guests').update({ booked: true }).eq('id', guestId)
           if (error) throw error
         }
-        const cancelled = booking.status === 'cancelled'
-        const remaining = amount(booking.remainingBalance)
-        const paymentStatus = cancelled ? 'refunded' : remaining == null ? 'pending' : remaining <= 0.005 ? 'paid' : remaining < (amount(booking.totalPrice) ?? remaining) ? 'partial' : 'pending'
-        const status = cancelled ? 'cancelled' : booking.status === 'inquiry' ? 'tentative' : dateHasPassed(booking.departureDate) ? 'checked_out' : 'confirmed'
+        const { cancelled, paymentStatus, status } = hostawayCrmStatus(booking, dateHasPassed(booking.departureDate))
         const { error: bookingError } = await db.from('bookings').upsert({
           hostaway_reservation_id: booking.id, managed_by_hostaway: true, guest_id: guestId, property_id: propertyId,
           check_in_date: booking.arrivalDate, check_out_date: booking.departureDate,

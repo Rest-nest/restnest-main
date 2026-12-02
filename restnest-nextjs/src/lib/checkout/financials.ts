@@ -6,6 +6,22 @@ const object = (value: unknown): value is Record<string, unknown> => Boolean(val
 const reference = (value: unknown): string | null => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(value) ? value : null
 const fields = (value: Record<string, unknown>, names: string[], type: 'number' | 'string') => names.every(name => value[name] == null || (typeof value[name] === type && (type !== 'number' || Number.isFinite(value[name]))))
 
+export function hostawayCrmStatus(reservation: ReservationFinancials & { status?: string | null }, departurePassed: boolean) {
+  const cancelled = reservation.status === 'cancelled'
+  const status = cancelled ? 'cancelled'
+    : ['declined', 'expired', 'inquiryDenied', 'inquiryTimedout', 'inquiryNotPossible'].includes(reservation.status ?? '') ? 'lost'
+    : ['new', 'modified', 'confirmed', 'ownerStay'].includes(reservation.status ?? '')
+      ? departurePassed ? 'checked_out' : 'confirmed'
+      : 'tentative'
+
+  const { status: financialStatus } = normalizeFinancials(reservation)
+  const label = typeof reservation.paymentStatus === 'string' ? reservation.paymentStatus.trim().toLowerCase() : ''
+  const paymentStatus = label === 'refunded' ? 'refunded'
+    : financialStatus === 'paid' ? 'paid'
+    : financialStatus === 'partially_paid' ? 'partial' : 'pending'
+  return { cancelled, status, paymentStatus }
+}
+
 /** Optional provider details are untrusted runtime input; malformed details must not hide totals. */
 export function decodeHostawayCharges(value: unknown): HostawayCharge[] | null {
   if (!Array.isArray(value) || value.some(charge => !object(charge)
