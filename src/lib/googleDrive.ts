@@ -6,6 +6,10 @@ const TOKEN_KEY = 'restnest_gdrive_token';
 let gisLoaded = false;
 let accessToken: string | null = null;
 
+export function isGoogleDriveConfigured(): boolean {
+  return Boolean(CLIENT_ID);
+}
+
 function getGis(): any {
   return (window as any).google?.accounts?.oauth2;
 }
@@ -47,9 +51,13 @@ export function getAccessToken(): string | null {
 }
 
 export async function connect(): Promise<boolean> {
-  const gis = getGis();
-  if (!gis) await initGoogleDrive();
+  let gis = getGis();
+  if (!gis) {
+    await initGoogleDrive();
+    gis = getGis();
+  }
   if (!CLIENT_ID) return false;
+  if (!gis) return false;
 
   return new Promise((resolve) => {
     let tc: any = null;

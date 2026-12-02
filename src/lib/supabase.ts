@@ -359,6 +359,7 @@ export interface Booking {
   payout_amount?: number;
   status: 'tentative' | 'confirmed' | 'checked_in' | 'checked_out' | 'cancelled' | 'lost';
   confirmation_code?: string;
+  booking_property_title?: string;
   platform?: string;
   is_cancelled: boolean;
   cancellation_date?: string;
@@ -371,6 +372,8 @@ export interface Booking {
   guest_rating?: number;
   guest_review?: string;
   created_by?: string;
+  hostaway_reservation_id?: number;
+  managed_by_hostaway?: boolean;
   guest?: Guest;
   property?: Property;
 }

@@ -81,6 +81,10 @@ export function useBookings() {
 
   const updateBooking = async (id: string, updates: Partial<Booking>) => {
     try {
+      const current = bookings.find((booking) => booking.id === id);
+      if (current?.managed_by_hostaway) throw new Error('This booking is managed in Hostaway.');
+      if (current?.platform === 'restnest_staging' && current.payment_method === 'etransfer')
+        throw new Error('Use the e-transfer actions in Guest Portal Bookings.');
       const { error } = await supabase
         .from('bookings')
         .update(updates)
@@ -98,6 +102,8 @@ export function useBookings() {
 
   const deleteBooking = async (id: string) => {
     try {
+      const current = bookings.find((booking) => booking.id === id);
+      if (current?.managed_by_hostaway) throw new Error('This booking is managed in Hostaway.');
       const { error } = await supabase
         .from('bookings')
         .delete()

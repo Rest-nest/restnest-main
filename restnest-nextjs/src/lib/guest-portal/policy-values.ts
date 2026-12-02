@@ -6,7 +6,7 @@ export interface GuestAccessPolicy {
 }
 
 export const DEFAULT_GUEST_POLICY: GuestAccessPolicy = {
-  address_hours: 48, guide_hours: null, door_hours: 24, checkout_hours: 0,
+  address_hours: 24, guide_hours: null, door_hours: 24, checkout_hours: 0,
 }
 
 export function parseGuestPolicy(value: unknown): GuestAccessPolicy | null {

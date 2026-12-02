@@ -1,6 +1,12 @@
 import 'server-only'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
 
 const subject = 'Your RestNest verification code'
+const logoFilename = 'restnest-email-logo.png'
+let logoBytes: Promise<Buffer> | undefined
+const emailLogo = () => logoBytes ??= readFile(path.join(process.cwd(), 'public/assets', logoFilename))
+  .catch(error => { logoBytes = undefined; throw error })
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, character => ({
@@ -17,7 +23,7 @@ export function guestCodeEmail(code: string): { text: string; html: string } {
 <div style="display:none!important;visibility:hidden;opacity:0;height:0;width:0;overflow:hidden;color:transparent;">Your private RestNest sign-in code expires in 10 minutes.</div>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f7f6f3;"><tr><td align="center" style="padding:32px 16px 40px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;">
-<tr><td style="padding:0 0 22px;text-align:center;"><span style="display:inline-block;vertical-align:middle;border:1px solid #a88f6c;width:34px;height:34px;line-height:34px;text-align:center;color:#927959;font-family:Georgia,serif;font-size:21px;">R</span><span style="display:inline-block;vertical-align:middle;padding-left:11px;color:#273039;font-family:Georgia,serif;font-size:23px;letter-spacing:.02em;">RestNest</span></td></tr>
+<tr><td style="padding:0 0 22px;text-align:center;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center"><tr><td width="49" style="width:49px;vertical-align:middle;"><img src="cid:restnest-email-logo.png" alt="" width="49" height="49" style="display:block;width:49px;height:49px;border:0;"></td><td style="padding-left:11px;vertical-align:middle;color:#273039;font-family:Georgia,serif;font-size:23px;letter-spacing:.02em;">RestNest</td></tr></table></td></tr>
 <tr><td style="background:#ffffff;border:1px solid #e7e2da;border-top:3px solid #a88f6c;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr><td style="padding:42px 44px 36px;">
 <p style="margin:0 0 13px;color:#927959;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">Private guest access</p>
@@ -52,6 +58,7 @@ export async function sendGuestCode(to: string, code: string): Promise<void> {
         subject,
         text: message.text,
         html: message.html,
+        attachments: [{ filename: logoFilename, content: (await emailLogo()).toString('base64'), content_id: logoFilename }],
       }),
       signal: AbortSignal.timeout(15_000),
       cache: 'no-store',
@@ -72,6 +79,7 @@ export async function sendGuestCode(to: string, code: string): Promise<void> {
   body.set('subject', subject)
   body.set('text', message.text)
   body.set('html', message.html)
+  body.append('inline', new Blob([new Uint8Array(await emailLogo())], { type: 'image/png' }), logoFilename)
   const response = await fetch(`https://${region}/v3/${encodeURIComponent(domain)}/messages`, {
     method: 'POST',
     headers: {

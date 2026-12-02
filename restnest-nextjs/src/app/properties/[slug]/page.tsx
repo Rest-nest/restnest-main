@@ -11,6 +11,7 @@ import { getEntityMetadata } from '@/lib/seo'
 import { cookies } from 'next/headers'
 import PropertyPasswordGate from './PropertyPasswordGate'
 import { hasPropertyAccess, propertyAccessCookieName } from '@/lib/property-access'
+import AmenityCategoryIcon from './AmenityCategoryIcon'
 
 interface PropertyPageProps {
   params: Promise<{ slug: string }>
@@ -148,6 +149,16 @@ export default async function PropertyPage({ params }: PropertyPageProps) {
     : `$${property.price_per_night?.toLocaleString('en-US') || 0}`
   const googleMapsApiKey =
     process.env.NEXT_PUBLIC_GOOGLE_MAP_API || process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || ''
+
+  type Amenity = NonNullable<NonNullable<typeof property.property_amenities>[number]["amenities"]>
+  const amenityGroups = new Map<string, Amenity[]>()
+  for (const { amenities } of property.property_amenities || []) {
+    if (!amenities) continue
+    const category = amenities.category?.trim() || 'Other amenities'
+    const group = amenityGroups.get(category)
+    if (group) group.push(amenities)
+    else amenityGroups.set(category, [amenities])
+  }
 
   const sortedPropertyImages = [...(property.property_images || [])].sort(
     (a, b) => {
@@ -321,6 +332,27 @@ export default async function PropertyPage({ params }: PropertyPageProps) {
 
       {/* Property Gallery */}
       <section className="container mx-auto px-4 md:px-8 pt-6 md:pt-8 pb-6 md:pb-10">
+        {/* Title and Location */}
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 md:mb-5">
+          <h1 className="text-3xl md:text-4xl lg:text-5xl font-light" style={{ lineHeight: 1.2 }}>
+            {property.title}
+          </h1>
+          <div className="flex items-center gap-1">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              className="w-5 h-5 text-gold"
+            >
+              <path
+                fillRule="evenodd"
+                d="M11.54 22.351l.07.04.028.016a.76.76 0 00.723 0l.028-.015.071-.041a16.975 16.975 0 001.144-.742 19.58 19.58 0 002.683-2.282c1.944-1.99 3.963-4.98 3.963-8.827a8.25 8.25 0 00-16.5 0c0 3.846 2.02 6.837 3.963 8.827a19.58 19.58 0 002.682 2.282 16.975 16.975 0 001.145.742zM12 13.5a3 3 0 100-6 3 3 0 000 6z"
+                clipRule="evenodd"
+              />
+            </svg>
+            <span className="text-dark/70 text-sm md:text-base">{locationName}</span>
+          </div>
+        </div>
         <PropertyGallery
           images={galleryImages}
           propertyTitle={property.title}
@@ -333,29 +365,7 @@ export default async function PropertyPage({ params }: PropertyPageProps) {
       <section className="container mx-auto px-4 md:px-8 pb-8 md:pb-12">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 md:gap-16">
           {/* Left Column - Property Information */}
-          <div className="lg:col-span-2">
-            {/* Title and Location */}
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-4">
-              <h1 className="text-3xl md:text-4xl lg:text-5xl font-light mb-3 md:mb-0 reveal-text" style={{ lineHeight: 1.2 }}>
-                {property.title}
-              </h1>
-              <div className="flex items-center gap-1 mb-4">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                  className="w-5 h-5 text-gold"
-                >
-                  <path
-                    fillRule="evenodd"
-                    d="M11.54 22.351l.07.04.028.016a.76.76 0 00.723 0l.028-.015.071-.041a16.975 16.975 0 001.144-.742 19.58 19.58 0 002.683-2.282c1.944-1.99 3.963-4.98 3.963-8.827a8.25 8.25 0 00-16.5 0c0 3.846 2.02 6.837 3.963 8.827a19.58 19.58 0 002.682 2.282 16.975 16.975 0 001.145.742zM12 13.5a3 3 0 100-6 3 3 0 000 6z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-                <span className="text-dark/70 text-sm md:text-base">{locationName}</span>
-              </div>
-            </div>
-
+          <div className="min-w-0 lg:col-span-2">
             {/* Quick Stats - Property Highlights */}
             <div className="bg-gradient-to-r from-gold/5 to-transparent border-l-4 border-gold p-4 md:p-5 mb-6 md:mb-8">
               <p className="text-xs font-semibold text-gold uppercase tracking-wider mb-4">Property Highlights</p>
@@ -416,38 +426,38 @@ export default async function PropertyPage({ params }: PropertyPageProps) {
             />
 
             {/* Amenities */}
-            {property.property_amenities && property.property_amenities.length > 0 && (
-              <div className="mb-8 pb-8 border-b border-dark/10">
-                <h2 className="text-2xl md:text-3xl font-light mb-2">Property Amenities</h2>
-                <p className="text-dark/60 mb-6 text-sm">Everything you need for a comfortable stay</p>
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                  {property.property_amenities
-                    .filter((pa) => pa.amenities)
-                    .map((pa, index) => (
-                      <div key={index} className="flex items-center gap-2 text-dark/80">
-                        {pa.amenities.icon ? (
-                          <span className="text-xl">{pa.amenities.icon}</span>
-                        ) : (
-                            <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            strokeWidth="1.5"
-                            stroke="currentColor"
-                            className="w-5 h-5 text-gold flex-shrink-0"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                            />
-                          </svg>
-                        )}
-                        <span>{pa.amenities.name}</span>
-                      </div>
-                    ))}
+            {amenityGroups.size > 0 && (
+              <section aria-labelledby="property-amenities" className="mb-8">
+                <h2 id="property-amenities" className="mb-4 text-2xl font-light md:text-3xl">
+                  Property Amenities
+                </h2>
+                <div className="divide-y divide-dark/10 border border-dark/10 bg-white">
+                  {Array.from(amenityGroups, ([category, amenities]) => (
+                    <details key={category} name="property-amenities" className="group open:bg-gold/5">
+                      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 py-2.5 text-dark hover:bg-gold/5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-dark sm:gap-4 sm:px-5 [&::-webkit-details-marker]:hidden">
+                        <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center border border-gold/30 bg-gold/10 text-gold">
+                          <AmenityCategoryIcon category={category} />
+                        </span>
+                        <span className="min-w-0 flex-1 break-words text-sm font-medium sm:text-base">{category}</span>
+                        <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-dark/70">
+                          {amenities.length} {amenities.length === 1 ? 'item' : 'items'}
+                        </span>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="size-4 shrink-0 text-dark/70 group-open:rotate-180 motion-safe:transition-transform">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" />
+                        </svg>
+                      </summary>
+                      <ul className="mx-4 grid gap-x-8 gap-y-2.5 border-t border-gold/20 py-4 text-sm leading-relaxed text-dark/80 sm:mx-5 sm:grid-cols-2">
+                        {amenities.map((amenity) => (
+                          <li key={amenity.id} className="flex items-start gap-2.5">
+                            <span aria-hidden="true" className="shrink-0 text-gold">{amenity.icon || '✓'}</span>
+                            <span className="min-w-0 break-words">{amenity.name}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ))}
                 </div>
-              </div>
+              </section>
             )}
 
           </div>

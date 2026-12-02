@@ -34,6 +34,9 @@ test('Resend sends only the requested verification email and handles failures', 
       assert.ok(payload.text.includes('123456'))
       assert.ok(payload.html.includes('123456'))
       assert.ok(payload.html.includes('Private guest access'))
+      assert.ok(payload.html.includes('cid:restnest-email-logo.png'))
+      assert.equal(payload.attachments[0].content_id, 'restnest-email-logo.png')
+      assert.equal(Buffer.from(payload.attachments[0].content, 'base64').subarray(1, 4).toString(), 'PNG')
       assert.ok(options.signal instanceof AbortSignal)
       return new Response('{}', { status: 200 })
     }
@@ -70,6 +73,10 @@ test('Mailgun receives the same HTML and text versions', async () => {
       assert.equal(options.body.get('to'), 'guest@example.test')
       assert.ok(options.body.get('text').includes('123456'))
       assert.ok(options.body.get('html').includes('123456'))
+      const logo = options.body.get('inline')
+      assert.equal(logo.name, 'restnest-email-logo.png')
+      assert.equal(logo.type, 'image/png')
+      assert.equal(Buffer.from(await logo.arrayBuffer()).subarray(1, 4).toString(), 'PNG')
       return new Response('{}', { status: 200 })
     }
     await sendGuestCode('guest@example.test', '123456')

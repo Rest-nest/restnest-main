@@ -1,13 +1,34 @@
 'use client'
 
+import GuestSkeleton from './GuestSkeleton'
+
 import { FormEvent, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { demoBookings, demoOffers, PortalOffer, PortalRequest, supportTopics } from '@/lib/guest-portal/catalog'
 import styles from './guest.module.css'
 
 export type ExtraView = 'experiences' | 'help' | 'invoices'
 const money = (value: number, currency = 'CAD') => new Intl.NumberFormat('en-CA', { style: 'currency', currency }).format(value)
+const invoiceDate = (value: string | null | undefined) => value
+  ? new Intl.DateTimeFormat('en-CA', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value.slice(0, 10)}T12:00:00Z`))
+  : 'To be confirmed'
 
-export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPayments }: { view: ExtraView; demo: boolean; supportEnabled: boolean; paymentsEnabled: boolean; onPayments: () => void }) {
+interface InvoiceStay {
+  number: string
+  listingName: string
+  checkIn: string | null
+  checkOut: string | null
+}
+
+interface InvoicePayment {
+  currency: string
+  total: number | null
+  balance: number | null
+  paid?: number | null
+  paymentUrl?: string | null
+}
+
+export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, stay, payment, paymentLoading, paymentError, onPayments }: { view: ExtraView; demo: boolean; supportEnabled: boolean; paymentsEnabled: boolean; stay?: InvoiceStay | null; payment?: InvoicePayment | null; paymentLoading?: boolean; paymentError?: string; onPayments: () => void }) {
   const [offers, setOffers] = useState<PortalOffer[]>(demo ? demoOffers : [])
   const [requests, setRequests] = useState<PortalRequest[]>([])
   const [loading, setLoading] = useState(false)
@@ -18,6 +39,7 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPa
   const [selectedOffer, setSelectedOffer] = useState<PortalOffer | null>(null)
   const [requestOpen, setRequestOpen] = useState(false)
   const [invoice, setInvoice] = useState<(typeof demoBookings)[number] | null>(null)
+  const [invoiceDetailsOpen, setInvoiceDetailsOpen] = useState(false)
   const requestDialog = useRef<HTMLDialogElement>(null)
   const invoiceDialog = useRef<HTMLDialogElement>(null)
   const requestId = useRef<string | null>(null)
@@ -43,6 +65,7 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPa
 
   useEffect(() => { if (requestOpen) requestDialog.current?.showModal(); else requestDialog.current?.close() }, [requestOpen])
   useEffect(() => { if (invoice) invoiceDialog.current?.showModal(); else invoiceDialog.current?.close() }, [invoice])
+  useEffect(() => { setInvoiceDetailsOpen(false) }, [stay?.number])
 
   function openRequest(offer: PortalOffer | null = null) {
     setSelectedOffer(offer); setTopic(offer ? 'Concierge request' : supportTopics[0])
@@ -72,24 +95,45 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPa
     finally { if (mounted.current) setLoading(false) }
   }
 
+  const stagingBooking = Boolean(stay?.number.startsWith('RN-STG-'))
+  const paidAmount = payment?.paid ?? (payment?.total != null && payment.balance != null ? payment.total - payment.balance : null)
+  const stayEnded = view === 'experiences' && error === 'Stay access has ended.'
+
   return <section className={styles.portalSection}>
     <p className={styles.eyebrow}>{view === 'experiences' ? 'Make more of your stay' : view === 'invoices' ? 'Your RestNest stays' : 'Your RestNest host'}</p>
     <h2>{view === 'experiences' ? 'A stay, made yours.' : view === 'invoices' ? 'Your invoices.' : 'We’re here for you.'}</h2>
     <p className={styles.sectionLead}>{view === 'experiences' ? 'A private chef, a quiet moment, a day out. Make the stay your own.' : view === 'invoices' ? 'Your booking documents, together in one place.' : 'A comfortable stay starts with a little support.'}</p>
-    {loading && !requestOpen ? <p role="status">Loading…</p> : null}
-    {error && !requestOpen ? <p role="alert" className={styles.error}>{error}</p> : null}
-    {notice ? <p role="status" className={styles.notice}>{notice}</p> : null}
+    {loading && !requestOpen ? <GuestSkeleton variant={view === 'invoices' ? 'history' : 'cards'} label="Loading your guest services" /> : null}
+    {error && !requestOpen && !stayEnded ? <p role="alert" className={styles.error}>{error}</p> : null}
+    {notice ? <div role="status" aria-live="polite" className={styles.supportNotice}>
+      <span className={styles.supportNoticeIcon} aria-hidden="true">✓</span>
+      <div><strong>Request sent</strong><p>{notice}</p></div>
+      <button type="button" onClick={() => setNotice('')} aria-label="Dismiss confirmation">×</button>
+    </div> : null}
 
     {view === 'experiences' ? <>
-      <p className={styles.information}>Your host confirms availability, timing and the final price before a service is booked. Journey reward eligibility is managed through your Journey account.</p>
-      <div className={styles.offerGrid}>{offers.map(offer => <article key={offer.id} className={styles.offerCard}>
-        <p className={styles.eyebrow}>{offer.category}</p><h3>{offer.title}</h3><p>{offer.description}</p>
-        <strong>{offer.priceCents == null ? 'On request' : `From ${money(offer.priceCents / 100, offer.currency)}`}</strong>
-        <small>Final pricing, taxes and fees confirmed by your host.</small>
-        {demo || supportEnabled ? <button type="button" className={styles.primaryAction} onClick={() => openRequest(offer)}>Request this service <span aria-hidden="true">↗</span></button> : <p>Contact your host to arrange this service.</p>}
+      {stayEnded ? <div className={styles.conciergeEnded} role="status">
+        <span className={styles.conciergeEndedIcon} aria-hidden="true">✓</span>
+        <div><p className={styles.eyebrow}>Thank you for staying with us</p><h3>Your stay has ended.</h3>
+          <p>{stay?.checkOut ? `Your check-out was ${invoiceDate(stay.checkOut)}. ` : ''}Concierge requests are available for upcoming and current stays. To arrange a service for another visit, select that booking from your booking history.</p>
+          <a href="mailto:info@restnest.ca" className={styles.inlineLink}>Contact RestNest for assistance ↗</a>
+        </div>
+      </div> : <>
+      <div className={styles.conciergeIntro}><strong>Thoughtfully arranged, just for you.</strong><p>Choose a service and share your preferences. Your host will confirm availability and the final quote before booking.</p><span>Reservation add-ons are available in Payments.</span></div>
+      <div className={styles.conciergeServices}>{!error && offers.map(offer => <article key={offer.id} className={styles.conciergeService}>
+        <div className={styles.conciergeServiceCopy}>
+          <p className={styles.eyebrow}>{offer.category}</p><h3>{offer.title}</h3>
+          {offer.description.length > 220 ? <details className={styles.conciergeDescription}><summary><span className={styles.conciergePreview}>{offer.description.slice(0, 220).replace(/\s+\S*$/, '')}…</span><span className={styles.conciergeReadMore}>View service details <span aria-hidden="true">+</span></span></summary><p>{offer.description}</p></details> : <p>{offer.description}</p>}
+        </div>
+        <div className={styles.conciergeServiceAction}><span className={styles.eyebrow}>{offer.priceCents == null ? 'Personalized quote' : 'Starting from'}</span>
+          <strong>{offer.priceCents == null ? 'On request' : money(offer.priceCents / 100, offer.currency)}</strong>
+          <small>{offer.priceCents == null ? 'Share your preferences for a tailored quote.' : `${offer.currency} · Final pricing, taxes and fees confirmed by your host.`}</small>
+          {demo || supportEnabled ? <button type="button" className={styles.primaryAction} onClick={() => openRequest(offer)}>Request this service <span aria-hidden="true">↗</span></button> : <p>Contact your host to arrange this service.</p>}
+        </div>
       </article>)}</div>
       {!loading && !error && offers.length === 0 ? <p className={styles.information}>Your host has not published services for this property yet.</p> : null}
-      <details className={styles.accordion}><summary>Explore your next RestNest stay</summary><p>Find your next home and check reward options through Journey.</p><a href="/properties" className={styles.inlineLink}>Explore the collection ↗</a></details>
+      </>}
+      <details className={styles.accordion}><summary>Explore your next RestNest stay</summary><p>Find your next RestNest home.</p><Link href="/properties" className={styles.inlineLink}>Explore the collection ↗</Link></details>
     </> : null}
 
     {view === 'help' ? <>
@@ -112,16 +156,56 @@ export function PortalExtras({ view, demo, supportEnabled, paymentsEnabled, onPa
       <div><p className={styles.eyebrow}>{booking.number}</p><h3>{booking.listingName}</h3><p>{booking.checkIn} — {booking.checkOut}</p></div>
       <div><strong>{money(booking.total)}</strong><p>{booking.balance ? `${money(booking.balance)} remaining` : 'Paid in full'}</p></div>
       <button type="button" className={styles.signOut} onClick={() => setInvoice(booking)}>View booking summary</button>
-    </article>)}</div> : <div className={styles.information}><p>Invoice documents have not been connected yet. Contact your host for your official invoice.</p>{paymentsEnabled ? <button type="button" className={styles.signOut} onClick={onPayments}>View payment summary</button> : null}</div> : null}
+    </article>)}</div> : <div className={styles.invoiceCollection}>
+      <article className={styles.invoiceRecord}>
+        <div className={styles.invoiceRecordSummary}>
+          <div className={styles.invoiceRecordIdentity}>
+            <p className={styles.eyebrow}>Reservation #{stay?.number ?? 'Unavailable'}</p>
+            <h3>{stay?.listingName ?? 'Your RestNest stay'}</h3>
+          </div>
+          <div className={styles.invoiceRecordDates}>
+            <span>Stay</span>
+            <strong>{invoiceDate(stay?.checkIn)} — {invoiceDate(stay?.checkOut)}</strong>
+          </div>
+          <div className={styles.invoiceRecordTotal}>
+            <span>Total</span>
+            <strong>{payment?.total == null ? paymentLoading ? 'Loading…' : 'Unavailable' : money(payment.total, payment.currency)}</strong>
+            <small>{payment?.balance == null ? stagingBooking ? 'Test booking' : 'Payment details' : payment.balance > 0 ? `${money(payment.balance, payment.currency)} remaining` : 'Paid in full'}</small>
+          </div>
+          <button type="button" className={styles.invoiceDetailsButton} aria-expanded={invoiceDetailsOpen} onClick={() => setInvoiceDetailsOpen(open => !open)}>
+            {invoiceDetailsOpen ? 'Hide details' : 'View details'}
+            <span aria-hidden="true">{invoiceDetailsOpen ? '−' : '+'}</span>
+          </button>
+        </div>
+        {invoiceDetailsOpen ? <div className={styles.invoiceRecordDetails}>
+          <div className={styles.invoiceStayDetails}>
+            <div><span>Check-in</span><strong>{invoiceDate(stay?.checkIn)}</strong></div>
+            <div><span>Check-out</span><strong>{invoiceDate(stay?.checkOut)}</strong></div>
+          </div>
+          {paymentLoading ? <GuestSkeleton variant="payments" label="Loading payment details" /> : null}
+          {paymentError ? <p role="alert" className={styles.error}>{paymentError}</p> : null}
+          {payment ? <div className={styles.invoiceMoney}>
+            <div><span>Total</span><strong>{payment.total == null ? 'Unavailable' : money(payment.total, payment.currency)}</strong></div>
+            <div><span>Paid</span><strong>{paidAmount == null ? 'Unavailable' : money(paidAmount, payment.currency)}</strong></div>
+            <div><span>Remaining</span><strong>{payment.balance == null ? 'Unavailable' : money(payment.balance, payment.currency)}</strong></div>
+          </div> : null}
+          <div className={styles.invoiceDocuments}>
+            <div><p className={styles.eyebrow}>Official documents</p><p>{stagingBooking ? 'Test booking — no official invoice or receipt is available.' : payment?.paymentUrl ? 'Your official Hostaway invoice, receipt and booking documents are available.' : 'No official invoice or receipt has been published for this reservation yet.'}</p></div>
+            <div className={styles.invoiceActions}>{paymentsEnabled ? <button type="button" className={styles.primaryAction} onClick={onPayments}>View payment details</button> : null}{!stagingBooking && payment?.paymentUrl ? <a className={styles.signOut} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">Open Hostaway documents <span aria-hidden="true">↗</span></a> : null}</div>
+          </div>
+        </div> : null}
+      </article>
+    </div> : null}
 
-    <dialog ref={requestDialog} className={styles.portalDialog} onCancel={() => setRequestOpen(false)} onClose={() => setRequestOpen(false)} aria-labelledby="request-title">
-      <div className={styles.dialogHeader}><h3 id="request-title">{selectedOffer ? selectedOffer.title : 'A little help from your host'}</h3><button type="button" className={styles.signOut} disabled={loading} onClick={() => setRequestOpen(false)} aria-label="Close request">×</button></div>
-      <form onSubmit={submitRequest} className={styles.requestForm}>
-        <label htmlFor="support-topic">What can we help with?</label><select id="support-topic" disabled={!!selectedOffer} value={topic} onChange={event => setTopic(event.target.value)}>{supportTopics.map(value => <option key={value}>{value}</option>)}</select>
-        <label htmlFor="support-message">Your message</label><textarea id="support-message" autoFocus rows={5} minLength={10} maxLength={selectedOffer ? 1800 : 2000} required value={message} onChange={event => setMessage(event.target.value)} placeholder="Tell us a little more, including any preferred date or time…" />
-        {!demo ? <p className={styles.sectionLead}>Your host will review your request. Services are confirmed separately.</p> : null}
+    <dialog ref={requestDialog} className={`${styles.portalDialog} ${styles.serviceRequestDialog}`} onCancel={() => setRequestOpen(false)} onClose={() => setRequestOpen(false)} aria-labelledby="request-title" aria-describedby="request-intro">
+      <div className={styles.dialogHeader}><div><p className={styles.eyebrow}>{selectedOffer ? 'Your RestNest concierge' : 'Your RestNest host'}</p><h3 id="request-title">{selectedOffer ? selectedOffer.title : 'A little help from your host'}</h3></div><button type="button" className={styles.dialogClose} disabled={loading} onClick={() => setRequestOpen(false)} aria-label="Close request">×</button></div>
+      <p id="request-intro" className={styles.requestIntro}>{selectedOffer ? 'Tell us what you have in mind. We’ll help arrange the details for your stay.' : 'Share your question or request, and your host will help with the next steps.'}</p>
+      <form onSubmit={submitRequest} className={`${styles.requestForm} ${styles.serviceRequestForm}`}>
+        {selectedOffer ? <dl className={styles.requestContext}><div><dt>Request type</dt><dd>Concierge request</dd></div><div><dt>Starting price</dt><dd>{selectedOffer.priceCents == null ? 'On request' : `${money(selectedOffer.priceCents / 100, selectedOffer.currency)} ${selectedOffer.currency}`}</dd></div></dl> : <div className={styles.requestField}><label htmlFor="support-topic">What can we help with?</label><select id="support-topic" value={topic} onChange={event => setTopic(event.target.value)}>{supportTopics.map(value => <option key={value}>{value}</option>)}</select></div>}
+        <div className={styles.requestField}><label htmlFor="support-message">{selectedOffer ? 'Your preferences' : 'Your message'} <span aria-hidden="true">*</span></label><p id="request-message-hint">{selectedOffer ? 'Include your preferred date and time, number of guests, and any special requirements.' : 'Add the details your host needs to help you. Please enter at least 10 characters.'}</p><textarea id="support-message" aria-describedby="request-message-hint request-message-count" autoFocus rows={5} minLength={10} maxLength={selectedOffer ? 1800 : 2000} required value={message} onChange={event => setMessage(event.target.value)} placeholder={selectedOffer ? 'For example: Dinner for 4 on November 12 at 7 pm. One guest is vegetarian…' : 'How can we help with your stay?'} /><small id="request-message-count" className={styles.requestCharacterCount}>{message.length} / {selectedOffer ? 1800 : 2000}</small></div>
+        {!demo ? <div className={styles.requestReassurance}><strong>{selectedOffer ? 'A request, thoughtfully reviewed.' : 'We’re here to help.'}</strong><p>{selectedOffer ? 'Your host will confirm availability and the final price before booking. Sending this request does not charge you.' : 'Your host will review your message. You can follow the response in Help.'}</p></div> : null}
         {error ? <p role="alert" className={styles.error}>{error}</p> : null}
-        <button type="submit" className={styles.primaryAction} disabled={loading}>{loading ? 'Saving…' : demo ? 'Save request' : 'Send request'}</button>
+        <div className={styles.requestFooter}><button type="button" className={styles.requestCancel} disabled={loading} onClick={() => setRequestOpen(false)}>Cancel</button><button type="submit" className={styles.primaryAction} disabled={loading}>{loading ? 'Sending…' : demo ? 'Save request' : 'Send request'} <span aria-hidden="true">→</span></button></div>
       </form>
     </dialog>
     <dialog ref={invoiceDialog} className={`${styles.portalDialog} ${styles.printInvoice}`} onCancel={() => setInvoice(null)} onClose={() => setInvoice(null)} aria-labelledby="invoice-title">

@@ -1,11 +1,20 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  experimental: {
+    // Keep static generation from saturating the shared staging server.
+    cpus: 4,
+  },
   turbopack: {
     root: __dirname,
   },
   images: {
     remotePatterns: [
+      {
+        protocol: 'https',
+        hostname: 'www.visitwestside.com',
+        pathname: '/wp-content/uploads/**',
+      },
       {
         protocol: 'https',
         hostname: 'images.unsplash.com',

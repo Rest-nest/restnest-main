@@ -325,7 +325,7 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
         setHostawayListings(listings);
       } catch (error) {
         console.error('Error fetching Hostaway listings:', error);
-        setHostawayError(error instanceof Error ? error.message : 'Failed to load Hostaway listings. Please check your API credentials.');
+        setHostawayError(error instanceof Error ? error.message : 'Failed to load Hostaway listings from the secure server.');
       } finally {
         setLoadingHostaway(false);
       }
@@ -1598,7 +1598,7 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
                         <SelectContent>
                           {hostawayListings.map((listing) => (
                             <SelectItem key={listing.id} value={listing.id.toString()}>
-                              {listing.name} {listing.city ? `- ${listing.city}` : ''}
+                              {listing.name} — ID {listing.id}{listing.city ? ` — ${listing.city}` : ''}
                             </SelectItem>
                           ))}
                         </SelectContent>

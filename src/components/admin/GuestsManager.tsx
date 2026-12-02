@@ -57,6 +57,9 @@ export function GuestsManager() {
     return matchesSearch && matchesVIP && matchesBooked;
   });
 
+  const bookedGuestsCount = guests.filter((guest) => guest.booked).length;
+  const prospectCount = guests.length - bookedGuestsCount;
+
   const sortedGuests = useMemo(
     () =>
       sortCollection(filteredGuests, sortState, {
@@ -315,6 +318,17 @@ export function GuestsManager() {
             </div>
           </div>
 
+          <div className="mb-6 grid gap-3 sm:grid-cols-2">
+            <button type="button" onClick={() => setBookedFilter('not-booked')} className={`rounded-lg border p-4 text-left transition-colors ${bookedFilter === 'not-booked' ? 'border-restnest-gold bg-amber-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}>
+              <span className="block text-sm text-gray-500">Prospects: never booked</span>
+              <strong className="mt-1 block text-2xl font-normal text-gray-900">{prospectCount}</strong>
+            </button>
+            <button type="button" onClick={() => setBookedFilter('booked')} className={`rounded-lg border p-4 text-left transition-colors ${bookedFilter === 'booked' ? 'border-restnest-gold bg-amber-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}>
+              <span className="block text-sm text-gray-500">Guests: booking history</span>
+              <strong className="mt-1 block text-2xl font-normal text-gray-900">{bookedGuestsCount}</strong>
+            </button>
+          </div>
+
           {/* Search and Filters */}
           <div className="flex flex-col md:flex-row gap-4">
             <div className="relative flex-1">
@@ -347,9 +361,9 @@ export function GuestsManager() {
                 <SelectValue placeholder="Booking Status" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
-                <SelectItem value="booked">Has Booked</SelectItem>
-                <SelectItem value="not-booked">Never Booked</SelectItem>
+                <SelectItem value="all">All contacts</SelectItem>
+                <SelectItem value="booked">Guests: booked</SelectItem>
+                <SelectItem value="not-booked">Prospects: never booked</SelectItem>
               </SelectContent>
             </Select>
           </div>

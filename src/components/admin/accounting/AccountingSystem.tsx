@@ -6,7 +6,7 @@ import { OwnerLedgerTab } from './OwnerLedgerTab';
 import { OwnersHousesTab } from './OwnersHousesTab';
 import { useAccountingStore } from './useAccountingStore';
 import { convertToCSV, downloadCSV, generateTimestamp, exportToExcel, exportMultipleSheetsToExcel } from '../../../lib/csvUtils';
-import { initGoogleDrive, isConnected, connect, disconnect } from '../../../lib/googleDrive';
+import { initGoogleDrive, isConnected, connect, disconnect, isGoogleDriveConfigured } from '../../../lib/googleDrive';
 import type { AccountingStore } from './types';
 
 function exportAllData(store: AccountingStore) {
@@ -34,6 +34,7 @@ export function AccountingSystem() {
   const [driveReady, setDriveReady] = useState(false);
   const [driveConnected, setDriveConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const driveConfigured = isGoogleDriveConfigured();
 
   useEffect(() => {
     initGoogleDrive().then((ready) => {
@@ -84,29 +85,32 @@ export function AccountingSystem() {
         </div>
         <div className="flex flex-row items-center gap-2 sm:gap-3 w-full sm:w-auto mt-4 sm:mt-0">
           {/* Google Drive status */}
-          {driveReady && (
-            <div className="flex items-center justify-center gap-2 px-4 h-9 bg-white border border-gray-200 text-gray-700 rounded-xl text-[13px] sm:text-sm font-medium shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex-1 sm:flex-none">
-              {driveConnected ? (
-                <>
-                  <Cloud className="h-4 w-4 text-emerald-500 shrink-0" />
-                  <span className="truncate">Drive connected</span>
-                  <button onClick={handleDisconnect} className="text-[10px] text-gray-400 hover:text-red-500 font-medium ml-1">Disconnect</button>
-                </>
-              ) : (
-                <>
-                  <CloudOff className="h-4 w-4 text-gray-400 shrink-0" />
-                  <span className="truncate">Drive</span>
-                  <button
-                    onClick={handleConnect}
-                    disabled={connecting}
-                    className="text-[10px] text-gold hover:text-dark font-medium disabled:opacity-50 ml-1"
-                  >
-                    {connecting ? 'Connecting...' : 'Connect'}
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+          <div className="flex items-center justify-center gap-2 px-4 h-9 bg-white border border-gray-200 text-gray-700 rounded-xl text-[13px] sm:text-sm font-medium shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex-1 sm:flex-none">
+            {!driveConfigured ? (
+              <>
+                <CloudOff className="h-4 w-4 text-amber-500 shrink-0" />
+                <span className="truncate">Drive setup required</span>
+              </>
+            ) : driveReady && driveConnected ? (
+              <>
+                <Cloud className="h-4 w-4 text-emerald-500 shrink-0" />
+                <span className="truncate">Drive connected</span>
+                <button onClick={handleDisconnect} className="text-[10px] text-gray-400 hover:text-red-500 font-medium ml-1">Disconnect</button>
+              </>
+            ) : (
+              <>
+                <CloudOff className="h-4 w-4 text-gray-400 shrink-0" />
+                <span className="truncate">Drive</span>
+                <button
+                  onClick={handleConnect}
+                  disabled={connecting || !driveReady}
+                  className="text-[10px] text-gold hover:text-dark font-medium disabled:opacity-50 ml-1"
+                >
+                  {connecting ? 'Connecting...' : driveReady ? 'Connect' : 'Loading...'}
+                </button>
+              </>
+            )}
+          </div>
           {/* Export All */}
           <button
             onClick={() => exportAllData(store)}
