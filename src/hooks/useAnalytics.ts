@@ -1,5 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, isSupabaseMigrationComplete } from '@/lib/supabase';
+import {
+  createAdminRow,
+  fetchAdminRows,
+  restnestAdminEnabled,
+  updateAdminRow,
+} from '@/lib/restnest-admin';
 
 export interface PageViewStats {
   total_views: number;
@@ -41,6 +47,42 @@ export interface AnalyticsStats {
   visitorLocations: VisitorLocation[];
 }
 
+// --- Feature flag: during migration, Supabase mode is supported temporarily ---
+
+/**
+ * Fetches analytics data from the appropriate source.
+ * During migration: Supabase mode (temp). After migration: Worker API mode.
+ */
+async function fetchAnalyticsData(days: number = 30) {
+  // During migration, use Supabase (temporary)
+  if (isSupabaseMigrationComplete()) {
+    // Supabase mode: direct query
+    const endDate = new Date();
+    endDate.setHours(23, 59, 59, 999);
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days + 1);
+    startDate.setHours(0, 0, 0, 0);
+
+    const { data, error } = await supabase
+      .from('page_views')
+      .select('viewed_at, visitor_id, page_path, page_title, duration_seconds, country, city')
+      .gte('viewed_at', startDate.toISOString())
+      .lte('viewed_at', endDate.toISOString())
+      .order('viewed_at', { ascending: true });
+
+    if (error) throw error;
+    return data || [];
+  }
+
+  // After migration: Worker API mode
+  const resp = await fetch(`/api/admin/analytics?days=${days}`, {
+    credentials: 'include',
+  });
+
+  if (!resp.ok) throw new Error('Failed to fetch analytics');
+  return await resp.json();
+}
+
 export function useAnalytics(days: number = 30, customStartDate?: string, customEndDate?: string) {
   const [stats, setStats] = useState<AnalyticsStats>({
     overview: {
@@ -60,46 +102,25 @@ export function useAnalytics(days: number = 30, customStartDate?: string, custom
   const fetchAnalytics = useCallback(async () => {
     try {
       setLoading(true);
+      setError(null);
 
-      let startDate: Date;
-      let endDate: Date;
-      let isCustomRange = false;
-
-      if (customStartDate && customEndDate) {
-        // Use custom date range
-        startDate = new Date(customStartDate + 'T00:00:00');
-        endDate = new Date(customEndDate + 'T23:59:59');
-        isCustomRange = true;
-      } else {
-        // Use days-based range
-        endDate = new Date();
-        endDate.setHours(23, 59, 59, 999);
-        startDate = new Date();
-        startDate.setDate(startDate.getDate() - days + 1);
-        startDate.setHours(0, 0, 0, 0);
-      }
-
-      // Fetch all page views data at once for better performance
-      const { data: pageViewsData, error } = await supabase
-        .from('page_views')
-        .select('viewed_at, visitor_id, page_path, page_title, duration_seconds, country, city')
-        .gte('viewed_at', startDate.toISOString())
-        .lte('viewed_at', endDate.toISOString())
-        .order('viewed_at', { ascending: true });
-
-      if (error) throw error;
-
-      const views = pageViewsData || [];
+      const data = await fetchAnalyticsData(days);
 
       // Calculate overview stats
+      const views = data || [];
       const totalPageViews = views.length;
+
+      // Unique visitors
       const uniqueVisitorSet = new Set(views.filter(v => v.visitor_id).map(v => v.visitor_id!));
       const uniqueVisitors = uniqueVisitorSet.size;
 
       // Today's stats
       const startOfToday = new Date();
       startOfToday.setHours(0, 0, 0, 0);
-      const todayViews = views.filter(v => new Date(v.viewed_at) >= startOfToday && new Date(v.viewed_at) <= endDate);
+      const endOfToday = new Date();
+      endOfToday.setHours(23, 59, 59, 999);
+
+      const todayViews = views.filter(v => new Date(v.viewed_at) >= startOfToday && new Date(v.viewed_at) <= endOfToday);
       const todayVisitors = new Set(todayViews.filter(v => v.visitor_id).map(v => v.visitor_id!)).size;
 
       // Average duration
@@ -177,7 +198,7 @@ export function useAnalytics(days: number = 30, customStartDate?: string, custom
           country: loc.country,
           city: loc.city,
           visitors: new Set<string>(),
-          views: 0
+          views: 0,
         };
         if (loc.visitor_id) {
           existing.visitors.add(loc.visitor_id);
@@ -197,7 +218,7 @@ export function useAnalytics(days: number = 30, customStartDate?: string, custom
 
       setStats({
         overview: {
-          totalPageViews,
+          totalPageViews: totalPageViews,
           uniqueVisitors,
           avgDuration: Math.round(avgDuration),
           todayViews: todayViews.length,
@@ -207,14 +228,13 @@ export function useAnalytics(days: number = 30, customStartDate?: string, custom
         topPages,
         visitorLocations,
       });
-
-    } catch (err) {
+    } catch (err: any) {
       setError(err instanceof Error ? err.message : 'Failed to fetch analytics');
       console.error('Analytics error:', err);
     } finally {
       setLoading(false);
     }
-  }, [days, customStartDate, customEndDate]);
+  }, [days]);
 
   useEffect(() => {
     fetchAnalytics();
@@ -236,18 +256,29 @@ export function useTodayStats() {
       try {
         setLoading(true);
 
-        const startOfToday = new Date();
-        startOfToday.setHours(0, 0, 0, 0);
+        // During migration, use Supabase for today stats (temp)
+        if (isSupabaseMigrationComplete()) {
+          const startOfToday = new Date();
+          startOfToday.setHours(0, 0, 0, 0);
 
-        const { data } = await supabase
-          .from('page_views')
-          .select('visitor_id')
-          .gte('viewed_at', startOfToday.toISOString());
+          const { data } = await supabase
+            .from('page_views')
+            .select('visitor_id')
+            .gte('viewed_at', startOfToday.toISOString());
 
-        const views = data?.length || 0;
-        const visitors = new Set(data?.map(v => v.visitor_id) || []).size;
+          const views = data?.length || 0;
+          const visitors = new Set(data?.map(v => v.visitor_id) || []).size;
 
-        setStats({ views, visitors });
+          setStats({ views, visitors });
+        } else {
+          // After migration: Worker API
+          const resp = await fetch('/api/admin/analytics/today', {
+            credentials: 'include',
+          });
+          if (!resp.ok) throw new Error('Failed to fetch today stats');
+          const result = await resp.json();
+          setStats(result);
+        }
       } catch (err) {
         console.error('Today stats error:', err);
       } finally {
@@ -282,25 +313,36 @@ export function useEntityAnalytics(entityType: 'property' | 'blog' | 'experience
       }
 
       try {
-        setLoading(true);
+        // During migration: Supabase mode (temp)
+        if (isSupabaseMigrationComplete()) {
+          setLoading(true);
 
-        const { data } = await supabase
-          .from('page_views')
-          .select('visitor_id, duration_seconds')
-          .eq('entity_type', entityType)
-          .eq('entity_id', entityId);
+          const { data } = await supabase
+            .from('page_views')
+            .select('visitor_id, duration_seconds')
+            .eq('entity_type', entityType)
+            .eq('entity_id', entityId);
 
-        const views = data?.length || 0;
-        const visitors = new Set(data?.map(v => v.visitor_id) || []).size;
-        const avgDuration = data && data.length > 0
-          ? data.reduce((sum, row) => sum + (row.duration_seconds || 0), 0) / data.length
-          : 0;
+          const views = data?.length || 0;
+          const visitors = new Set(data?.map(v => v.visitor_id) || []).size;
+          const avgDuration = data && data.length > 0
+            ? data.reduce((sum, row) => sum + (row.duration_seconds || 0), 0) / data.length
+            : 0;
 
-        setStats({
-          views,
-          uniqueVisitors: visitors,
-          avgDuration: Math.round(avgDuration),
-        });
+          setStats({
+            views,
+            uniqueVisitors: visitors,
+            avgDuration: Math.round(avgDuration),
+          });
+        } else {
+          // After migration: Worker API
+          const resp = await fetch(`/api/admin/analytics/entity?entity_type=${entityType}&entity_id=${entityId}`, {
+            credentials: 'include',
+          });
+          if (!resp.ok) throw new Error('Failed to fetch entity analytics');
+          const result = await resp.json();
+          setStats(result);
+        }
       } catch (err) {
         console.error('Entity analytics error:', err);
       } finally {
@@ -313,3 +355,23 @@ export function useEntityAnalytics(entityType: 'property' | 'blog' | 'experience
 
   return { stats, loading };
 }
+
+// ---- Migration helper ---------------------------------------------------
+
+/**
+ * MIGRATION NOTES:
+ * ----------------
+ * useAnalytics() uses `isSupabaseMigrationComplete()` to transition from
+ * Supabase direct queries to Worker API proxies.
+ * 
+ * Admin routes: /api/admin/analytics (with ?days parameter), 
+ * /api/admin/analytics/today, /api/admin/analytics/entity
+ * 
+ * Data source: page_views table in D1 (via Worker API)
+ * 
+ * After full migration:
+ *   - isSupabaseMigrationComplete() always returns false
+ *   - VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY removed from .env*
+ *   - All analytics data comes from D1 page_views table via Worker API
+ *   - Auth uses PBKDF2 D1 sessions (ADR-008)
+ */
