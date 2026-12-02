@@ -180,7 +180,20 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 - [x] Worker read APIs: properties list/detail, experiences, blog posts, locations, amenities and tenant content.
 - [x] 3 auth unit tests added; Worker suite 8/8 pass; typecheck and bundle dry-run pass.
 - [x] Auth and read paths verified locally with `wrangler dev`.
-- [ ] Admin/write APIs, storage migration, realtime replacement, functional parity and production cutover remain.
+- [~] Admin/write APIs, storage migration, realtime replacement, functional parity and production cutover â€” progressed in sections 2.11 and 2.12; production cutover still gated.
+
+### 2.11 D1 admin adapter and change polling (2026-12-02)
+
+- [x] Worker `GET /admin/counts` and allowlisted `GET/POST/PATCH/DELETE /admin/rows/:table` implemented.
+- [x] Worker `GET /admin/changes` cursor polling with `julianday()` timestamp comparison; 5 tests.
+- [x] Admin auth adapter (`src/lib/admin-auth.ts`) switches login, logout, session and role lookup to the Worker when `VITE_RESTNEST_API_ORIGIN` is set.
+- [x] Core admin hooks migrated with Supabase fallback: properties, bookings, guests, owners, amenities, experiences, blog posts, inquiries, guest interests, activities, SEO settings, counts, dashboard stats and property ordering.
+- [x] Realtime replacement: `useAdminChanges` polls `/admin/changes` in Worker mode and keeps `postgres_changes` in Supabase mode.
+- [x] Secure session cookies use `SameSite=None` and CORS uses an explicit `ALLOWED_ORIGINS` allowlist for the staging admin app.
+- [x] Live staging verification: counts, table read, row create/update/delete, cursor changes, login cookie flags and preflight; temporary user/rows removed.
+- [x] Worker 17/17 tests, admin helper 2/2 tests, typecheck, dry-run and admin production build pass; CI `46824978658` success 5/5.
+- [ ] Remaining admin components still call Supabase directly: photo managers, accounting store/tab, users/RPC, guest-portal settings and analytics.
+- [ ] Browser E2E and realtime latency measurement remain.
 
 ## 3. Master checklist by roadmap phase
 

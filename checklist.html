@@ -193,7 +193,7 @@
           <li class="done">ADR-005 — production release boundary</li>
           <li class="done">ADR-006 — admin-owned content engine</li>
           <li class="done">ADR-007 — D1 target, staging accepted</li>
-          <li class="done">ADR-008 — D1 rewrite plan (proposed)</li>
+          <li class="done">ADR-008 — D1 rewrite plan (accepted for staging)</li>
         </ul></div>
         <div class="card"><span class="tag ok">Imported</span><h3>Source repairs</h3><ul class="checklist">
           <li class="done">Next.js lint script now executes ESLint</li>
@@ -220,7 +220,10 @@
           <li class="done">Schema only DDL committed; seed kept out of repo</li>
           <li class="done">17,633 rows loaded; 38/38 counts matched</li>
           <li class="done">Foreign-key and integrity checks clean</li>
-          <li class="blocked">Auth, storage, realtime and RLS replacement pending</li>
+          <li class="done">Owner invoices 8,912.35 = ledger expenses 8,912.35; 0 drift</li>
+          <li class="done">Admin auth adapter, row API, counts and bookings verified</li>
+          <li class="done">Cursor polling replaces Realtime for updated_at tables</li>
+          <li class="blocked">Photo, accounting, users/RPC and analytics components still on Supabase</li>
         </ul></div>
       </div>
       <div class="note">External audit-report findings (CSRF exposure, console logging, parallel public sites, storage bucket typo) are recorded in <code>CHECKLIST.md</code> as report findings and are being verified against source before remediation.</div>
@@ -265,7 +268,7 @@
         <details><summary><span class="pid">02</span> Repository foundation and CI <span class="tag ok">CI green</span></summary><div class="phase-body"><ul><li>Fix Next.js lint script — done in canonical</li><li>Repair legacy Vite syntax errors — done in canonical</li><li>Gate IndexNow notifications — done</li><li>Import source into canonical — done</li><li>Add CI checks and secret scanning — active</li><li>Admin lint scoped to its own app</li><li>Fix undeclared legacy dependency found by CI</li><li>Triage 193 + 29 lint errors</li><li>Configure staging deployment</li></ul></div></details>
         <details><summary><span class="pid">03</span> Public website modernization <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Map route and feature parity</li><li>Preserve SEO, redirects and sitemap</li><li>Verify properties, journal and experiences</li><li>Validate accessibility and performance</li><li>Consolidate on Next.js after parity</li></ul></div></details>
         <details><summary><span class="pid">04</span> Admin and core operations <span class="tag">Planned</span></summary><div class="phase-body"><ul><li>Verify all admin modules</li><li>Add CSRF defense-in-depth</li><li>Gate console logging</li><li>Centralize authorization</li><li>Verify Hostaway and guest OTP</li></ul></div></details>
-        <details><summary><span class="pid">05</span> Database and infrastructure migration <span class="tag bad">Cutover gated</span></summary><div class="phase-body"><ul><li>Live read-only schema and dependency inventory complete</li><li>Staging D1 created; storage bytes not yet migrated</li><li>Local and remote dry runs complete</li><li>Row-count and integrity checks passed on staging</li><li>Booking and financial reconciliation pending</li><li>Auth, storage, realtime and RLS replacement pending</li><li>Explicit approval before production cutover</li></ul></div></details>
+        <details><summary><span class="pid">05</span> Database and infrastructure migration <span class="tag bad">Cutover gated</span></summary><div class="phase-body"><ul><li>Live read-only schema and dependency inventory complete</li><li>Staging D1 created; storage bytes not yet migrated</li><li>Local and remote dry runs complete</li><li>Row-count and integrity checks passed on staging</li><li>Booking and financial reconciliation passed; 0 ledger drift</li><li>Admin auth adapter and cursor polling implemented on staging</li><li>Storage bytes and remaining admin components pending</li><li>Explicit approval before production cutover</li></ul></div></details>
         <details><summary><span class="pid">06</span> Analytics foundation <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>Event taxonomy, consent banner and API — done</li><li>First-party collector with deduplication — done</li><li>GA4, GSC and Meta adapters — gated by consent</li><li>Retention functions — defined, not scheduled</li><li>Metric reconciliation — pending</li></ul></div></details>
         <details><summary><span class="pid">07</span> AI Content Engine <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>Content schema, settings and calendar fields — done</li><li>Research and approved-source storage — done</li><li>Provider abstraction and cost tracking — done</li><li>Five drafts per week — endpoint ready, generation disabled pending editorial input</li><li>Mandatory human approval — done and unit-tested</li></ul></div></details>
         <details><summary><span class="pid">08</span> Admin analytics and content UI <span class="tag warn">Code complete</span></summary><div class="phase-body"><ul><li>First-party analytics panel — done</li><li>Booking funnel and revenue reporting — pending</li><li>Review queue and editor — done</li><li>Approval, revision and scheduling UX — done</li></ul></div></details>
@@ -322,6 +325,8 @@
           <li class="done">docs/adr/ — eight evidence-backed ADRs</li>
           <li class="done">docs/database/D1_STAGING.md — parity evidence</li>
           <li class="done">docs/database/D1_APPLICATION_REWRITE.md — rewrite plan</li>
+          <li class="done">docs/database/D1_RECONCILIATION.md — ledger evidence</li>
+          <li class="done">docs/database/D1_ADMIN_API.md — admin adapter and polling</li>
           <li class="done">Spec package + three new draft specs</li>
           <li class="done">Commit pushed to canonical main</li>
           <li class="done">Source imported — canonical commit f98d651</li>
