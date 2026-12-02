@@ -161,10 +161,10 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Rollback drill recorded in `docs/database/D1_ROLLBACK_TEST.md`: export, mutate and restore succeeded; integrity `ok`; 0 foreign-key violations.
 - [x] Production cutover plan drafted in `docs/database/D1_PRODUCTION_CUTOVER_PLAN.md` (plan only; approval-gated).
 - [x] Worker tests expanded to 17 (schema generator 5, auth 3, changes 5, ledger 4); admin helper tests 2; typecheck and dry-run pass.
-- [x] Admin hooks migrated to Worker endpoints with a dual-mode auth adapter: properties, bookings, guests, owners, amenities, experiences, blog posts, inquiries, guest interests, activities, SEO settings, counts, dashboard stats and property ordering.
+- [x] Admin hooks migrated to Worker endpoints with a dual-mode auth adapter: properties, bookings, guests, owners, amenities, experiences, blog posts, inquiries, guest interests, activities, SEO settings, counts, dashboard stats, property ordering and the accounting store.
 - [x] Realtime replacement implemented as cursor polling (`GET /admin/changes` + `startAdminPolling`) with visibility skipping and exponential backoff. Admin components still calling Supabase directly are listed in `docs/database/D1_ADMIN_API.md`.
 - [x] CORS allowlist and cross-origin session cookie (`SameSite=None; Secure`) verified on staging; preflight returns `204` for allowed origins only.
-- [ ] Application integration is not complete: photo managers, accounting store, users/RPC, guest-portal settings and analytics still call Supabase directly.
+- [ ] Application integration is not complete: photo managers, users/RPC, guest-portal settings and analytics still call Supabase directly.
 - [ ] No browser E2E journeys, Hostaway/booking reconciliation, realtime latency measurement, DNS change or production deployment have been performed.
 
 ## Not yet verified
@@ -195,7 +195,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | Architecture ADR | ADR-007 accepted for staging | `docs/adr/ADR-001..007.md`, linked from `DECISIONS.md` | ADR-002 approval; separate production cutover approval |
 | Database evaluation | Live inventory done | Read-only Supabase export: 37 public tables, 17,628 rows, 71 policies, 19 functions, 14 triggers; ADR-001/ADR-007 | Backup/PITR verification; storage bytes |
 | D1 staging migration | Data-level parity verified | `worker/`, `docs/database/D1_STAGING.md`; 38/38 counts, 17,633 rows, FK check clean | Auth, storage, realtime, RLS replacement; functional parity |
-| D1 application rewrite | Phase 4 in progress | Admin auth adapter, generic row API, counts, bookings/accounting, cursor polling and 17 Worker tests; core admin hooks migrated | Remaining admin components (photo/accounting/users/analytics), browser E2E, cutover |
+| D1 application rewrite | Phase 4 in progress | Admin auth adapter, generic row API, counts, bookings/accounting, cursor polling, accounting store migration and 17 Worker tests; core admin hooks migrated | Remaining admin components (photo/users/analytics), browser E2E, cutover |
 | D1 cutover readiness | Plan, rollback drill, parity and reconciliation evidence | `docs/database/D1_PARITY_VERIFICATION.md`, `D1_ROLLBACK_TEST.md`, `D1_RECONCILIATION.md`, `D1_ADMIN_API.md`, `D1_PRODUCTION_CUTOVER_PLAN.md` | Browser E2E, remaining client migration, explicit production approval |
 | CI and staging | CI green, staging pending | `.github/workflows/ci.yml` active; run `46171646831` success (4/4 jobs); first run caught and fixed undeclared dependency | Cloudflare access, real secrets |
 | Public website | Ready for parity audit | Next.js 16 and legacy Vite apps imported into canonical; builds verified | Feature-parity matrix; pre-existing lint errors |

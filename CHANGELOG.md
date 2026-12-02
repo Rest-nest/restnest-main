@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Accounting store migration to D1 Worker admin API
+
+- Migrated `useAccountingStore` / `AccountingSystem` to the Worker admin row API
+  (`/admin/rows/accounting_*`) with the Supabase path retained as fallback.
+- Owner-invoice writes still refresh the owner ledger expense via the Worker.
+- Admin app build passes after the migration; Worker suite remains 17/17.
+
 ## 2026-12-02 — Admin Worker adapter and D1 change polling
 
 - Added `GET /admin/counts`, generic admin row CRUD at `/admin/rows/:table`, and `GET /admin/changes`.

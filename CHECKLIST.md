@@ -192,7 +192,7 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt â
 - [x] Secure session cookies use `SameSite=None` and CORS uses an explicit `ALLOWED_ORIGINS` allowlist for the staging admin app.
 - [x] Live staging verification: counts, table read, row create/update/delete, cursor changes, login cookie flags and preflight; temporary user/rows removed.
 - [x] Worker 17/17 tests, admin helper 2/2 tests, typecheck, dry-run and admin production build pass; CI `46824978658` success 5/5.
-- [ ] Remaining admin components still call Supabase directly: photo managers, accounting store/tab, users/RPC, guest-portal settings and analytics.
+- [ ] Remaining admin components still call Supabase directly: photo managers, users/RPC, guest-portal settings and analytics (accounting store migrated).
 - [ ] Browser E2E and realtime latency measurement remain.
 
 ## 3. Master checklist by roadmap phase
