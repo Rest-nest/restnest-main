@@ -1,4 +1,5 @@
 import { createD1Adapter } from './adapter'
+import { ledgerSyncStatements } from './ledger.mjs'
 import { PUBLIC_TABLES } from './tables'
 import {
   CODE_LIFETIME_SECONDS,
@@ -35,7 +36,7 @@ function corsHeaders(request: Request, env: Env): HeadersInit {
   if (!env.ALLOWED_ORIGIN || !origin || origin !== env.ALLOWED_ORIGIN) return {}
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-CSRF-Token',
     'Access-Control-Allow-Credentials': 'true',
     Vary: 'Origin',
@@ -744,6 +745,187 @@ async function handleTenantContentUpdate(context: RouteContext): Promise<Respons
   return json({ ok: true }, 200, headers)
 }
 
+const INVOICE_FIELDS = [
+  'vendor', 'description', 'date', 'amount', 'type', 'owner_id', 'owner_name', 'house_note',
+  'note', 'status', 'created_by', 'file_url', 'file_name', 'google_drive_sync',
+  'google_drive_file_id', 'google_drive_link', 'last_synced_to_drive', 'house_id',
+  'house_name', 'group_id', 'payment_method',
+] as const
+
+const NUMERIC_INVOICE_FIELDS = new Set(['amount'])
+const BOOLEAN_INVOICE_FIELDS = new Set(['google_drive_sync'])
+
+function coerceInvoiceField(name: string, value: unknown): unknown {
+  if (value === null) return null
+  if (NUMERIC_INVOICE_FIELDS.has(name)) return Number(value)
+  if (BOOLEAN_INVOICE_FIELDS.has(name)) return value ? 1 : 0
+  return String(value)
+}
+
+/**
+ * Replaces the PostgreSQL `sync_ledger_expense_from_invoice` trigger.
+ * D1 has no triggers, so invoice writes must keep the owner ledger in sync here.
+ */
+async function syncLedgerExpenseForInvoice(
+  db: ReturnType<typeof createD1Adapter>,
+  invoiceId: string,
+): Promise<void> {
+  const invoice = await db.first<Record<string, unknown>>(
+    'SELECT id, type, owner_id, house_id, house_name, vendor, description, date, amount FROM accounting_invoices WHERE id = ?',
+    [invoiceId],
+  )
+  if (!invoice) {
+    await db.run('DELETE FROM accounting_expenses WHERE invoice_id = ?', [invoiceId])
+    return
+  }
+  await db.batch(ledgerSyncStatements(invoice))
+}
+
+async function listInvoices(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const limit = boundedInt(context.url.searchParams.get('limit'), 50, 1, 200)
+  const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
+  const filters: string[] = []
+  const params: unknown[] = []
+  for (const field of ['type', 'status', 'owner_id', 'house_id', 'group_id']) {
+    const value = context.url.searchParams.get(field)
+    if (value) { filters.push(`"${field}" = ?`); params.push(value) }
+  }
+  const where = filters.length ? `WHERE ${filters.join(' AND ')}` : ''
+  const rows = await context.db.all<Record<string, unknown>>(
+    `SELECT * FROM accounting_invoices ${where} ORDER BY date DESC, created_at DESC LIMIT ? OFFSET ?`,
+    [...params, limit, offset],
+  )
+  const total = await context.db.first<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM accounting_invoices ${where}`,
+    params,
+  )
+  return json({ rows, total: total?.count ?? 0, limit, offset }, 200, headers)
+}
+
+async function createInvoice(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  let body: Record<string, unknown>
+  try { body = await readJson(context.request) } catch { return json({ error: 'invalid_json' }, 400, headers) }
+  if (typeof body.date !== 'string' || !body.date.trim()) return json({ error: 'date_required' }, 400, headers)
+  if (body.amount === undefined || body.amount === null || !Number.isFinite(Number(body.amount))) {
+    return json({ error: 'amount_required' }, 400, headers)
+  }
+  if (body.type !== undefined && body.type !== 'owner' && body.type !== 'business') {
+    return json({ error: 'invalid_type' }, 400, headers)
+  }
+  const provided = INVOICE_FIELDS.filter((field) => body[field] !== undefined)
+  const id = crypto.randomUUID()
+  const now = nowIso()
+  const columns = ['id', 'created_at', 'updated_at', ...provided]
+  const values: unknown[] = [id, now, now, ...provided.map((field) => coerceInvoiceField(field, body[field]))]
+  await context.db.run(
+    `INSERT INTO accounting_invoices (${columns.map((column) => `"${column}"`).join(', ')})
+     VALUES (${columns.map(() => '?').join(', ')})`,
+    values,
+  )
+  await syncLedgerExpenseForInvoice(context.db, id)
+  return json({ ok: true, id }, 201, headers)
+}
+
+async function updateInvoice(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const existing = await context.db.first<{ id: string }>('SELECT id FROM accounting_invoices WHERE id = ?', [id])
+  if (!existing) return json({ error: 'not_found' }, 404, headers)
+  let body: Record<string, unknown>
+  try { body = await readJson(context.request) } catch { return json({ error: 'invalid_json' }, 400, headers) }
+  if (body.type !== undefined && body.type !== 'owner' && body.type !== 'business') {
+    return json({ error: 'invalid_type' }, 400, headers)
+  }
+  if (body.amount !== undefined && (body.amount === null || !Number.isFinite(Number(body.amount)))) {
+    return json({ error: 'invalid_amount' }, 400, headers)
+  }
+  const provided = INVOICE_FIELDS.filter((field) => body[field] !== undefined)
+  if (provided.length === 0) return json({ error: 'no_fields_provided' }, 400, headers)
+  const assignments = provided.map((field) => `"${field}" = ?`).join(', ')
+  const values = [...provided.map((field) => coerceInvoiceField(field, body[field])), nowIso(), id]
+  await context.db.run(
+    `UPDATE accounting_invoices SET ${assignments}, updated_at = ? WHERE id = ?`,
+    values,
+  )
+  await syncLedgerExpenseForInvoice(context.db, id)
+  return json({ ok: true, id }, 200, headers)
+}
+
+async function deleteInvoice(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const existing = await context.db.first<{ id: string }>('SELECT id FROM accounting_invoices WHERE id = ?', [id])
+  if (!existing) return json({ error: 'not_found' }, 404, headers)
+  // Delete the ledger row first; D1 only enforces ON DELETE CASCADE when foreign keys are enabled.
+  await context.db.batch([
+    { sql: 'DELETE FROM accounting_expenses WHERE invoice_id = ?', params: [id] },
+    { sql: 'DELETE FROM accounting_invoices WHERE id = ?', params: [id] },
+  ])
+  return json({ ok: true, id }, 200, headers)
+}
+
+async function listBookings(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const limit = boundedInt(context.url.searchParams.get('limit'), 100, 1, 500)
+  const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
+  const filters: string[] = []
+  const params: unknown[] = []
+  for (const field of ['status', 'payment_status', 'property_id', 'guest_id']) {
+    const value = context.url.searchParams.get(field)
+    if (value) { filters.push(`b."${field}" = ?`); params.push(value) }
+  }
+  const where = filters.length ? `WHERE ${filters.join(' AND ')}` : ''
+  const rows = await context.db.all<Record<string, unknown>>(
+    `SELECT b.*,
+            g.id AS guest__id, g.first_name AS guest__first_name, g.last_name AS guest__last_name,
+            g.email AS guest__email, g.phone AS guest__phone,
+            p.id AS property__id, p.title AS property__title, p.location AS property__location
+       FROM bookings b
+       LEFT JOIN guests g ON g.id = b.guest_id
+       LEFT JOIN properties p ON p.id = b.property_id
+       ${where}
+       ORDER BY b.check_in_date DESC, b.created_at DESC
+       LIMIT ? OFFSET ?`,
+    [...params, limit, offset],
+  )
+  const shaped = rows.map((row) => {
+    const booking = { ...row }
+    const guest = {
+      id: booking.guest__id,
+      first_name: booking.guest__first_name,
+      last_name: booking.guest__last_name,
+      email: booking.guest__email,
+      phone: booking.guest__phone,
+    }
+    const property = {
+      id: booking.property__id,
+      title: booking.property__title,
+      location: booking.property__location,
+    }
+    for (const key of Object.keys(booking)) {
+      if (key.startsWith('guest__') || key.startsWith('property__')) delete booking[key]
+    }
+    if (guest.id) booking.guest = guest
+    if (property.id) booking.property = property
+    return booking
+  })
+  const total = await context.db.first<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM bookings b ${where}`,
+    params,
+  )
+  return json({ rows: shaped, total: total?.count ?? 0, limit, offset }, 200, headers)
+}
+
 async function sha256Buffer(buffer: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', buffer)
   return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -822,11 +1004,63 @@ async function handleReconcile(context: RouteContext): Promise<Response> {
       (SELECT COUNT(*) FROM bookings) AS bookings_count,
       (SELECT COUNT(*) FROM guests) AS guests_count,
       (SELECT COUNT(*) FROM users) AS users_count,
+      (SELECT COALESCE(SUM(total_price),0) FROM bookings) AS booking_total_price,
       (SELECT COALESCE(SUM(amount),0) FROM accounting_invoices WHERE type = 'owner') AS owner_invoice_amount,
+      (SELECT COUNT(*) FROM accounting_invoices WHERE type = 'owner') AS owner_invoice_count,
       (SELECT COALESCE(SUM(amount),0) FROM accounting_expenses) AS accounting_expense_amount,
+      (SELECT COUNT(*) FROM accounting_expenses) AS accounting_expense_count,
+      (SELECT COALESCE(SUM(amount),0) FROM accounting_payouts) AS accounting_payout_amount,
+      (SELECT COUNT(*) FROM accounting_payouts) AS accounting_payout_count,
       (SELECT COUNT(*) FROM media_objects) AS media_objects_count
   `)
-  return json({ metrics }, 200, headers)
+  const bookingStatus = await context.db.all<Record<string, unknown>>(
+    'SELECT status, COUNT(*) AS count, COALESCE(SUM(total_price),0) AS total_price FROM bookings GROUP BY status ORDER BY status',
+  )
+  const bookingPaymentStatus = await context.db.all<Record<string, unknown>>(
+    'SELECT payment_status, COUNT(*) AS count, COALESCE(SUM(total_price),0) AS total_price FROM bookings GROUP BY payment_status ORDER BY payment_status',
+  )
+  const invoiceTypes = await context.db.all<Record<string, unknown>>(
+    'SELECT type, status, COUNT(*) AS count, COALESCE(SUM(amount),0) AS amount FROM accounting_invoices GROUP BY type, status ORDER BY type, status',
+  )
+  const ledger = await context.db.first<Record<string, unknown>>(`
+    SELECT
+      (SELECT COUNT(*) FROM accounting_invoices i
+        WHERE i.type = 'owner' AND i.owner_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM accounting_expenses e WHERE e.invoice_id = i.id)) AS owner_invoices_without_expense,
+      (SELECT COUNT(*) FROM accounting_expenses e
+        WHERE e.invoice_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM accounting_invoices i WHERE i.id = e.invoice_id)) AS expenses_without_invoice,
+      (SELECT COUNT(*) FROM accounting_invoices i
+        JOIN accounting_expenses e ON e.invoice_id = i.id
+        WHERE i.type = 'owner'
+          AND (e.amount IS NOT i.amount OR e.owner_id IS NOT i.owner_id
+            OR e.house_id IS NOT i.house_id OR e.date IS NOT i.date)) AS ledger_mismatch_count,
+      (SELECT COALESCE(SUM(ABS(e.amount - i.amount)),0) FROM accounting_invoices i
+        JOIN accounting_expenses e ON e.invoice_id = i.id
+        WHERE i.type = 'owner') AS ledger_amount_abs_drift
+  `)
+  const integrity = await context.db.first<Record<string, unknown>>(`
+    SELECT
+      (SELECT COUNT(*) FROM bookings b
+        LEFT JOIN guests g ON g.id = b.guest_id
+        WHERE b.guest_id IS NOT NULL AND g.id IS NULL) AS bookings_missing_guest,
+      (SELECT COUNT(*) FROM bookings b
+        LEFT JOIN properties p ON p.id = b.property_id
+        WHERE b.property_id IS NOT NULL AND p.id IS NULL) AS bookings_missing_property,
+      (SELECT COUNT(*) FROM accounting_invoices i
+        LEFT JOIN accounting_owners o ON o.id = i.owner_id
+        WHERE i.owner_id IS NOT NULL AND i.owner_id <> '' AND o.id IS NULL) AS invoices_missing_owner,
+      (SELECT COUNT(*) FROM accounting_expenses e
+        LEFT JOIN accounting_owners o ON o.id = e.owner_id
+        WHERE e.owner_id IS NOT NULL AND e.owner_id <> '' AND o.id IS NULL) AS expenses_missing_owner
+  `)
+  return json({
+    metrics,
+    bookings: { by_status: bookingStatus, by_payment_status: bookingPaymentStatus },
+    invoice_types: invoiceTypes,
+    ledger,
+    integrity,
+  }, 200, headers)
 }
 
 export default {
@@ -889,6 +1123,17 @@ export default {
 
       if (url.pathname === '/admin/storage/migrate' && request.method === 'POST') return await handleStorageMigrate(context)
       if (url.pathname === '/admin/reconcile' && request.method === 'GET') return await handleReconcile(context)
+
+      if (url.pathname === '/admin/bookings' && request.method === 'GET') return await listBookings(context)
+
+      if (url.pathname === '/admin/accounting/invoices' && request.method === 'GET') return await listInvoices(context)
+      if (url.pathname === '/admin/accounting/invoices' && request.method === 'POST') return await createInvoice(context)
+      if (url.pathname.startsWith('/admin/accounting/invoices/') && request.method === 'PATCH') {
+        return await updateInvoice(context, decodeURIComponent(url.pathname.replace('/admin/accounting/invoices/', '')))
+      }
+      if (url.pathname.startsWith('/admin/accounting/invoices/') && request.method === 'DELETE') {
+        return await deleteInvoice(context, decodeURIComponent(url.pathname.replace('/admin/accounting/invoices/', '')))
+      }
 
       if (url.pathname === '/admin/experiences' && request.method === 'POST') return await handleSimpleCreate(context, 'experiences', EXPERIENCE_FIELDS, ['title', 'slug'])
       if (url.pathname.startsWith('/admin/experiences/') && request.method === 'PATCH') return await handleSimpleUpdate(context, 'experiences', EXPERIENCE_FIELDS, decodeURIComponent(url.pathname.replace('/admin/experiences/', '')))

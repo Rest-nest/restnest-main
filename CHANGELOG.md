@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-02 — Booking/accounting reconciliation and owner-ledger sync
+
+- Added `worker/src/ledger.mjs`, replacing the PostgreSQL `sync_ledger_expense_from_invoice` trigger for D1 invoice writes.
+- Added admin endpoints for bookings, invoice list/create/update/delete, and expanded `/admin/reconcile`.
+- Verified staging reconciliation: owner invoices 8,912.35 = ledger expenses 8,912.35, 0 ledger drift, 0 referential violations.
+- Verified live staging ledger sync for create, update, business-type switch and delete; temporary verification user and invoice removed afterwards.
+- Added `worker/scripts/accounting-ledger.test.mjs`; Worker suite now 12 tests. CI runs it with `--experimental-sqlite`.
+- Added `docs/database/D1_RECONCILIATION.md`.
+- Staging Worker deployed at version `672db17a-33bb-4b52-b724-5430867342c2`.
+
 ## 2026-12-01 — D1 storage migration and reconciliation endpoints
 
 - Added `POST /admin/storage/migrate` to copy Supabase Storage objects into R2 and index them in `media_objects`.

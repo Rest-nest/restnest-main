@@ -1,7 +1,7 @@
 # D1 functional parity evidence
 
-**Status:** Build-time and API parity evidence recorded; browser E2E and reconciliation remain open  
-**Date:** 2026-12-01
+**Status:** Build-time, API and booking/accounting reconciliation evidence recorded; browser E2E remains open  
+**Date:** 2026-12-02
 
 ## Verified
 
@@ -13,13 +13,16 @@
 - Worker typecheck and bundle dry-run passed.
 - Staging Worker health and property reads verified.
 - Staging D1 row counts, foreign keys and integrity verified.
+- Authenticated admin reads verified against the deployed Worker: bookings, invoices and reconciliation.
+- Booking/accounting reconciliation verified: owner invoices 8,912.35 = ledger expenses 8,912.35, 0 ledger drift, 0 referential violations. See `docs/database/D1_RECONCILIATION.md`.
+- Owner-ledger sync replacement verified live: create, update, business-type switch and delete all produced the expected ledger state.
 
 ## Not verified
 
 - Browser E2E journeys.
-- Authenticated admin journeys against the deployed Worker.
+- Admin UI hooks wired to the new Worker endpoints.
 - Guest OTP delivery with real Hostaway and email credentials.
-- Booking and accounting reconciliation.
+- Booking writes and Hostaway-authoritative availability reconciliation.
 - Realtime replacement latency.
 - Rollback timing for the deployed Worker and R2.
 EOF

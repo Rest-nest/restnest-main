@@ -90,7 +90,7 @@ jobs:
         with:
           node-version: 22
       - name: Worker unit tests
-        run: node --test scripts/*.test.mjs
+        run: node --experimental-sqlite --test scripts/*.test.mjs
       - name: Typecheck
         run: npx --yes --package typescript@5.9.3 tsc --noEmit -p tsconfig.json
       - name: Wrangler bundle dry-run (no deployment)

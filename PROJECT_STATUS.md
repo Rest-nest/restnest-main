@@ -153,7 +153,10 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Phase 4 started: remaining admin write APIs for experiences, blog posts, amenities and tenant content implemented and verified locally.
 - [x] Worker deployed to staging: `https://restnest-staging-api.hudsonargollo2.workers.dev`, version `e78d8ec4-35fd-4203-b517-280cf69f6406`. Live health and property reads verified.
 - [x] Parity verification recorded in `docs/database/D1_PARITY_VERIFICATION.md`: counts, foreign keys, integrity, critical null checks and owner-invoice/expense reconciliation passed.
-- [x] Functional parity evidence recorded in `docs/database/D1_FUNCTIONAL_PARITY.md`: Next.js build with `RESTNEST_API_ORIGIN` set to the staging Worker succeeded; 36/36 Next.js tests and 8/8 Worker tests passed.
+- [x] Functional parity evidence recorded in `docs/database/D1_FUNCTIONAL_PARITY.md`: Next.js build with `RESTNEST_API_ORIGIN` set to the staging Worker succeeded; 36/36 Next.js tests and 12/12 Worker tests passed.
+- [x] Booking and accounting reconciliation recorded in `docs/database/D1_RECONCILIATION.md`: owner invoices 8,912.35 = ledger expenses 8,912.35, 0 ledger drift, 0 referential violations.
+- [x] Owner-ledger sync (PostgreSQL trigger replacement) implemented and verified live on staging for create, update, type switch and delete.
+- [x] Admin bookings, invoice list/create/update/delete and expanded reconciliation endpoints added to the staging Worker.
 - [x] Storage migration endpoint and reconciliation endpoint added to the staging Worker; Supabase credentials are still required to run migration.
 - [x] Rollback drill recorded in `docs/database/D1_ROLLBACK_TEST.md`: export, mutate and restore succeeded; integrity `ok`; 0 foreign-key violations.
 - [x] Production cutover plan drafted in `docs/database/D1_PRODUCTION_CUTOVER_PLAN.md` (plan only; approval-gated).
