@@ -1286,6 +1286,262 @@ async function handleReconcile(context: RouteContext): Promise<Response> {
   }, 200, headers)
 }
 
+// ============================================
+// Admin user management + password reset (D1)
+// ============================================
+
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+
+function publicOrigin(context: RouteContext): string {
+  const configured = context.env.PUBLIC_ADMIN_ORIGIN
+  if (configured) return configured.replace(/\/$/, '')
+  const origin = context.request.headers.get('Origin')
+  if (origin) return origin.replace(/\/$/, '')
+  return context.url.origin
+}
+
+async function upsertCredential(
+  db: ReturnType<typeof createD1Adapter>,
+  userId: string,
+  password: string,
+): Promise<void> {
+  const hash = await hashPassword(password)
+  const now = nowIso()
+  await db.run(
+    `INSERT INTO user_credentials (user_id, password_hash, password_updated_at, failed_attempts, locked_until, created_at, updated_at)
+     VALUES (?, ?, ?, 0, NULL, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET password_hash = excluded.password_hash,
+       password_updated_at = excluded.password_updated_at, failed_attempts = 0, locked_until = NULL, updated_at = excluded.updated_at`,
+    [userId, hash, now, now, now],
+  )
+}
+
+async function revokeUserSessions(db: ReturnType<typeof createD1Adapter>, userId: string): Promise<void> {
+  await db.run('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [nowIso(), userId])
+}
+
+async function issueResetToken(
+  context: RouteContext,
+  userId: string,
+  createdBy: string | null,
+): Promise<{ token: string; expiresAt: string }> {
+  const token = createSessionToken()
+  const tokenHash = await sha256Hex(token)
+  const now = nowIso()
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+  await context.db.run('UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL', [now, userId])
+  await context.db.run(
+    'INSERT INTO password_reset_tokens (id, user_id, token_hash, created_at, expires_at, created_by) VALUES (?, ?, ?, ?, ?, ?)',
+    [crypto.randomUUID(), userId, tokenHash, now, expiresAt, createdBy],
+  )
+  return { token, expiresAt }
+}
+
+async function sendResetEmail(env: Env, to: string, resetUrl: string): Promise<boolean> {
+  const provider = env.GUEST_PORTAL_EMAIL_PROVIDER ?? 'mailgun'
+  const from = env.RESET_FROM_EMAIL ?? env.GUEST_PORTAL_FROM_EMAIL
+  const subject = 'Reset your RestNest admin password'
+  const text = `Reset your RestNest admin password using this link (valid for 1 hour): ${resetUrl}\nIf you did not request this, you can ignore this email.`
+  const html = `<p>Reset your RestNest admin password using the link below:</p><p><a href="${resetUrl}">Set a new password</a></p><p>This link is valid for 1 hour. If you did not request it, you can ignore this email.</p>`
+  try {
+    if (provider === 'resend') {
+      const key = env.RESEND_API_KEY
+      if (!key || !from) return false
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to: [to], subject, text, html }),
+      })
+      return response.ok
+    }
+    const apiKey = env.MAILGUN_API_KEY
+    const domain = env.MAILGUN_DOMAIN
+    if (!apiKey || !domain || !from) return false
+    const region = env.MAILGUN_REGION === 'EU' ? 'api.eu.mailgun.net' : 'api.mailgun.net'
+    const body = new FormData()
+    body.set('from', from)
+    body.set('to', to)
+    body.set('subject', subject)
+    body.set('text', text)
+    body.set('html', html)
+    const response = await fetch(`https://${region}/v3/${encodeURIComponent(domain)}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Basic ${btoa(`api:${apiKey}`)}` },
+      body,
+    })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+async function handleAdminListUsers(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const rows = await context.db.all<Record<string, unknown>>(
+    `SELECT u.id, u.email, u.created_at, u.last_sign_in_at,
+       EXISTS(SELECT 1 FROM admin_user_roles r WHERE r.user_id = u.id) AS is_admin,
+       EXISTS(SELECT 1 FROM user_credentials c WHERE c.user_id = u.id) AS has_password,
+       (SELECT role FROM admin_user_roles r WHERE r.user_id = u.id LIMIT 1) AS admin_role
+     FROM users u ORDER BY u.created_at ASC`,
+  )
+  return json({
+    users: rows.map((row) => ({
+      id: row.id,
+      email: row.email,
+      created_at: row.created_at,
+      last_sign_in_at: row.last_sign_in_at,
+      is_admin: Boolean(row.is_admin),
+      has_password: Boolean(row.has_password),
+      role: row.admin_role === 'admin' ? 'admin' : 'super_admin',
+    })),
+  }, 200, headers)
+}
+
+async function handleAdminCreateUser(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+  const password = typeof body.password === 'string' ? body.password : ''
+  const role = body.role === 'admin' ? 'admin' : 'super_admin'
+  if (!EMAIL_RE.test(email)) return json({ error: 'invalid_email' }, 400, headers)
+  if (password.length < 8) return json({ error: 'password_too_short' }, 400, headers)
+  const existing = await context.db.first<{ id: string }>('SELECT id FROM users WHERE lower(email) = ? LIMIT 1', [email])
+  if (existing) return json({ error: 'email_taken' }, 409, headers)
+  const id = crypto.randomUUID()
+  const now = nowIso()
+  await context.db.run(
+    `INSERT INTO users (id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, is_super_admin, created_at, updated_at, is_sso_user, is_anonymous, email_change_confirm_status)
+     VALUES (?, 'authenticated', 'authenticated', ?, ?, '{"provider":"email","providers":["email"]}', '{}', 0, ?, ?, 0, 0, 0)`,
+    [id, email, now, now, now],
+  )
+  await upsertCredential(context.db, id, password)
+  await context.db.run(
+    'INSERT OR REPLACE INTO admin_user_roles (user_id, email, role, updated_at) VALUES (?, ?, ?, ?)',
+    [id, email, role, now],
+  )
+  return json({ user: { id, email, role, is_admin: true, has_password: true, created_at: now, last_sign_in_at: null } }, 201, headers)
+}
+
+async function handleAdminUpdateUser(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const user = await context.db.first<{ id: string; email: string }>('SELECT id, email FROM users WHERE id = ? LIMIT 1', [id])
+  if (!user) return json({ error: 'not_found' }, 404, headers)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const now = nowIso()
+  if (typeof body.email === 'string') {
+    const email = body.email.trim().toLowerCase()
+    if (!EMAIL_RE.test(email)) return json({ error: 'invalid_email' }, 400, headers)
+    const clash = await context.db.first<{ id: string }>('SELECT id FROM users WHERE lower(email) = ? AND id <> ? LIMIT 1', [email, id])
+    if (clash) return json({ error: 'email_taken' }, 409, headers)
+    await context.db.run('UPDATE users SET email = ?, updated_at = ? WHERE id = ?', [email, now, id])
+    await context.db.run('UPDATE admin_user_roles SET email = ?, updated_at = ? WHERE user_id = ?', [email, now, id])
+  }
+  if (body.role === 'admin' || body.role === 'super_admin') {
+    const current = await context.db.first<{ email: string }>('SELECT email FROM users WHERE id = ? LIMIT 1', [id])
+    await context.db.run(
+      'INSERT OR REPLACE INTO admin_user_roles (user_id, email, role, updated_at) VALUES (?, ?, ?, ?)',
+      [id, current?.email ?? '', body.role, now],
+    )
+  }
+  if (typeof body.password === 'string' && body.password.length > 0) {
+    if (body.password.length < 8) return json({ error: 'password_too_short' }, 400, headers)
+    await upsertCredential(context.db, id, body.password)
+    await revokeUserSessions(context.db, id)
+  }
+  return json({ ok: true }, 200, headers)
+}
+
+async function handleAdminDeleteUser(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  if (String(admin.id) === id) return json({ error: 'cannot_delete_self' }, 400, headers)
+  await context.db.run('DELETE FROM users WHERE id = ?', [id])
+  await context.db.run('DELETE FROM admin_user_roles WHERE user_id = ?', [id])
+  return json({ ok: true }, 200, headers)
+}
+
+async function handleAdminResetPassword(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const user = await context.db.first<{ id: string; email: string }>('SELECT id, email FROM users WHERE id = ? LIMIT 1', [id])
+  if (!user) return json({ error: 'not_found' }, 404, headers)
+  const { token, expiresAt } = await issueResetToken(context, id, String(admin.id))
+  const base = publicOrigin(context)
+  const resetUrl = `${base}/reset-password?token=${encodeURIComponent(token)}`
+  const emailed = await sendResetEmail(context.env, String(user.email), resetUrl)
+  return json({ token, expiresAt, emailed, resetUrl }, 200, headers)
+}
+
+async function handleRequestReset(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const ip = context.request.headers.get('CF-Connecting-IP') || context.request.headers.get('X-Forwarded-For') || 'unknown'
+  const allowed = await checkRateLimit(context.db, `reset:ip:${await sha256Hex(ip)}`, 10, 15 * 60)
+  if (!allowed) return json({ error: 'rate_limited' }, 429, headers)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+  if (EMAIL_RE.test(email)) {
+    const user = await context.db.first<{ id: string; email: string }>('SELECT id, email FROM users WHERE lower(email) = ? LIMIT 1', [email])
+    if (user) {
+      const { token } = await issueResetToken(context, String(user.id), 'self')
+      const resetUrl = `${publicOrigin(context)}/reset-password?token=${encodeURIComponent(token)}`
+      await sendResetEmail(context.env, String(user.email), resetUrl)
+    }
+  }
+  // Always generic to avoid account enumeration.
+  return json({ ok: true }, 200, headers)
+}
+
+async function handleResetPassword(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const token = typeof body.token === 'string' ? body.token : ''
+  const password = typeof body.password === 'string' ? body.password : ''
+  if (!token) return json({ error: 'token_required' }, 400, headers)
+  if (password.length < 8) return json({ error: 'password_too_short' }, 400, headers)
+  const tokenHash = await sha256Hex(token)
+  const row = await context.db.first<{ id: string; user_id: string; expires_at: string; used_at: string | null }>(
+    'SELECT id, user_id, expires_at, used_at FROM password_reset_tokens WHERE token_hash = ? LIMIT 1',
+    [tokenHash],
+  )
+  if (!row || row.used_at || new Date(String(row.expires_at)) <= new Date()) {
+    return json({ error: 'invalid_or_expired_token' }, 400, headers)
+  }
+  const user = await context.db.first<{ id: string }>('SELECT id FROM users WHERE id = ? LIMIT 1', [row.user_id])
+  if (!user) return json({ error: 'invalid_or_expired_token' }, 400, headers)
+  await upsertCredential(context.db, String(row.user_id), password)
+  await context.db.run('UPDATE password_reset_tokens SET used_at = ? WHERE id = ?', [nowIso(), row.id])
+  await revokeUserSessions(context.db, String(row.user_id))
+  return json({ ok: true }, 200, headers)
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const headers = corsHeaders(request, env)
@@ -1304,6 +1560,8 @@ export default {
       if (url.pathname === '/auth/login' && request.method === 'POST') return await handleLogin(context)
       if (url.pathname === '/auth/logout' && request.method === 'POST') return await handleLogout(context)
       if (url.pathname === '/auth/me' && request.method === 'GET') return await handleMe(context)
+      if (url.pathname === '/auth/request-reset' && request.method === 'POST') return await handleRequestReset(context)
+      if (url.pathname === '/auth/reset-password' && request.method === 'POST') return await handleResetPassword(context)
 
       if (url.pathname === '/guest/request-code' && request.method === 'POST') return await handleGuestRequestCode(context)
       if (url.pathname === '/guest/verify' && request.method === 'POST') return await handleGuestVerify(context)
@@ -1348,6 +1606,17 @@ export default {
       if (url.pathname === '/admin/reconcile' && request.method === 'GET') return await handleReconcile(context)
       if (url.pathname === '/admin/changes' && request.method === 'GET') return await handleChanges(context)
       if (url.pathname === '/admin/counts' && request.method === 'GET') return await handleAdminCounts(context)
+      if (url.pathname === '/admin/users' && request.method === 'GET') return await handleAdminListUsers(context)
+      if (url.pathname === '/admin/users' && request.method === 'POST') return await handleAdminCreateUser(context)
+      if (url.pathname.startsWith('/admin/users/') && url.pathname.endsWith('/reset-password') && request.method === 'POST') {
+        return await handleAdminResetPassword(context, decodeURIComponent(url.pathname.replace('/admin/users/', '').replace(/\/reset-password$/, '')))
+      }
+      if (url.pathname.startsWith('/admin/users/') && request.method === 'PATCH') {
+        return await handleAdminUpdateUser(context, decodeURIComponent(url.pathname.replace('/admin/users/', '')))
+      }
+      if (url.pathname.startsWith('/admin/users/') && request.method === 'DELETE') {
+        return await handleAdminDeleteUser(context, decodeURIComponent(url.pathname.replace('/admin/users/', '')))
+      }
       if (url.pathname.startsWith('/admin/rows/')) {
         const rest = decodeURIComponent(url.pathname.replace('/admin/rows/', ''))
         const [table, id] = rest.split('/')

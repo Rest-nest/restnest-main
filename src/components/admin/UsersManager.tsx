@@ -15,19 +15,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Shield, Calculator, Users, Plus, Pencil, Trash2, Loader2 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { Shield, Calculator, Users, Plus, Pencil, Trash2, Loader2, KeyRound, Copy, Check } from 'lucide-react';
+import {
+  listAdminUsers,
+  createAdminUser,
+  updateAdminUser,
+  deleteAdminUser,
+  adminResetPassword,
+  type AdminUserRow,
+  type ResetLink,
+} from '@/lib/restnest-admin';
 import { toast } from 'sonner';
 import { format, parseISO } from 'date-fns';
 import type { AdminRole } from '@/App';
 
-interface AdminUser {
-  id: string;
-  email: string;
-  created_at: string;
-  last_sign_in_at: string | null;
-  role: AdminRole;
-}
+type AdminUser = AdminUserRow;
 
 const ROLE_OPTIONS: { value: AdminRole; label: string }[] = [
   { value: 'super_admin', label: 'Super Admin' },
@@ -37,6 +39,19 @@ const ROLE_OPTIONS: { value: AdminRole; label: string }[] = [
 function fmtDate(iso: string | null): string {
   if (!iso) return '—';
   try { return format(parseISO(iso), 'MMM d, yyyy'); } catch { return iso; }
+}
+
+function errorText(err: unknown): string {
+  const code = err instanceof Error ? err.message : 'Request failed';
+  const map: Record<string, string> = {
+    email_taken: 'That email is already in use.',
+    invalid_email: 'Enter a valid email address.',
+    password_too_short: 'Password must be at least 8 characters.',
+    cannot_delete_self: "You can't delete your own account.",
+    not_found: 'That user no longer exists.',
+    rate_limited: 'Too many attempts. Try again later.',
+  };
+  return map[code] ?? code;
 }
 
 export function UsersManager({ currentUserId }: { currentUserId: string }) {
@@ -49,27 +64,19 @@ export function UsersManager({ currentUserId }: { currentUserId: string }) {
   const [form, setForm] = useState({ email: '', password: '', role: 'admin' as AdminRole });
   const [submitting, setSubmitting] = useState(false);
 
+  const [resetBusy, setResetBusy] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
+  const [resetLink, setResetLink] = useState<ResetLink | null>(null);
+  const [copied, setCopied] = useState(false);
+
   async function loadUsers() {
     setLoading(true);
     try {
-      const [{ data: authUsers, error: usersError }, { data: roles }] = await Promise.all([
-        supabase.rpc('list_admin_users'),
-        supabase.from('admin_user_roles').select('user_id, role'),
-      ]);
-      if (usersError) throw usersError;
-      const roleMap = new Map((roles || []).map((r: any) => [r.user_id, r.role]));
-      setUsers(
-        (authUsers || []).map((u: any) => ({
-          id: u.id,
-          email: u.email,
-          created_at: u.created_at,
-          last_sign_in_at: u.last_sign_in_at,
-          role: roleMap.get(u.id) === 'admin' ? 'admin' : 'super_admin',
-        }))
-      );
+      const { users: rows } = await listAdminUsers();
+      setUsers(rows);
     } catch (err) {
       console.error('Failed to load users:', err);
-      toast.error('Failed to load users. Make sure the roles migration has been run.');
+      toast.error('Failed to load users.');
     } finally {
       setLoading(false);
     }
@@ -82,16 +89,15 @@ export function UsersManager({ currentUserId }: { currentUserId: string }) {
   async function changeRole(u: AdminUser, role: AdminRole) {
     if (u.role === role) return;
     setSavingId(u.id);
-    const { error } = await supabase
-      .from('admin_user_roles')
-      .upsert({ user_id: u.id, email: u.email, role, updated_at: new Date().toISOString() });
-    setSavingId(null);
-    if (error) {
-      toast.error('Failed to update role');
-      return;
+    try {
+      await updateAdminUser(u.id, { role });
+      setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, role } : x)));
+      toast.success(`${u.email} is now ${role === 'super_admin' ? 'Super Admin' : 'Admin'}`);
+    } catch (err) {
+      toast.error(errorText(err));
+    } finally {
+      setSavingId(null);
     }
-    setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, role } : x)));
-    toast.success(`${u.email} is now ${role === 'super_admin' ? 'Super Admin' : 'Admin'}`);
   }
 
   function openAdd() {
@@ -106,19 +112,16 @@ export function UsersManager({ currentUserId }: { currentUserId: string }) {
 
   async function handleCreate() {
     setSubmitting(true);
-    const { error } = await supabase.rpc('admin_create_user', {
-      p_email: form.email.trim(),
-      p_password: form.password,
-      p_role: form.role,
-    });
-    setSubmitting(false);
-    if (error) {
-      toast.error(error.message || 'Failed to create user');
-      return;
+    try {
+      await createAdminUser({ email: form.email.trim().toLowerCase(), password: form.password, role: form.role });
+      toast.success(`User ${form.email.trim()} created`);
+      setAddModal(false);
+      loadUsers();
+    } catch (err) {
+      toast.error(errorText(err));
+    } finally {
+      setSubmitting(false);
     }
-    toast.success(`User ${form.email.trim()} created`);
-    setAddModal(false);
-    loadUsers();
   }
 
   async function handleUpdate() {
@@ -131,30 +134,55 @@ export function UsersManager({ currentUserId }: { currentUserId: string }) {
       return;
     }
     setSubmitting(true);
-    const { error } = await supabase.rpc('admin_update_user', {
-      p_user_id: editUser.id,
-      p_email: emailChanged ? newEmail : null,
-      p_password: passwordChanged ? form.password : null,
-    });
-    setSubmitting(false);
-    if (error) {
-      toast.error(error.message || 'Failed to update user');
-      return;
+    try {
+      const patch: { email?: string; password?: string } = {};
+      if (emailChanged) patch.email = newEmail;
+      if (passwordChanged) patch.password = form.password;
+      await updateAdminUser(editUser.id, patch);
+      toast.success('User updated');
+      setEditUser(null);
+      loadUsers();
+    } catch (err) {
+      toast.error(errorText(err));
+    } finally {
+      setSubmitting(false);
     }
-    toast.success('User updated');
-    setEditUser(null);
-    loadUsers();
   }
 
   async function handleDelete(u: AdminUser) {
     if (!confirm(`Delete ${u.email}? They will no longer be able to log in.`)) return;
-    const { error } = await supabase.rpc('admin_delete_user', { p_user_id: u.id });
-    if (error) {
-      toast.error(error.message || 'Failed to delete user');
-      return;
+    try {
+      await deleteAdminUser(u.id);
+      toast.success(`${u.email} deleted`);
+      setUsers((list) => list.filter((x) => x.id !== u.id));
+    } catch (err) {
+      toast.error(errorText(err));
     }
-    toast.success(`${u.email} deleted`);
-    setUsers((list) => list.filter((x) => x.id !== u.id));
+  }
+
+  async function handleReset(u: AdminUser) {
+    setResetBusy(u.id);
+    try {
+      const link = await adminResetPassword(u.id);
+      setResetTarget(u);
+      setResetLink(link);
+      setCopied(false);
+    } catch (err) {
+      toast.error(errorText(err));
+    } finally {
+      setResetBusy(null);
+    }
+  }
+
+  async function copyResetLink() {
+    if (!resetLink) return;
+    try {
+      await navigator.clipboard.writeText(resetLink.resetUrl);
+      setCopied(true);
+      toast.success('Reset link copied');
+    } catch {
+      toast.error('Could not copy — select the link manually.');
+    }
   }
 
   const addFormValid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim()) && form.password.length >= 8;
@@ -211,14 +239,14 @@ export function UsersManager({ currentUserId }: { currentUserId: string }) {
           <span className="text-xs text-gray-400 ml-1">{users.length} total</span>
         </div>
         <div className="overflow-x-auto w-full light-scrollbar">
-          <table className="w-full text-sm min-w-[720px]">
+          <table className="w-full text-sm min-w-[760px]">
             <thead>
               <tr className="border-b border-gray-100">
                 <th className="px-6 py-3 text-left text-[13px] font-medium text-gray-500">Email</th>
                 <th className="px-6 py-3 text-left text-[13px] font-medium text-gray-500">Created</th>
                 <th className="px-6 py-3 text-left text-[13px] font-medium text-gray-500">Last sign in</th>
                 <th className="px-6 py-3 text-left text-[13px] font-medium text-gray-500 w-52">Authority</th>
-                <th className="px-6 py-3 w-24" />
+                <th className="px-6 py-3 w-32" />
               </tr>
             </thead>
             <tbody>
@@ -229,6 +257,11 @@ export function UsersManager({ currentUserId }: { currentUserId: string }) {
                     <td className="px-6 py-4 font-medium text-gray-900">
                       {u.email}
                       {isSelf && <span className="ml-2 text-[11px] font-semibold text-gold">you</span>}
+                      {!u.has_password && (
+                        <span className="ml-2 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700">
+                          no password
+                        </span>
+                      )}
                     </td>
                     <td className="px-6 py-4 text-gray-500">{fmtDate(u.created_at)}</td>
                     <td className="px-6 py-4 text-gray-500">{fmtDate(u.last_sign_in_at)}</td>
@@ -255,6 +288,14 @@ export function UsersManager({ currentUserId }: { currentUserId: string }) {
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-1">
+                        <button
+                          onClick={() => handleReset(u)}
+                          disabled={resetBusy === u.id}
+                          className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition-colors disabled:opacity-50"
+                          title="Generate password reset link"
+                        >
+                          {resetBusy === u.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+                        </button>
                         <button
                           onClick={() => openEdit(u)}
                           className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition-colors"
@@ -386,6 +427,46 @@ export function UsersManager({ currentUserId }: { currentUserId: string }) {
               ) : (
                 'Save'
               )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Reset link modal */}
+      <Dialog open={!!resetLink} onOpenChange={(open) => !open && setResetLink(null)}>
+        <DialogContent className="w-[95vw] sm:max-w-[460px] rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="font-sans text-xl font-semibold text-gray-900">Password reset link</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <p className="text-sm text-gray-600">
+              Send this one-time link to <span className="font-medium text-gray-900">{resetTarget?.email}</span>.
+              It expires in 1 hour and can be used once.
+            </p>
+            <div className="flex items-center gap-2">
+              <Input readOnly value={resetLink?.resetUrl ?? ''} className="rounded-xl border-gray-200 font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
+              <Button
+                onClick={copyResetLink}
+                variant="outline"
+                className="shrink-0 rounded-xl"
+              >
+                {copied ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
+              </Button>
+            </div>
+            {resetLink && !resetLink.emailed && (
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                Email delivery isn't configured, so copy the link and share it with the user yourself.
+              </p>
+            )}
+            {resetLink?.emailed && (
+              <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
+                Emailed to the user.
+              </p>
+            )}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button onClick={() => setResetLink(null)} className="bg-gray-900 hover:bg-gray-800 text-white rounded-xl">
+              Done
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -215,3 +215,68 @@ export function fetchAdminChanges(since: string, tables: string[], limit = 200) 
     errors: Record<string, string>;
   }>(`/admin/changes?${params.toString()}`);
 }
+
+
+// ============================================
+// Admin user management + password reset
+// ============================================
+
+export interface AdminUserRow {
+  id: string;
+  email: string;
+  created_at: string | null;
+  last_sign_in_at: string | null;
+  is_admin: boolean;
+  has_password: boolean;
+  role: 'admin' | 'super_admin';
+}
+
+export interface ResetLink {
+  token: string;
+  expiresAt: string;
+  emailed: boolean;
+  resetUrl: string;
+}
+
+export function listAdminUsers(): Promise<{ users: AdminUserRow[] }> {
+  return restnestFetch<{ users: AdminUserRow[] }>('/admin/users');
+}
+
+export function createAdminUser(input: { email: string; password: string; role: 'admin' | 'super_admin' }): Promise<{ user: AdminUserRow }> {
+  return restnestFetch<{ user: AdminUserRow }>('/admin/users', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAdminUser(
+  id: string,
+  patch: { email?: string; role?: 'admin' | 'super_admin'; password?: string },
+): Promise<{ ok: true }> {
+  return restnestFetch<{ ok: true }>(`/admin/users/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteAdminUser(id: string): Promise<{ ok: true }> {
+  return restnestFetch<{ ok: true }>(`/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function adminResetPassword(id: string): Promise<ResetLink> {
+  return restnestFetch<ResetLink>(`/admin/users/${encodeURIComponent(id)}/reset-password`, { method: 'POST' });
+}
+
+export function requestPasswordReset(email: string): Promise<{ ok: true }> {
+  return restnestFetch<{ ok: true }>('/auth/request-reset', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function resetPassword(token: string, password: string): Promise<{ ok: true }> {
+  return restnestFetch<{ ok: true }>('/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ token, password }),
+  });
+}

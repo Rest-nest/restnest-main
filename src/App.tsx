@@ -6,6 +6,7 @@ import { Header } from '@/components/admin/Header';
 import { Footer } from '@/components/admin/Footer';
 import { Toaster } from '@/components/ui/toaster';
 import { LoginPage } from '@/components/auth/LoginPage';
+import { ResetPasswordPage } from '@/components/auth/ResetPasswordPage';
 import { getAdminUser, onAdminAuthChange, getAdminRole } from '@/lib/admin-auth';
 
 const AnalyticsManager = lazy(() => import('@/components/admin/AnalyticsManager').then((module) => ({ default: module.AnalyticsManager })));
@@ -78,6 +79,13 @@ function App() {
   useEffect(() => {
     localStorage.setItem('activeSection', activeSection);
   }, [activeSection]);
+
+  // Public password-reset route (deep link /reset-password?token=...).
+  const isResetRoute =
+    typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/reset-password';
+  if (isResetRoute) {
+    return <ResetPasswordPage />;
+  }
 
   if (loading) {
     return (

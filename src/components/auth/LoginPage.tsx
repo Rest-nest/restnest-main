@@ -7,6 +7,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { SmartImage } from '@/components/ui/SmartImage';
 import { Loader as Loader2, Lock, Mail, Eye, EyeOff } from 'lucide-react';
 import { signInAdmin } from '@/lib/admin-auth';
+import { requestPasswordReset } from '@/lib/restnest-admin';
 
 export function LoginPage() {
   const [loading, setLoading] = useState(false);
@@ -16,6 +17,8 @@ export function LoginPage() {
     email: '',
     password: ''
   });
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetMsg, setResetMsg] = useState<string | null>(null);
 
   const handleInputChange = (field: string, value: string) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -52,6 +55,23 @@ export function LoginPage() {
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRequestReset = async () => {
+    if (!formData.email) {
+      setError('Enter your email above, then request a reset link.');
+      return;
+    }
+    setResetBusy(true);
+    setResetMsg(null);
+    try {
+      await requestPasswordReset(formData.email.trim().toLowerCase());
+      setResetMsg('If that email has an account, a reset link is on its way.');
+    } catch {
+      setResetMsg('Could not send a reset link right now. Try again shortly.');
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -149,6 +169,18 @@ export function LoginPage() {
                 )}
               </Button>
             </form>
+
+            <div className="mt-4 text-center">
+              <button
+                type="button"
+                onClick={handleRequestReset}
+                disabled={resetBusy}
+                className="text-sm text-gray-500 hover:text-gray-700 disabled:opacity-50"
+              >
+                {resetBusy ? 'Sending...' : 'Forgot password?'}
+              </button>
+              {resetMsg && <p className="mt-2 text-xs text-gray-500">{resetMsg}</p>}
+            </div>
 
             <div className="mt-6 pt-6 border-t border-gray-200">
               <p className="text-center text-sm text-gray-600">
