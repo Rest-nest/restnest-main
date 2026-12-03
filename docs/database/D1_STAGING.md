@@ -123,10 +123,14 @@ Open gaps before cutover:
   `staging` A record is stale — it points at `65.108.145.78` where nothing listens. It must be replaced with
   `A staging -> 77.216.136.111`, **Proxied** (orange cloud). nginx on the VPS already answers
   `Host: staging.restnest.ca` on :80 and proxies the API paths to the Worker. Once DNS resolves here, run
-  `scripts/setup-staging-tls.sh` (certbot webroot + a :443 server block) so the zone's Full/Full-strict
-  SSL mode reaches the origin over HTTPS; the script is idempotent and aborts until DNS is correct.
-  `wrangler`'s OAuth token has `zone (read)` only — it cannot edit DNS, so the record change needs the
-  Cloudflare dashboard or a scoped API token (Zone.DNS Edit).
+  the origin must present a publicly trusted certificate because the zone is **Full (strict)** (a
+  self-signed cert returns 526). A Cloudflare **Origin CA** certificate for `staging.restnest.ca`
+  (valid to 2041) is installed via `scripts/install-origin-cert.sh`
+  (`/etc/ssl/staging/origin.crt` + `/etc/ssl/staging/origin.key`); Let's Encrypt HTTP-01 is not usable
+  because Cloudflare's Always-Use-HTTPS redirect intercepts port 80. Status: **live** —
+  `https://staging.restnest.ca/` 200, `/api/properties` 200, `/auth/me` 401 (anonymous), `X-Robots-Tag:
+  noindex`. `wrangler`'s OAuth token has `zone (read)` only, so DNS edits need the dashboard or a scoped
+  token.
 
 ## Admin user management + password reset (2026-12-03)
 
@@ -157,3 +161,10 @@ cookies on `http://` origins, so nginx now sends `X-Origin-Scheme: $scheme` and 
 `Secure`, over https it stays `SameSite=None; Secure`. Verified through nginx: login 200, `/auth/me`
 returns the QA user, `/admin/counts` 200. Cloudflare overwrites `X-Forwarded-Proto` at its edge, which
 is why the dedicated header exists. Production restnest.ca and its DNS/mail are untouched.
+
+### D1 free-tier write limit (2026-12-03, observed)
+
+During staging verification `/auth/login` returned `500 D1_ERROR: Your account has exceeded D1's free tier
+daily row write limit`. Reads (`/api/properties`, lists) still return 200. The bulk import plus password
+reset/session writes exhausted the account-wide daily write quota; writes resume at 00:00 UTC. Options:
+wait, or upgrade the account's D1 plan. This is an account limit, not a bug in the Worker.
