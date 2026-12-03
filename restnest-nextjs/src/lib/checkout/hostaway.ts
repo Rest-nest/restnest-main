@@ -31,12 +31,11 @@ export async function requireCadHostawayListing(listingId: number) {
   }
 }
 
-export async function hostawayStripeKey(listingId: number): Promise<string> {
+export async function requireHostawayLiveStripe(listingId: number) {
   const result = await read(`stripe/publishableKey/${listingId}`)
   if (typeof result?.stripePublishableApiKey !== 'string' || !result.stripePublishableApiKey.startsWith('pk_live_')) {
     throw new CheckoutError('The payment account for this property is unavailable.', 503)
   }
-  return result.stripePublishableApiKey
 }
 
 type HostawayPriceComponent = {
@@ -148,16 +147,18 @@ export async function hostawayPricedStay(input: Selection, property: MockPropert
 
 export async function createHostawayCheckoutInquiry(listingId: number, quote: Quote, guest: import('./domain').GuestContact, financeField: unknown, reference: string) {
   if (!Array.isArray(financeField) || !financeField.length) throw new CheckoutError('Hostaway did not return booking price details.', 409)
-  return read('reservations?provider=' + encodeURIComponent(reference), {
+  const reservation = await read('reservations?provider=' + encodeURIComponent(reference), {
     listingMapId: listingId, channelId: 2000, status: 'inquiry',
     arrivalDate: quote.checkIn, departureDate: quote.checkOut, numberOfGuests: quote.guests,
     guestName: guest.name, guestEmail: guest.email, guestPhone: guest.phone,
     totalPrice: quote.totalCents / 100, currency: quote.currency, financeField,
   })
+  return reservation && { ...reservation, id: normalizeCheckoutId(reservation.id), listingMapId: normalizeCheckoutId(reservation.listingMapId) }
 }
 
 export async function attachHostawayCheckoutCard(reservationId: number, paymentMethodId: string) {
-  return read(`paymentCards/${reservationId}/addPaymentMethodId`, { paymentMethodId })
+  const card = await read(`paymentCards/${reservationId}/addPaymentMethodId`, { paymentMethodId })
+  return card && { ...card, reservationId: normalizeCheckoutId(card.reservationId) }
 }
 
 const normalizeCheckoutId = (value: unknown) => typeof value === 'string' && /^[1-9]\d{0,11}$/.test(value) ? Number(value) : value
