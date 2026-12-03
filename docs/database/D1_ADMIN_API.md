@@ -128,8 +128,11 @@ return `401`.
 - Admin components that still call Supabase directly: `PropertyForm`,
   `BlogForm`, `OwnerForm`, photo managers, `UsersManager`, guest-portal settings
   and analytics. The accounting store is migrated.
-- Photo upload still uses Supabase Storage in those components; the Worker
-  `/admin/media` endpoint exists but is not wired in yet.
+- Photo upload in those components still targets Supabase Storage. The Worker
+  now serves all site media from R2 at `/media/<key>` and rewrites legacy
+  Supabase Storage URLs in API responses, but files uploaded through the SPA
+  after the R2 backfill do not exist in R2 until the photo managers call
+  `/admin/media` instead.
 - Admin users/RPC management still uses Supabase functions.
 - Cursor coverage for tables without `updated_at`.
 - Realtime latency has not been measured against a real admin workload.

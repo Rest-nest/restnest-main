@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-03 — Public site on D1, media on R2
+
+- Ported public content reads (`restnest-api.ts`, `actions.ts`, page `generateStaticParams`, sitemap) from Supabase to the Worker API; fetch caching uses `next: { revalidate: 60 }` so home/properties/experiences/blog stay static with ISR.
+- Ported public form writes to Worker endpoints: `/api/inquiries`, `/api/subscribers`, `/api/analytics/events`, `/api/analytics/consent`; the legacy `page_views` mirror still feeds the admin dashboard.
+- Added migration `0007_public_analytics.sql` (`analytics_events` with dedup key, `analytics_consent`) and imported `property_images` 1,966, `property_amenities` 986, `experience_images` 91.
+- Fixed analytics consent `policyVersion` being stripped by the PII filter (it resembles a phone number), which rejected every event; regression test added.
+- Copied 2,115 media objects from Supabase Storage into `restnest-staging-media` R2 and added `GET|HEAD /media/<key>` (immutable caching, ETag/304, CORS). API responses rewrite legacy storage URLs so pages, admin listings and CMS-embedded HTML resolve to R2; all 2,115 objects verified by content length.
+- Verified preview on `https://staging.restnest.ca:8443`: 33 published properties, 160 sitemap URLs (33/75/37), zero Supabase Storage references in rendered pages.
+- Staging Worker deployed; docs updated (`D1_STAGING.md`, `D1_ADMIN_API.md`).
+
 ## 2026-12-02 — Accounting store migration to D1 Worker admin API
 
 - Migrated `useAccountingStore` / `AccountingSystem` to the Worker admin row API

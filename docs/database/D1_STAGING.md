@@ -1,7 +1,7 @@
 # Cloudflare D1 staging implementation
 
-**Status:** Data-level staging parity verified; application integration pending  
-**Date:** 2026-12-01  
+**Status:** Staging runs the Worker API on D1, the public site reads D1 and writes forms to D1, and media is served from R2; production Supabase remains authoritative and untouched  
+**Date:** 2026-12-03  
 **Decision:** [ADR-007](../adr/ADR-007.md) supersedes ADR-001 for target-database direction.
 
 ## Boundary
@@ -13,6 +13,8 @@ This document covers the approved staging-only D1 phase. Production Supabase/Pos
 - Account verified read-only through Wrangler: ClubeMKT.
 - Staging database: `restnest-staging`, region `ENAM`.
 - Worker config: `worker/wrangler.toml`, binding `DB`, environment `staging`.
+- Staging media: R2 bucket `restnest-staging-media` (binding `restnest_staging_media`), served by the
+  Worker at `https://restnest-staging-api.restnest.workers.dev/media/<key>`.
 - Before this phase, 22 D1 databases existed and none were RestNest databases.
 
 ## Repository contents
@@ -75,7 +77,10 @@ Do not run seed or remote import commands as part of routine CI. They are migrat
 ## Remaining work
 
 - Replace Supabase Auth with an approved first-party auth design.
-- Move storage bytes to R2 and rewrite storage URLs.
+- ~~Move storage bytes to R2 and rewrite storage URLs.~~ Done 2026-12-03: 2,115 objects copied, verified
+  by content length, and legacy Supabase Storage URLs are rewritten to `/media/` in API responses (see
+  "Media moved to R2"). Remaining follow-up: the admin SPA photo managers still upload to Supabase
+  Storage, so files uploaded there after the backfill are not in R2 until they call `/admin/media`.
 - Replace Realtime subscriptions and RLS with server-enforced authorization.
 - Reimplement or retire PostgreSQL functions and triggers.
 - Add parity tests for public, admin, guest, analytics, booking and blog journeys.
@@ -83,8 +88,8 @@ Do not run seed or remote import commands as part of routine CI. They are migrat
 
 ## Staging deployment
 
-- Worker `restnest-staging-api` deployed to Cloudflare Workers (staging only): `https://restnest-staging-api.hudsonargollo2.workers.dev`.
-- Version ID: `e78d8ec4-35fd-4203-b517-280cf69f6406`.
+- Worker `restnest-staging-api` deployed to Cloudflare Workers (staging only): `https://restnest-staging-api.restnest.workers.dev`.
+- Deployed versions are listed with `npx wrangler deployments list`; the version recorded above is historical.
 - Live health and property reads verified against staging D1.
 - No production deployment, DNS change or production migration was performed.
 
@@ -106,6 +111,10 @@ Parent tables imported for FK integrity: users 5, tenants 1, accounting_owners 1
 **Total imported rows: 13,326** (the earlier 12,670 / 17,818 / 17,633 figures were truncated/erroneous; the
 full service-role re-export is authoritative). `PRAGMA foreign_key_check` and `integrity_check` clean.
 Migration 0005 adds `bookings.hostaway_reservation_id` and `bookings.managed_by_hostaway`.
+
+Child content followed on 2026-12-03: `property_images` 1,966, `property_amenities` 986 and
+`experience_images` 91 (FK-checked before import), and 2,115 media objects were copied to R2 with
+content-length verification. Migration 0007 adds `analytics_events` and `analytics_consent`.
 
 Admin SPA (Vite/React) now builds (`tsc -b` + `vite build` clean) and is served by nginx from
 `/var/www/restnest-admin` on the VPS. Auth/session/role go through the Worker via a same-origin nginx proxy
@@ -171,9 +180,12 @@ wait, or upgrade the account's D1 plan. This is an account limit, not a bug in t
 
 ## Public site preview on staging (2026-12-03)
 
-The public Next.js app (`restnest-nextjs/`) is unchanged by the D1 work — it still reads the production
-Supabase instance (`https://supabase.restnest.ca`) with the anon key. A read-only staging preview now runs
-on the VPS so the front page is reviewable without touching production hosting:
+**Superseded:** the two sections below describe how the preview was first stood up. The public site now
+reads D1 and serves media from R2.
+
+For the first preview the public Next.js app (`restnest-nextjs/`) ran unchanged against the production
+Supabase instance (`https://supabase.restnest.ca`) with the anon key. A read-only staging preview ran
+on the VPS so the front page was reviewable without touching production hosting (it now reads D1):
 
 - `restnest-preview.service`: Next.js standalone build on `127.0.0.1:3001` (env in
   `restnest-nextjs/.env.production.local`, mode 600; checkout disabled, guest-portal flags off).
