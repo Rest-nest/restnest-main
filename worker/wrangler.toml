@@ -8,6 +8,7 @@ ENVIRONMENT = "staging"
 # pointing the admin app at this Worker.
 ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173,https://restnestnew.clubemkt.digital,https://staging.restnest.ca"
 PUBLIC_ADMIN_ORIGIN = "https://staging.restnest.ca"
+MEDIA_PUBLIC_BASE_URL = "https://restnest-staging-api.restnest.workers.dev/media"
 
 [[d1_databases]]
 binding = "DB"

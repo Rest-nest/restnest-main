@@ -53,8 +53,32 @@ function corsHeaders(request: Request, env: Env): HeadersInit {
   }
 }
 
+// Content still stores the original Supabase Storage URLs in D1. Responses are
+// rewritten to the R2-backed media route so no consumer (public site, admin SPA,
+// HTML embedded in CMS fields) keeps pointing at the old storage host.
+const LEGACY_MEDIA_PREFIX = 'https://supabase.restnest.ca/storage/v1/object/public/stoarge/'
+const DEFAULT_MEDIA_BASE = 'https://restnest-staging-api.restnest.workers.dev/media'
+
+function mediaBase(env?: Env): string {
+  return (env?.MEDIA_PUBLIC_BASE_URL || DEFAULT_MEDIA_BASE).replace(/\/$/, '')
+}
+
+function rewriteMediaUrls(payload: string, env?: Env): string {
+  if (!payload.includes(LEGACY_MEDIA_PREFIX)) return payload
+  return payload.split(LEGACY_MEDIA_PREFIX).join(`${mediaBase(env)}/`)
+}
+
 function json(data: unknown, status = 200, headers: HeadersInit = {}): Response {
   return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...headers },
+  })
+}
+
+// Same as json() but points any stored Supabase Storage URL at the R2 media
+// route. Used by handlers whose payload contains CMS content or image URLs.
+function jsonMedia(context: RouteContext, data: unknown, status = 200, headers: HeadersInit = {}): Response {
+  return new Response(rewriteMediaUrls(JSON.stringify(data), context.env), {
     status,
     headers: { 'Content-Type': 'application/json', ...headers },
   })
@@ -291,7 +315,7 @@ async function listProperties(context: RouteContext): Promise<Response> {
       if (include.includes('amenities')) property.property_amenities = await fetchPropertyAmenities(context.db, row.id)
       return property
     }))
-    return json({ rows: normalized, limit, offset }, 200, headers)
+    return jsonMedia(context, { rows: normalized, limit, offset }, 200, headers)
   } catch (error) {
     return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
@@ -305,7 +329,7 @@ async function getPropertyDetail(context: RouteContext, slug: string): Promise<R
   const property = normalizeProperty(row) as Record<string, unknown>
   property.property_images = await fetchPropertyImages(context.db, row.id)
   property.property_amenities = await fetchPropertyAmenities(context.db, row.id)
-  return json({ row: property }, 200, headers)
+  return jsonMedia(context, { row: property }, 200, headers)
 }
 
 function normalizeExperience(row: Record<string, unknown> | null): Record<string, unknown> | null {
@@ -351,7 +375,7 @@ async function listExperiences(context: RouteContext): Promise<Response> {
       if (include.includes('images')) experience.experience_images = await fetchExperienceImages(context.db, row.id)
       return experience
     }))
-    return json({ rows: normalized, limit, offset }, 200, headers)
+    return jsonMedia(context, { rows: normalized, limit, offset }, 200, headers)
   } catch (error) {
     return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
@@ -364,7 +388,7 @@ async function getExperienceBySlug(context: RouteContext, slug: string): Promise
   if (!row) return json({ error: 'not_found' }, 404, headers)
   const experience = normalizeExperience(row) as Record<string, unknown>
   experience.experience_images = await fetchExperienceImages(context.db, row.id)
-  return json({ row: experience }, 200, headers)
+  return jsonMedia(context, { row: experience }, 200, headers)
 }
 
 async function listBlogPosts(context: RouteContext): Promise<Response> {
@@ -373,7 +397,7 @@ async function listBlogPosts(context: RouteContext): Promise<Response> {
   const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
   try {
     const rows = await context.db.all<Record<string, unknown>>('SELECT * FROM blog_posts ORDER BY publish_date DESC, created_at DESC LIMIT ? OFFSET ?', [limit, offset])
-    return json({ rows: rows.map((row) => normalizeBlogPost(row)), limit, offset }, 200, headers)
+    return jsonMedia(context, { rows: rows.map((row) => normalizeBlogPost(row)), limit, offset }, 200, headers)
   } catch (error) {
     return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
@@ -384,7 +408,7 @@ async function getBlogPostBySlug(context: RouteContext, slug: string): Promise<R
   if (!slug) return json({ error: 'slug_required' }, 400, headers)
   const row = await context.db.first<Record<string, unknown>>('SELECT * FROM blog_posts WHERE slug = ? LIMIT 1', [slug])
   if (!row) return json({ error: 'not_found' }, 404, headers)
-  return json({ row: normalizeBlogPost(row) }, 200, headers)
+  return jsonMedia(context, { row: normalizeBlogPost(row) }, 200, headers)
 }
 
 async function listRows(context: RouteContext, table: string): Promise<Response> {
@@ -396,7 +420,7 @@ async function listRows(context: RouteContext, table: string): Promise<Response>
       `SELECT * FROM "${table}" ORDER BY rowid DESC LIMIT ? OFFSET ?`,
       [limit, offset],
     )
-    return json({ rows, limit, offset }, 200, headers)
+    return jsonMedia(context, { rows, limit, offset }, 200, headers)
   } catch (error) {
     return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
@@ -419,7 +443,7 @@ async function getTenantContent(context: RouteContext): Promise<Response> {
     'SELECT * FROM tenant_page_content WHERE page_key = ?',
     [page],
   )
-  return json({ rows }, 200, headers)
+  return jsonMedia(context, { rows }, 200, headers)
 }
 
 const PROPERTY_FIELDS = [
@@ -542,7 +566,8 @@ async function handleMediaUpload(context: RouteContext): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   const admin = await requireAdminUser(context)
   if (admin instanceof Response) return admin
-  if (!context.env.MEDIA) return json({ error: 'media_binding_missing' }, 503, headers)
+  const bucket = mediaBucket(context.env)
+  if (!bucket) return json({ error: 'media_binding_missing' }, 503, headers)
 
   const form = await context.request.formData()
   const file = form.get('file')
@@ -551,7 +576,7 @@ async function handleMediaUpload(context: RouteContext): Promise<Response> {
 
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_')
   const key = `uploads/${crypto.randomUUID()}-${safeName}`
-  await context.env.MEDIA.put(key, file.stream(), { httpMetadata: { contentType: file.type || 'application/octet-stream' } })
+  await bucket.put(key, file.stream(), { httpMetadata: { contentType: file.type || 'application/octet-stream' } })
   const base = context.env.MEDIA_PUBLIC_BASE_URL?.replace(/\/$/, '')
   const publicUrl = base ? `${base}/${key}` : `r2://${key}`
   const id = crypto.randomUUID()
@@ -571,6 +596,65 @@ async function handleMediaList(context: RouteContext): Promise<Response> {
   const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
   const rows = await context.db.all<Record<string, unknown>>('SELECT * FROM media_objects ORDER BY created_at DESC LIMIT ? OFFSET ?', [limit, offset])
   return json({ rows, limit, offset }, 200, headers)
+}
+
+function mediaBucket(env: Env): R2Bucket | undefined {
+  return env.restnest_staging_media ?? env.MEDIA
+}
+
+const MEDIA_CONTENT_TYPES: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+  pdf: 'application/pdf',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+}
+
+function mediaContentType(key: string): string {
+  const extension = key.split('.').pop()?.toLowerCase() ?? ''
+  return MEDIA_CONTENT_TYPES[extension] ?? 'application/octet-stream'
+}
+
+async function handleMediaObject(context: RouteContext, rawKey: string): Promise<Response> {
+  const bucket = mediaBucket(context.env)
+  if (!bucket) return new Response('media_binding_missing', { status: 503 })
+
+  let key: string
+  try {
+    key = decodeURIComponent(rawKey)
+  } catch {
+    return new Response('bad_request', { status: 400 })
+  }
+  if (!key || key.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    return new Response('not_found', { status: 404 })
+  }
+
+  const object = await bucket.get(key)
+  if (!object) return new Response('not_found', { status: 404 })
+
+  const headers = new Headers({
+    'Content-Type': object.httpMetadata?.contentType || mediaContentType(key),
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Access-Control-Allow-Origin': '*',
+    'X-Content-Type-Options': 'nosniff',
+    'ETag': `"${object.etag}"`,
+    'Content-Length': String(object.size),
+  })
+
+  const ifNoneMatch = context.request.headers.get('if-none-match')?.replace(/"/g, '')
+  if (ifNoneMatch && ifNoneMatch === object.etag) {
+    return new Response(null, { status: 304, headers })
+  }
+  if (context.request.method === 'HEAD') {
+    return new Response(null, { status: 200, headers })
+  }
+  return new Response(object.body, { status: 200, headers })
 }
 
 async function handlePropertyAccessVerify(context: RouteContext, slug: string): Promise<Response> {
@@ -1166,7 +1250,8 @@ async function handleStorageMigrate(context: RouteContext): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   const admin = await requireAdminUser(context)
   if (admin instanceof Response) return admin
-  if (!context.env.MEDIA || !context.env.SUPABASE_URL || !context.env.SUPABASE_SERVICE_ROLE_KEY) {
+  const mediaStore = mediaBucket(context.env)
+  if (!mediaStore || !context.env.SUPABASE_URL || !context.env.SUPABASE_SERVICE_ROLE_KEY) {
     return json({ error: 'storage_migration_not_configured' }, 503, headers)
   }
 
@@ -1206,7 +1291,7 @@ async function handleStorageMigrate(context: RouteContext): Promise<Response> {
       const buffer = await objectResponse.arrayBuffer()
       const key = `migrated/${bucket}/${sourceKey}`
       const contentType = item.metadata?.mimetype || objectResponse.headers.get('content-type') || 'application/octet-stream'
-      await context.env.MEDIA.put(key, buffer, { httpMetadata: { contentType } })
+      await mediaStore.put(key, buffer, { httpMetadata: { contentType } })
       const publicBase = context.env.MEDIA_PUBLIC_BASE_URL?.replace(/\/$/, '')
       const publicUrl = publicBase ? `${publicBase}/${key}` : `r2://${key}`
       await context.db.run(
@@ -1567,7 +1652,7 @@ async function listSeoSettings(context: RouteContext): Promise<Response> {
     const rows = await context.db.all<Record<string, unknown>>(
       'SELECT * FROM seo_settings ORDER BY created_at DESC',
     )
-    return json({ rows: rows.map(normalizeSeoSetting) }, 200, headers)
+    return jsonMedia(context, { rows: rows.map(normalizeSeoSetting) }, 200, headers)
   } catch (error) {
     return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
@@ -1767,6 +1852,10 @@ export default {
     try {
       if (url.pathname === '/health') {
         return json({ ok: true, service: 'restnest-staging-api', environment: env.ENVIRONMENT ?? 'unset' }, 200, headers)
+      }
+
+      if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname.startsWith('/media/')) {
+        return await handleMediaObject(context, url.pathname.slice('/media/'.length))
       }
 
       if (url.pathname === '/auth/login' && request.method === 'POST') return await handleLogin(context)

@@ -38,6 +38,7 @@ interface R2ObjectBody extends R2Object {
 interface Env {
   DB: D1Database
   MEDIA?: R2Bucket
+  restnest_staging_media?: R2Bucket
   ENVIRONMENT?: string
   ALLOWED_ORIGIN?: string
   ALLOWED_ORIGINS?: string

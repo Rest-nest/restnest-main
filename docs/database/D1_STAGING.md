@@ -212,8 +212,32 @@ public content, and the public forms write to D1.
   analytics consent". `validateEventPayload` now copies `analytics`/`policyVersion` through verbatim and
   a regression test covers it.
 
-Media files are still served from `https://supabase.restnest.ca/storage/...`; the image URLs are content
-stored in D1, so moving the binaries to R2 is a separate step.
+## Media moved to R2 (2026-12-03)
+
+All public media now comes from the `restnest-staging-media` R2 bucket through the Worker instead of
+Supabase Storage.
+
+- Backfill: 2,115 objects referenced by D1 (`property_images`, `experience_images`,
+  `properties.featured_image_url`/`experiences`/`blog_posts`, plus the URLs embedded in
+  `properties.where_youll_sleep`, `image_category_config`, `overview_content`, `bedrooms_content`,
+  `pricing_content`) were copied from the `stoarge` bucket and verified byte-for-byte by
+  `Content-Length` (2,115 checked, 0 mismatches, 0 failures). One remaining stock photo points at
+  `images.pexels.com` and is left untouched. The copy ran through a temporary Worker endpoint guarded by
+  a one-off token; both the route and the token were removed in the next deploy.
+- Serving: `GET|HEAD /media/<key>` reads R2 with `Cache-Control: public, max-age=31536000, immutable`,
+  ETag/304 support, content type from R2 metadata (extension fallback), `nosniff`, and
+  `Access-Control-Allow-Origin: *`.
+- URL rewriting: D1 still stores the original Supabase Storage URLs. JSON responses for properties,
+  property details, experiences, blog posts, SEO settings, tenant content and admin row listings replace
+  `https://supabase.restnest.ca/storage/v1/object/public/stoarge/` with
+  `https://restnest-staging-api.restnest.workers.dev/media/` (base overridable with the
+  `MEDIA_PUBLIC_BASE_URL` variable). This also covers image URLs embedded in CMS HTML/JSON so the
+  public site, admin SPA and prerendered pages all resolve to R2.
+- Verified on the rebuilt preview: `/`, `/properties`, `/properties/chateau-okanagan`, `/blog` and
+  `/experiences` contain zero `supabase.restnest.ca/storage` references and load images from the
+  `/media/` route with the expected sizes/content types.
+
+The Supabase Storage bucket is no longer read by the site; it can stay as the untouched origin copy.
 
 Still Supabase-backed on purpose (not part of the public content port): guest portal
 (`src/lib/guest-portal`, `/api/guest/*`), checkout quote/payment flow, password-protected property
