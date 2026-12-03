@@ -190,24 +190,6 @@ export function LoginPage() {
           </CardContent>
         </Card>
 
-        {/* Footer */}
-        <div className="text-center mt-8">
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-gradient-to-r from-gold/10 via-amber-500/10 to-gold/10 border border-gold/20">
-            <span className="text-xs text-gray-400">Crafted by</span>
-            <a
-              href="https://softylus.com"
-              target="_blank"
-              rel="noopener"
-              title="Softylus - Web Design & Development Agency"
-              className="group relative"
-            >
-              <span className="relative z-10 text-sm font-bold bg-gradient-to-r from-gold via-amber-500 to-gold bg-clip-text text-transparent bg-[length:200%] animate-shimmer">
-                Softylus
-              </span>
-              <span className="absolute inset-0 bg-gradient-to-r from-gold/0 via-gold/20 to-gold/0 blur-sm opacity-0 group-hover:opacity-100 transition-opacity duration-300"></span>
-            </a>
-          </div>
-        </div>
       </div>
     </div>
   );

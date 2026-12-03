@@ -237,28 +237,6 @@ export default function Footer() {
             </p>
           </div>
 
-          {/* Elegant "by Softylus" signature - SEO optimized dofollow link */}
-          <div className="mt-8 flex justify-center items-center">
-            <div className="h-px w-12 bg-gold/60"></div>
-            <div className="mx-6 relative overflow-hidden group" itemScope itemType="https://schema.org/Organization" itemProp="creator">
-              <a
-                href="https://softylus.com"
-                target="_blank"
-                rel="noopener"
-                title="Softylus - Web Design & Development Agency in Jordan"
-                className="inline-block"
-                itemProp="url"
-              >
-                <div className="text-dark/40 tracking-widest text-xs font-light uppercase relative z-10 transition-all duration-500 group-hover:text-gold">
-                  <span className="tracking-wider">website by</span>
-                  <span className="font-medium ml-1.5 tracking-widest" itemProp="name">SOFTYLUS</span>
-                </div>
-                <div className="absolute bottom-0 left-0 w-0 h-px bg-gold transition-all duration-700 group-hover:w-full"></div>
-              </a>
-              <meta itemProp="description" content="Professional web design and development agency specializing in luxury brand websites" />
-            </div>
-            <div className="h-px w-12 bg-gold/60"></div>
-          </div>
         </div>
       </div>
     </footer>
