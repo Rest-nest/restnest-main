@@ -168,3 +168,20 @@ During staging verification `/auth/login` returned `500 D1_ERROR: Your account h
 daily row write limit`. Reads (`/api/properties`, lists) still return 200. The bulk import plus password
 reset/session writes exhausted the account-wide daily write quota; writes resume at 00:00 UTC. Options:
 wait, or upgrade the account's D1 plan. This is an account limit, not a bug in the Worker.
+
+## Public site preview on staging (2026-12-03)
+
+The public Next.js app (`restnest-nextjs/`) is unchanged by the D1 work — it still reads the production
+Supabase instance (`https://supabase.restnest.ca`) with the anon key. A read-only staging preview now runs
+on the VPS so the front page is reviewable without touching production hosting:
+
+- `restnest-preview.service`: Next.js standalone build on `127.0.0.1:3001` (env in
+  `restnest-nextjs/.env.production.local`, mode 600; checkout disabled, guest-portal flags off).
+- nginx `restnest-preview`: `:8443` TLS (Origin CA cert) -> `https://staging.restnest.ca:8443`, with
+  `X-Robots-Tag: noindex`. The admin SPA keeps `https://staging.restnest.ca/` on :443.
+- Verified: `/` 200, `/properties` 200 (33 Supabase properties), `/blog` 200, `/experiences` 200,
+  `/contact` 200, no console errors.
+- Rebuild/deploy: `scripts/deploy-preview.sh`.
+
+This preview is Supabase-backed only; porting the public reads/writes to Worker/D1 remains the open scope
+decision (no D1 code exists in `restnest-nextjs/` yet).
