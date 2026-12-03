@@ -68,6 +68,7 @@ function fixture({ loseReceiptResponse = false, pendingBalance = false } = {}) {
     'node:crypto': {},
     '@/lib/guest-portal/store': { guestPortalStore: () => ({ from }) },
     '@/lib/guest-portal/hostaway-crm': { syncHostawayCrmBooking: async () => true },
+    '@/lib/guest-portal/booking-invitations': { queueGuestBookingInvitation: async () => {} },
     './domain': { CheckoutError: Error },
     './hostaway-onsite': {},
     './stripe': {},

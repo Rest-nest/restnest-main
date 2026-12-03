@@ -1,10 +1,11 @@
 import { timingSafeEqual } from 'node:crypto'
-import { NextRequest, NextResponse } from 'next/server'
+import { after, NextRequest, NextResponse } from 'next/server'
 import { getHostawayReservations } from '@/lib/guest-portal/hostaway'
 import { isHostawayTransfer, syncHostawayCrmBooking } from '@/lib/guest-portal/hostaway-crm'
 import { noStoreHeaders } from '@/lib/guest-portal/security'
 import { guestPortalStore } from '@/lib/guest-portal/store'
 import { reconcileTransferCredit } from '@/lib/checkout/hostaway-transfer-rewards'
+import { retryGuestBookingInvitations } from '@/lib/guest-portal/booking-invitations'
 
 export const runtime = 'nodejs'
 
@@ -18,6 +19,10 @@ function authorized(request: NextRequest): boolean {
 export async function POST(request: NextRequest) {
   const headers = noStoreHeaders()
   if (!authorized(request)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers })
+  after(async () => {
+    try { await retryGuestBookingInvitations() }
+    catch { console.error('Guest invitation queue could not be read') }
+  })
   try {
     const db = guestPortalStore()
     const { data: properties, error: propertyError } = await db.from('properties').select('id,hostaway_listing_id').not('hostaway_listing_id', 'is', null)

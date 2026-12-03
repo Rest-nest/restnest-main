@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import Stripe from 'stripe'
 import { guestPortalStore } from '@/lib/guest-portal/store'
 import { syncHostawayCrmBooking } from '@/lib/guest-portal/hostaway-crm'
+import { queueGuestBookingInvitation } from '@/lib/guest-portal/booking-invitations'
 import { CheckoutError, type GuestContact } from './domain'
 import { checkoutFingerprint, reviewHash, sessionToken, validateToken, type Review } from './hostaway-onsite'
 import {
@@ -251,6 +252,7 @@ export async function reconcileDirectCard(payment: Payment, intent: Stripe.Payme
         submitted_at: new Date().toISOString(),
       }).eq('attempt_id', payment.id)
       if (error) throw error
+      await queueGuestBookingInvitation(booking, payment.details.guest.name)
     }
     payment = await transition(payment, { phase: 'complete' }) ?? (await loadDirectPayment(payment.id))!
     if (payment.details) {
