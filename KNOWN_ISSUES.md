@@ -67,6 +67,27 @@ This document records items that require repository or provider verification. It
 - [ ] Define image sourcing/generation provider and licensing rules.
 - [ ] Configure reviewer roles and notification channels (ADR-004 forbids automatic approval/publication).
 
+## Security (2026-12-03 review)
+
+See `docs/security/SECURITY_REVIEW_2026-12.md` for evidence, file:line references and remediation order. Findings are tracked as RN-S1…RN-S27 and RN-D1…RN-D3.
+
+- [ ] **RN-S1 CSRF.** No `Origin`/`Sec-Fetch-Site` check and no CSRF token verification on mutating routes, while the session cookie is `SameSite=None`. A cross-site `POST /admin/users` can create a `super_admin`. `X-CSRF-Token` is advertised in CORS (`worker/src/index.ts:50`) and never read.
+- [ ] **RN-S2.** Unauthenticated `/api/tables` returns 37 table row counts (live: 117 owners, 404 guests, 104 inquiries) plus raw D1 error text.
+- [ ] **RN-S3.** `/api/properties` is `SELECT *` with no `status`/`hidden` predicate: live probe returned 2 `Draft` and 7 `hidden=true` rows, and a Draft is readable by slug. Owner-PII columns (`owner_email`, `owner_phone`, `street_address`, `license_number`) ship in the response shape; currently empty. Filtering exists only in `restnest-api.ts:61`.
+- [ ] **RN-S4.** `worker/.wrangler/state/v3/**` is tracked and present on `origin/main`, including a 12 MB D1 snapshot with 1 password hash, 4 session token hashes, 123 guests and 117 owners. **This falsifies the earlier claim in this file that no secrets were included in the source import.** Untrack, purge history, then invalidate those sessions and that password.
+- [ ] **RN-S21.** `VITE_REVALIDATE_SECRET` is a privileged shared secret read in browser code (`src/lib/revalidate.ts:13`). Unset today, so inert; any build that sets it publishes a cache-flush credential for the public site.
+- [ ] **RN-S5.** `/media/*` is unauthenticated, reflects uploader-controlled `Content-Type`, and sends `ACAO: *` from the API origin.
+- [ ] **RN-S6 / RN-S13.** CORS allowlist ships `localhost:5173/4173` and a third-party client domain with credentials enabled; `isSecure()` trusts caller-supplied `x-origin-scheme`/`x-forwarded-proto`.
+- [ ] **RN-S7 / RN-S8 / RN-S9 / RN-S11.** `/auth/reset-password` unthrottled and `/auth/request-reset` has no per-email cap; admin reset returns the raw token; `/admin/storage/migrate`, `/admin/media`, `/api/tables` unthrottled; `auth_sessions` rows are never pruned.
+- [ ] **RN-S10.** A failed `rate_limits` write makes login return HTTP 500, which locked the admin panel during the D1 free-tier write exhaustion on 2026-12-03.
+- [ ] **RN-S12.** Worker holds `SUPABASE_SERVICE_ROLE_KEY` (legacy RLS bypass) and a copy is parked at `/root/.restnest-sr-key` (mode 600).
+- [ ] **RN-S14.** `.gitignore:14` `.env` does not match `.env.production`, which is tracked (currently only `VITE_ENV`).
+- [ ] **RN-S16.** `/api/properties/:id/access` issues an `access_token` that no route validates; password-protected properties are not actually gated.
+- [ ] **RN-S22 / RN-S23 / RN-S24.** `/.htaccess` is served publicly (200, 3,992 bytes) with security headers nginx never applies; no CSP/XFO/XCTO/Referrer-Policy/Permissions-Policy/HSTS on any server block; origin answers on the bare IP (`:80`, `:8443`) bypassing Cloudflare, with `server_tokens` and `x-powered-by` disclosure.
+- [ ] **RN-S15 / RN-S25 / RN-D3.** Legacy `restnest-react/` (156 tracked files) duplicates the admin app; ~45 unreachable `supabase.*` call sites remain compiled (one selects guest `wifi_password`/`emergency_contact`); `supabase.restnest.ca` is hardcoded in executing components and still an allowed image host.
+- [ ] Add secret and repository-state scanning to CI, as `docs/security/SECURITY_AND_PRIVACY.md` §3 already requires.
+- [ ] Confirm whether retaining production personal data in staging is an accepted exception or requires a masked dataset.
+
 ## Production release
 
 - [ ] Production DNS/cutover and deployment remain approval-gated (ADR-005).

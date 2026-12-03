@@ -1,0 +1,377 @@
+# Staging Security Review — Worker, D1/R2, Admin SPA, Public Site, Host
+
+**Date:** 2026-12-03
+**Environment audited:** `staging.restnest.ca` (admin SPA + nginx proxy), `staging.restnest.ca:8443` (Next.js preview), `restnest-staging-api.restnest.workers.dev` (Worker), D1 `restnest-staging`, R2 `restnest-staging-media`, Contabo VPS `77.216.136.111`, canonical repo `Rest-nest/restnest-main`.
+**Method:** source read of `worker/src`, `src/` (admin SPA), `restnest-nextjs/src`, nginx server blocks, host file modes, `git` history and the built bundles — plus unauthenticated live probes against the deployed Worker, the admin origin and the preview. Every finding carries the evidence that produced it. **No secret value appears anywhere in this document**; where a credential had to be identified, only its variable name, prefix or length is recorded.
+**Relationship to `SECURITY_AND_PRIVACY.md`:** that file is a *requirements spec* marked "Draft … must be verified during the repository audit". This is that verification. §12 maps every checklist item to a verdict.
+
+---
+
+## 1. How to read this
+
+Severity describes impact **if exploited today on staging**. `→ PROD` marks a finding that must be closed before restnest.ca is cut over to this stack, because the same code and configuration would carry it into production. Production itself was not modified, probed or referenced beyond configuration that this staging deployment inherits.
+
+Two structural facts drive most of what follows.
+
+**D1 has no RLS.** Supabase enforced 75 row-level-security policies inside the database. The Worker replaced them with TypeScript allowlists (`ADMIN_TABLES`, per-entity field lists) and a per-handler `requireAdminUser()` call. A single forgotten gate, or one over-broad `SELECT *`, is now a full data exposure with no database backstop. `SECURITY_AND_PRIVACY.md` §2 "Enforce authorization server-side on every privileged route" went from one-of-two layers to the *only* layer.
+
+**The Worker is directly reachable.** `restnest-staging-api.restnest.workers.dev` is a public origin holding the same D1 and R2 bindings as the nginx-proxied path. Reviewing `staging.restnest.ca` alone is not a review of the attack surface, and every probe below was run against both.
+
+---
+
+## 2. Findings register
+
+| ID | Severity | Area | Summary | → PROD |
+|---|---|---|---|---|
+| RN-S1 | High | CSRF | Mutating routes accept cross-site, preflight-free requests; no Origin or token check. `POST /admin/users` can mint a `super_admin`. | yes |
+| RN-S2 | High | Data exposure | Unauthenticated `/api/tables` returns 37 row counts plus raw D1 error text. | yes |
+| RN-S3 | High | Data exposure | Public property API returns Draft and `hidden` rows and carries owner-PII columns; filtering exists only in the Next client. | yes |
+| RN-S4 | High | Secrets / PII | A 12 MB local D1 snapshot with users, a password hash, session token hashes and guest/owner data is committed to git and present on `origin/main`. | yes |
+| RN-S21 | High (latent) | Secrets in client | `VITE_REVALIDATE_SECRET` is a privileged shared secret read in browser code. Unset in this build, so inert; any build that sets it publishes a cache-flush credential. | yes |
+| RN-S5 | Medium-High | Media / XSS | `/media/*` is unauthenticated and serves uploader-controlled `Content-Type` on the API origin with `ACAO: *`. | yes |
+| RN-S6 | Medium | CORS | Allowlist ships two `localhost` ports and an unrelated client's domain with `Allow-Credentials: true`. | yes |
+| RN-S7 | Medium | Abuse | `/auth/reset-password` has no rate limit; `/auth/request-reset` has no per-email cap. | yes |
+| RN-S8 | Medium | Secrets | Admin reset endpoint returns the raw reset token and full URL in the response body. | yes |
+| RN-S9 | Medium | Abuse | `/admin/storage/migrate`, `/admin/media`, `/api/tables` unthrottled and expensive. | yes |
+| RN-S10 | Medium | Availability | A failed `rate_limits` write turns login into HTTP 500 (observed 2026-12-03). | yes |
+| RN-S11 | Medium | Sessions | No pruning of expired/revoked `auth_sessions`; 7-day TTL; logout revokes one token. | yes |
+| RN-S12 | Medium | Supabase | Worker holds `SUPABASE_SERVICE_ROLE_KEY`; a copy is parked on the VPS. | yes |
+| RN-S13 | Medium | Cookies | `isSecure()` trusts caller-supplied `x-origin-scheme` / `x-forwarded-proto`, so a cookie can be issued without `Secure`. | yes |
+| RN-S14 | Medium | Repo hygiene | `.gitignore` `.env` does not match `.env.production`, which is tracked. | yes |
+| RN-S22 | Medium | Host config | `/.htaccess` is served publicly (200, 3,992 bytes) and its Apache security headers never apply under nginx. | yes |
+| RN-S23 | Medium | Transport | No CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy or HSTS on any server block. | yes |
+| RN-S24 | Medium | Perimeter | Origin answers on the bare IP, bypassing Cloudflare; nginx and Next.js versions disclosed. | yes |
+| RN-S16 | Medium | Logic | `/api/properties/:id/access` issues an `access_token` no route ever validates — dead gate. | yes |
+| RN-S15 | Medium | Duplication | Legacy `restnest-react` tree duplicates the admin app, including its own Supabase client. | no |
+| RN-S17 | Low | Abuse | Analytics/consent limits key on a client-supplied `visitorId`, so they are self-service. | yes |
+| RN-S18 | Low | Auth policy | Password rule is length ≥ 8 only; no upper bound, complexity or breach-password check. | yes |
+| RN-S25 | Low | Dead code | ~45 unguarded `supabase.*` call sites remain compiled into the deployed bundle; `supabase` is `null`, so they would throw. | no |
+| RN-S26 | Low | Legacy coupling | `supabase.restnest.ca` is hardcoded in executing code and still an allowed image host. | yes |
+| RN-S19 | Info | Drift | Stale comment claims the admin SPA is cross-origin; the deployed build is same-origin. | no |
+| RN-S20 | Info | Ops | `hostawayAccessToken` caches a PMS token in module scope across isolations. | yes |
+| RN-S27 | Info | Disclosure | Production bundle prints the names `VITE_REVALIDATE_SECRET` / `VITE_PUBLIC_SITE_URL` on a console warning. | no |
+
+§10 records the controls that are verified working. The headline result on credentials is genuinely good — no live secret was found in any world-readable file or built artifact — and §7 documents exactly how that was established. The problems are in **authorization breadth, transport policy and repository state**, not in leaked keys.
+
+---
+
+## 3. CORS, cookies and CSRF
+
+### What the code does
+
+`worker/src/index.ts:35-54` builds the CORS response from an exact-match allowlist and reflects the request origin when it matches; on no match it returns no CORS headers at all. `Access-Control-Allow-Headers` advertises `X-CSRF-Token`. The allowlist, from `worker/wrangler.toml:9`:
+
+```
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173,https://restnestnew.clubemkt.digital,https://staging.restnest.ca"
+```
+
+`worker/src/auth-utils.mjs:84-96` sets the session cookie as:
+
+```
+restnest_session=…; HttpOnly; Path=/; Max-Age=<604800>; SameSite=None; Secure
+```
+
+The deployed SPA calls **its own origin** by default (`src/lib/restnest-admin.ts:6-14`, `credentials: 'include'` at `:45-49`), and nginx proxies `/auth/`, `/admin/`, `/api/` to the Worker. So the cookie is first-party in the shipped topology and `SameSite=None` is not required — the comment at `auth-utils.mjs:88-89` justifying it ("the admin app is served from a different origin than the Worker") describes a configuration that is no longer used (RN-S19).
+
+### Live preflight matrix (probe 2026-12-03, `OPTIONS /auth/login`)
+
+| `Origin` | Status | `Access-Control-Allow-Origin` | `Allow-Credentials` |
+|---|---|---|---|
+| `https://evil.example` | 204 | *absent* | *absent* |
+| `https://restnestnew.clubemkt.digital` | 204 | reflected | `true` |
+| `http://localhost:5173` | 204 | reflected | `true` |
+| `https://staging.restnest.ca` | 204 | reflected | `true` |
+
+The allowlist mechanism itself works correctly. The issue is what CORS does **not** protect.
+
+### RN-S1 — CSRF on admin writes (High, → PROD)
+
+CORS stops a cross-origin script from *reading* a response; it never stopped the request from executing. No `/admin/` handler checks `Origin`, `Referer` or `Sec-Fetch-Site`, and `readJson` (`index.ts:122-132`) calls `request.json()` without inspecting `Content-Type`, so a `text/plain` body containing JSON parses fine. Because the cookie is `SameSite=None`, any website the admin visits while logged in can drive these POSTs:
+
+`/admin/users` (`index.ts:1516-1544`), `/admin/properties` (`:1912`), `/admin/users/:id/reset-password` (`:1931`), `/admin/rows/:table` (`:1940`), `/admin/media` (`:565`), `/admin/accounting/invoices` (`:1952`), `/admin/blog-posts`, `/admin/experiences`, `/admin/amenities`, `/admin/tenant-content`.
+
+The chain matters: `handleAdminCreateUser` inserts a `users` row, calls `upsertCredential` with the supplied password and writes an `admin_user_roles` row defaulting to `super_admin` (`:1540-1542`). A single CSRF POST therefore yields a permanent admin account, which the attacker then logs into normally. `handleAdminResetPassword` (`:1931`) is a second path to the same end.
+
+`X-CSRF-Token` is the sharpest detail: it occurs **exactly once** in the entire Worker source — at `index.ts:50`, in the header list the Worker *offers* to accept. Nothing reads it. A control that is advertised in a response header and absent from the code is worse than no header, because it reads as implemented in a later review.
+
+Do not build a CSRF repro against production. On staging the safe assertion is: POST to `/admin/users` from a page on a non-allowlisted origin and expect 403; today it returns 201.
+
+Remediation, cheapest first:
+
+1. On every mutating route, reject when `Origin` is present and differs from the request host and is not in `ALLOWED_ORIGINS`. Roughly ten lines in `requireAdminUser`.
+2. Ship the session cookie as `SameSite=Lax`, which the current same-origin topology supports and which blocks cross-site POST delivery of the cookie outright. Keep `None` behind an explicit flag if direct-Worker mode is still wanted.
+3. If cross-origin direct mode stays supported, implement the double-submit token the header already names, and verify it.
+
+### RN-S6 — allowlist contents (Medium, → PROD)
+
+`http://localhost:5173` and `:4173` are dev servers committed into a deployed Worker config; a malicious local process, or any app a developer later runs on those ports, gains credentialed read of the admin API. `https://restnestnew.clubemkt.digital` is **a different client's website** on the shared ClubMKT VPS; an XSS there becomes credentialed data access here. Note also that `index.ts:36` reads both `ALLOWED_ORIGIN` (singular) and `ALLOWED_ORIGINS` — an unused alias is one typo away from a second, undocumented entry point. Recommendation: one variable, per-environment allowlists, no `localhost`, never a third-party origin.
+
+### RN-S13 — `Secure` derived from a client header (Medium, → PROD)
+
+`isSecure()` (`index.ts:93-103`) prefers `x-origin-scheme`, then `x-forwarded-proto`, then `request.url`. nginx sets the first for proxied traffic, but anyone calling `…workers.dev` directly supplies both. A request labelled non-HTTPS gets `SameSite=Lax` and **no** `Secure`. Recommendation: make `Secure` unconditional unless `ENVIRONMENT=development`, and have nginx drop inbound `x-origin-scheme` from clients.
+
+---
+
+## 4. Authentication, sessions and abuse controls
+
+Verified in place: PBKDF2-SHA256 at 100,000 iterations (`auth-utils.mjs:29-40`), constant-time comparison (`:53-59`), session tokens stored only as SHA-256 hashes (`index.ts:240-246`), `safeUser()` never returns hashes (`:109-120`), login limits 20/IP/15 min (`:192`) and 5/email/15 min (`:205`), failed-attempt counting with `locked_until` (`:222-235`), reset tokens from 32 CSPRNG bytes (`auth-utils.mjs:61-63`) stored hashed (`index.ts:1441-1448`), 1-hour expiry, single-use (`:1646,1652`), older tokens invalidated (`:1444`), all sessions revoked on reset (`:1653`), and no user enumeration on login or either reset route.
+
+Gaps:
+
+- **RN-S7 (Medium).** `/auth/reset-password` (`index.ts:1629-1654`) contains no `checkRateLimit` call. `/auth/request-reset` (`:1608`) is IP-only at 10/15 min with no per-email cap, so many source IPs can flood one address with reset mail. The tokens are not brute-forceable; the exposure is mail abuse and phishing sent as restnest.ca.
+- **RN-S8 (Medium).** `handleAdminResetPassword` (`:1594-1603`) returns `{ token, expiresAt, emailed, resetUrl }`. A plaintext credential in a response body reaches browser history, any proxy that logs bodies, and every support screenshot. Return `emailed` only and let the email carry the token.
+- **RN-S10 (Medium).** `checkRateLimit` writes to D1 on every login; if the write throws, it propagates through `adapter.ts:20-25` to the global handler (`index.ts:1985-1987`) as **500**, so the entire admin panel is unreachable while the D1 write budget lasts. This is not theoretical: it locked admin login on 2026-12-03 from about 21:33 UTC until the 00:00 UTC quota reset. Fail-closed is correct for abuse and wrong for availability. Recommendation: treat the rate-limit write as best-effort, and either keep sessions in D1 as the sole mandatory write or move to stateless HMAC session cookies — the primitive already exists at `worker/src/guest.ts:30`.
+- **RN-S11 (Medium).** Nothing deletes from `auth_sessions`: `grep "DELETE FROM auth_sessions\|expires_at <"` over `index.ts` returns nothing. Expired and revoked rows accumulate forever, and a revoked token hash stays recoverable from any snapshot (see RN-S4).
+- **RN-S16 (Medium).** `/api/properties/:id/access` (`:679-709`) verifies a property password and returns an `access_token`, but no Worker route validates that token, and `/media/*` needs no session at all. The password-protected-property feature is a gate on the front door with the back wall open.
+- **RN-S18 (Low).** Password rule is `length < 8` at `index.ts:543, 1528, 1575, 1640` — no maximum, no complexity, no breached-password check. An unbounded passphrase is also a free CPU-DoS on a path that runs 100k PBKDF2 iterations.
+- **RN-S20 (Info).** `guest.ts:100-117` caches the Hostaway access token in module scope, so it survives across requests in one isolate. Correct for cost; relevant for revocation latency.
+
+The guest OTP flow (`index.ts:711-822`, `guest.ts`) is the strongest part of the system: 6 digits from `crypto.getRandomValues`, 10-minute expiry, stored as HMAC-SHA256 keyed by `GUEST_PORTAL_OTP_SECRET` rather than plaintext, single-use, 5 attempts per challenge, 30/IP/hr plus 5/email/15 min on request, 60/IP/hr on verify, identical 202 for unknown emails, and a missing or short secret returns 503 instead of silently disabling the check (`:714-720,769`). Two notes: the modulo at `guest.ts:17-20` gives slight digit bias, and `/guest/verify` checks only the OTP secret while `/guest/request-code` also requires Hostaway and mail keys, so a partial configuration leaves a half-live flow.
+
+---
+
+## 5. Data exposure through public endpoints
+
+### RN-S2 — `/api/tables` (High, → PROD)
+
+`index.ts:1889-1900` iterates `PUBLIC_TABLES` (37 entries, `worker/src/tables.ts:3-41`) and returns `COUNT(*)` for each, with no session, and on failure embeds the raw database error string for that table (`:1896`). Live, no credentials, `GET /api/tables`:
+
+```
+owners = 117    guests = 404    inquiries = 104    accounting_invoices = 40
+admin_user_roles = 2    property_access_passwords = 0    subscribers = 1 …
+```
+
+Two separate leaks: the counts publish the business's operational footprint, and the *membership* of the list maps the schema — an attacker learns `user_credentials` is unreachable while `admin_user_roles` and `property_access_passwords` exist and are named. `SECURITY_AND_PRIVACY.md` §5 forbids exposing admin-only records through public APIs. Recommendation: gate `/api/tables` with `requireAdminUser` (it exists for migration reconciliation, not the site) and drop the error-string passthrough.
+
+### RN-S3 — properties (High, → PROD)
+
+`listProperties` (`:302`) and `getPropertyDetail` (`:324`) are `SELECT *` with no `status`/`hidden` predicate. Verified against the deployed Worker:
+
+| Probe (no credentials) | Result |
+|---|---|
+| `GET /api/properties?limit=500` | 42 rows — **2 `status='Draft'`**, **7 `hidden=true`** |
+| `GET /api/properties/the-alder-and-birch-house` (a Draft) | **200**, 41 columns, `status: Draft` |
+| Column inventory | `owner_name`, `owner_email`, `owner_phone`, `street_address`, `postal_code`, `pid`, `license_number`, `owner_documents` |
+| Rows currently carrying an `owner_email` / `owner_phone` value | 0 |
+
+So no owner PII is exposed *today*, because staging has those columns empty — but the response shape carries them and will publish them the moment the admin form is filled. Meanwhile drafts and hidden listings are readable right now. The Next layer filters correctly (`restnest-nextjs/src/lib/restnest-api.ts:61` — `status === 'Published' && !row.hidden`, with equivalents at `:86,103,115,132,144`), which is precisely the pattern §2 of the spec warns about: presentation filtering standing in for server-side authorization. Recommendation: push the predicate into SQL on public routes and return an explicit column list instead of `*`.
+
+### RN-S5 — media (Medium-High, → PROD)
+
+`handleMediaObject` (`index.ts:643-677`) requires no session, reflects the stored `Content-Type`, sends `Access-Control-Allow-Origin: *` (`:663`), and sets `X-Content-Type-Options: nosniff`. Uploads (`:565-608`) persist `file.type` verbatim on the object (`:592`), and the SPA may write under `uploads/owner-documents/…`. Therefore an owner document (passport, contract) uploaded on staging is readable by anyone holding its URL — keys are `uploads/<folder>/<uuid>-<name>` (`:589-591`), so this is protection by unguessability, not authorization — and an uploaded `.html` or `.svg` is served as `text/html` / `image/svg+xml` **from the API origin**, where `nosniff` does not override an explicitly declared type. That is stored XSS on the API origin; it only becomes admin session theft if a cookie was ever minted there, which is exactly what the direct-Worker mode in RN-S19 enables. Recommendation: serve media from a cookieless origin or force a safe type / `Content-Disposition: attachment` for anything off an image allowlist, and drop `ACAO: *` on `/media/*`.
+
+### RN-S21 — privileged secret consumed in browser code (High latent, → PROD)
+
+`src/lib/revalidate.ts:12-13` reads `VITE_PUBLIC_SITE_URL` and `VITE_REVALIDATE_SECRET` in the admin SPA, and `:31-35` posts the secret as `x-revalidate-secret` to the public site's `POST /api/revalidate`. The comment at `:9` states it must match `REVALIDATE_SECRET` on the Next server, i.e. it is a shared privileged credential — and any `VITE_`-prefixed variable is inlined into the public JS bundle at build time. It is **not** set in the current staging build (the bundle contains only the string inside a `console.warn`), so the path is inert; the moment someone enables revalidation the credential ships to every visitor, allowing arbitrary cache flushing on the production site.
+
+The server side is, by contrast, well written: `restnest-nextjs/src/app/api/revalidate/route.ts` uses `timingSafeEqual`, a `REVALIDATE_ALLOWED_ORIGINS` allowlist, a `SAFE_PATH` regex, `MAX_PATHS = 20` and a 2-second per-path interval. The defect is purely the trust boundary on the client. Recommendation: call revalidation from a server component, a Worker route or the admin server, and never expose it as `VITE_*`. Rename to `RESTNEST_REVALIDATE_SECRET` in a server-only context so the mistake cannot recur.
+
+---
+
+## 6. Secrets, environment and repository state
+
+### RN-S4 — committed database snapshot (High, urgent, → PROD)
+
+The repository tracks the whole local miniflare state directory:
+
+```
+worker/.wrangler/state/v3/d1/miniflare-D1DatabaseObject/6bf359b3…ac634.sqlite   12 MB
+worker/.wrangler/state/v3/r2/**, state/v3/cache/**, state/v3/observability/miniflare-wobs-trace-store/**
+```
+
+Status checks: tracked in HEAD (`git ls-files --error-unmatch`), introduced by `786c599 Merge: integrate D1 migration commits into main`, and **present on the pushed default branch** (`git cat-file -e origin/main:<path>` succeeds).
+
+Read-only inspection of that sqlite's auth tables — counts only, no values:
+
+```
+users: 5 rows, 5 non-empty email
+user_credentials: 1 row, 1 non-empty password_hash
+auth_sessions: 4 rows, 4 non-empty token_hash
+property_access_passwords: 0 rows
+```
+
+plus 123 `guests`, 117 `owners`, 103 `inquiries`, 40 `accounting_invoices`, 11,934 `page_views`, 1,965 `property_images`. This falsifies two existing statements: `KNOWN_ISSUES.md` "Full source imported into canonical (`f98d651`) … **no `.env` files or secrets included**", and `SECURITY_AND_PRIVACY.md` §3 ("no secrets in source control") and §5 ("staging must not contain … production personal data"). A password hash and live session token hashes are credentials; a hashed password is only as safe as its entropy, and a token hash in a DB copy is equivalent to the token for a server that trusts the table.
+
+Remediation, in order:
+
+1. `git rm -r --cached worker/.wrangler`, add `worker/.wrangler/` to `.gitignore`, commit.
+2. Purge history with `git filter-repo --path worker/.wrangler --invert-path` (or BFG) and force-push — coordinate first, since this rewrites the shared default branch.
+3. Treat the snapshot's contents as compromised: invalidate `auth_sessions` and re-set the password for the affected account.
+4. Resolve the separate policy question: 17,633 rows imported from the production export are production personal data living in staging. Either record an explicit, dated exception or load a masked dataset.
+5. Add secret/state scanning to CI — `SECURITY_AND_PRIVACY.md` §3 already asks for it, and it would have caught this on day one.
+
+### RN-S14 — gitignore gap (Medium, → PROD)
+
+`.gitignore:14` contains `.env`, which matches only a file named exactly `.env`. It does not match `.env.production`, which **is tracked** (added by `2077176`, mode 644). Today it holds one benign key (`VITE_ENV`), so nothing is leaked; the finding is that the rule is wrong and the next credential written there will be committed and pushed silently. Fix:
+
+```
+.env*
+!.env.example
+```
+
+then re-verify with `git ls-files | grep -E '(^|/)\.env'`.
+
+Verified clean, and this is the good news: no tracked file matches `*secret*`, `*.pem`, `*.key` or `*token*` (the one exception, `restnest-react/public/restnest-indexnow-key-2024.txt`, is public by protocol design); no `.env`, `.env.local` or `.env.production.local` was **ever** committed (`git log --all --name-only -- '*.env*'` returns only `.env.example` files and `.env.production`); both `.env.example` files contain placeholders with empty or `your-…` values; `/root/.restnest-sr-key` is mode 600 root:root; `restnest-nextjs/.env.production.local` is mode 600 root:root and untracked; `/etc/ssl/staging/origin.key` is 600.
+
+### RN-S12 — service-role credentials (Medium, → PROD)
+
+The Worker is configured with `SUPABASE_SERVICE_ROLE_KEY` + `SUPABASE_URL` and uses them at `index.ts:1273, 1288-1289, 1306-1307` to list and download legacy storage objects; only `/admin/storage/migrate` consumes them. A service-role key bypasses every RLS policy in the legacy project, so staging carries a credential with production-scale reach. Recommendation: replace it with a storage-scoped key or a signed-URL issuer, and delete the parked VPS copy once the media backfill is closed — the 2,115 objects are already in R2 and verified serving.
+
+Secrets held by the Worker, names only:
+
+| Variable | Grants | Used by |
+|---|---|---|
+| `SUPABASE_SERVICE_ROLE_KEY` | full legacy storage read/list/download, RLS bypass | `/admin/storage/migrate` |
+| `GUEST_PORTAL_OTP_SECRET` | forge guest OTP challenges (HMAC key) | `/guest/request-code`, `/guest/verify` |
+| `RESEND_API_KEY`, `MAILGUN_API_KEY`/`DOMAIN`/`REGION` | send mail as restnest.ca → phishing | reset + guest mail |
+| `HOSTAWAY_CLIENT_ID`/`SECRET` | PMS API: reservations, guest emails | guest portal |
+
+Non-secret vars: `ENVIRONMENT`, `ALLOWED_ORIGIN(S)`, `MEDIA_PUBLIC_BASE_URL`, `PUBLIC_ADMIN_ORIGIN`, `RESET_FROM_EMAIL`, `GUEST_PORTAL_FROM_EMAIL`, `GUEST_PORTAL_EMAIL_PROVIDER`, `GUEST_PORTAL_*_ENABLED`, plus the `DB` / R2 bindings.
+
+---
+
+## 7. Client artifacts and host transport surface
+
+### Built artifacts
+
+Admin SPA (`/var/www/restnest-admin`, mirrored by `dist/`): **no source maps** — `find … -name '*.map'` empty in both trees, and `GET /assets/index-Z1zmHp1G.js.map` returns 404. Original source is not reconstructable. Grep across `dist/assets/*.js` found **zero** matches for `service_role`, `eyJhbGciOi`, `sb_`, `MAILGUN`, `HOSTAWAY` credentials, `VITE_SUPABASE*` or `NEXT_PUBLIC_*`: **no token value of any kind is present in the admin bundle.** Two files at 644, tree owned `www-data:www-data`, nothing sensitive world-readable.
+
+What *is* in the bundle: the Worker URL as a fallback constant (public by design), the legacy logo URL on `supabase.restnest.ca` (RN-S26), and a `console.warn` naming `VITE_REVALIDATE_SECRET` / `VITE_PUBLIC_SITE_URL` (RN-S27).
+
+Next.js preview: the Supabase anon key (`NEXT_PUBLIC_SUPABASE_ANON_KEY`, a 169-character HS256 JWT, value length only) was located in **server** chunks, adjacent to `createClient("https://supabase.restnest.ca", …)`. Scanning all 40 emitted browser chunks produced **zero** JWT-shaped strings, and the live `:8443` HTML contains no JWT. This is a publishable, RLS-scoped key rather than a secret, but note the dependency: its safety is entirely a property of RLS policies in the legacy Supabase project, which is the very control this migration removes. Service-role containment is correct — `src/lib/guest-portal/store.ts:1` and `src/lib/server/admin.ts:13` are `import 'server-only'`, no file containing `SERVICE_ROLE` carries `"use client"`.
+
+`next.config.js` allows image hosts `www.visitwestside.com`, `images.unsplash.com`, `placehold.co`, `restnest.ca`, `restnest-staging-api.restnest.workers.dev` and `supabase.restnest.ca`; `dangerouslyAllowSVG: false`, `removeConsole` in production, 13 qualities. It sets **no** `headers()`, so there is no app-layer CSP/HSTS either.
+
+### RN-S22 — `.htaccess` served publicly (Medium, → PROD)
+
+Confirmed over HTTPS through Cloudflare: `GET https://staging.restnest.ca/.htaccess` → **200, 3,992 bytes**. `grep -rn "location ~ /\."` over `/etc/nginx/sites-available/` finds only a commented `#location ~ /\.ht {` in `default:68`. The file contains no credential (`grep -ci "key|token|secret|password"` → 0) but does disclose the legacy intent `ProxyPass /api/hostaway https://api.hostaway.com` and an Apache `mod_headers` block setting `X-Frame-Options: DENY`, `nosniff` and a Referrer-Policy. That block has never executed, because nginx serves this tree. It is information disclosure plus a false sense of protection: a later reader can inspect `.htaccess`, see security headers, and conclude they are on.
+
+### RN-S23 — no security headers anywhere (Medium, → PROD)
+
+`curl -sI https://staging.restnest.ca/` returns `HTTP/2 200` with none of CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` or `Strict-Transport-Security`; the only custom header on any of the three server blocks is `X-Robots-Tag` (`restnest-tls:17`, `restnest-preview:13`, `restnest:13`). The admin SPA is therefore frameable and MIME-sniffable, and a single click on an attacker page can host it in an iframe. Recommendation: one `add_header` block included by all three server blocks, with `Strict-Transport-Security` on the HTTPS ones and a CSP that allows the Worker origin.
+
+### RN-S24 — origin reachable outside Cloudflare (Medium, → PROD)
+
+Live from the public internet: `https://77.216.136.111:8443/` → 200 with `server: nginx/1.24.0 (Ubuntu)` and `x-powered-by: Next.js`; `http://77.216.136.111/` → 200. Both server blocks list the bare IP in `server_name` (`restnest-preview:8`, `restnest:7`), and `/etc/nginx/nginx.conf:21` has `# server_tokens off;` commented out. Consequence: Cloudflare WAF, bot management and rate limits are bypassable by any scripted client. One honest mitigation already in place: the origin certificate is a Cloudflare **Origin CA** cert, whose hostname does not match the IP, so a browser hitting the IP gets a TLS error — the bypass path is automation, not a victim's browser. Fix by firewalling :80/:443/:8443 to Cloudflare IP ranges only, enabling `server_tokens off`, `X-Powered-By` removal, and by not listing the IP as a `server_name`.
+
+One agent-reported item was checked and **disproven**: "admin SPA served over plain HTTP with no HTTPS redirect, session cookies observable on first touch". `curl http://staging.restnest.ca/` returns **301 → https://staging.restnest.ca/** (the zone's Always Use HTTPS), and the cookie is `HttpOnly` + `Secure` on the HTTPS path. The residual issue is only plain HTTP on the bare IP above, which is RN-S24, not a cookie-observability finding.
+
+### RN-S25 — legacy Supabase call sites still compiled (Low)
+
+`src/lib/supabase.ts:131-139` exports `supabase = supConfigured ? createClient(…) : null`. The staging build bakes no `VITE_SUPABASE_*`, so `supabase === null` in production, and `adminAuthMode()` is permanently `'worker'` because `restnestAdminEnabled()` is `Boolean(API_ORIGIN)` with `API_ORIGIN` falling back to `window.location.origin` (`restnest-admin.ts:9-16`) — always truthy. Every Supabase branch is therefore unreachable-but-shipped, including ~45 unguarded dereferences across roughly 17 files (`GuestGuidesManager.tsx:64-67,104,125-146`, `PortalHomes.tsx:60,118-121,151-169`, `PortalRewards.tsx:207-245`, `GuestPortalOperations.tsx:185-350`, `GuestPortalSettings.tsx:21,40`, `PropertyForm.tsx:169,660`, `PhotoManager.tsx:515`, `ExperiencePhotoManager.tsx:199`, `hostawayService.ts:48,78`, `useAdminCounts.ts:36-54`, `useProperties.ts:32,114`), and `@supabase/supabase-js` still ships inside the 524 KB main chunk.
+
+The concrete risk is not the dead code itself but what it selects. `GuestGuidesManager.tsx:67` queries `guest_property_guides` for `address, check_in_instructions, check_out_instructions, house_rules, wifi_name, wifi_password, emergency_contact`. If anyone ever sets `VITE_SUPABASE_URL`/`ANON_KEY` to "make the guest portal work again", that query resumes against the legacy project with only the anon key in front of it — guest addresses and Wi-Fi passwords. Recommendation: delete the branches as each module is ported, and treat any new `supabase.` import in `src/` as a regression.
+
+---
+
+## 8. Supabase residual risk surface
+
+What still depends on the retired platform, and what each dependency costs.
+
+- **Two auth systems on one UI.** `src/lib/admin-auth.ts:22-24` selects the mode at runtime; the Supabase branch (`:41-46,57-60,76-84`) is live code that becomes reachable the moment env vars are baked (RN-S25). Worse, `getAdminRole` (`:86-96`) returns `super_admin` when the role row is **missing or the query fails** — "No row (or table not migrated yet) means super admin, matching existing behavior" — so the legacy branch fails *open*. In Worker mode the same function collapses `is_admin` into `super_admin` for everyone, meaning the `admin` vs `super_admin` distinction stored in `admin_user_roles` is not enforced in the UI at all.
+- **Public-site Supabase clients.** `restnest-nextjs/src/lib/supabase-client.ts:3` and `property-access.ts:8` read `NEXT_PUBLIC_SUPABASE_URL`, keeping the legacy host reachable from users' browsers and the anon key's RLS dependency alive (§7). `supabase-server.ts` retains typed server-side models.
+- **Feature surface still on Supabase:** guest portal, Hostaway checkout, password-protected property access, and the record inserts behind the admin forms. Until those move, Supabase cannot be decommissioned and RN-S12's service-role credential stays in the Worker.
+- **Retired-host coupling.** `worker/src/index.ts:56-68` rewrites the legacy storage prefix in API JSON — the right pattern — but hard-coded component URLs (RN-S26) bypass it, so some rendered content still points at `supabase.restnest.ca`: `src/components/auth/LoginPage.tsx:85`, `src/components/admin/Sidebar.tsx:70` (both executing, both load successfully today), plus `restnest-nextjs/src/app/journey/page.tsx`, `restnest-nextjs/src/app/journey/JourneyPageClient.tsx`, `restnest-react/src/pages/Journey.tsx`, and `next.config.js` `remotePatterns`. When the legacy instance is switched off, these break visibly on a login page and an admin sidebar.
+- **Data class question.** The staging dataset is a production export (guests, owners, inquiries). `SECURITY_AND_PRIVACY.md` §5 prohibits this outright; see RN-S4 step 4.
+
+---
+
+## 9. Previously removed duplication — record of what was cleaned
+
+The spec has no checklist line for this, but it matters for security: several findings are *regressions* of code that was already deleted, and the repo still carries shadow copies a contributor can copy back. This section is the record.
+
+### RN-D1 — Admin upload duplication, removed in `e598c43`
+
+Before `e598c43 Route admin uploads through Worker /admin/media to R2`, seven admin components each hand-rolled the same Supabase Storage block — 111 deletions against 124 insertions across 11 files: `PropertyForm.tsx` (−32), `BlogForm.tsx` (−20), `PhotoManager.tsx` (−17), `accounting/InvoicesTab.tsx` (−17), `ExperiencePhotoManager.tsx` (−17), `OwnerForm.tsx` (−16), `GuidePhotoField.tsx` (−10).
+
+Verbatim from the diff:
+
+```ts
+const { error: uploadError } = await supabase.storage
+  .from('stoarge')
+  .upload(filePath, file);
+if (uploadError) throw uploadError;
+const { data: urlData } = supabase.storage
+  .from('stoarge')
+  .getPublicUrl(filePath);
+```
+
+Security properties of the removed code, so nobody reintroduces them: it wrote to a bucket whose name is a typo (`stoarge`, not `storage`); the folder was hard-coded per component; names came from `Date.now()-<index>` (`${savedPropertyId}/sleep-rooms/${Date.now()}-${index}.${fileExt}`) — guessable and collision-prone under concurrent uploads; no MIME or extension validation; and authorization was whatever the legacy storage policy allowed, independently, seven times.
+
+Replacement: `src/lib/media-upload.ts` is the single entry point; it posts to `POST /admin/media`, and its fallback branch at `:42-44` is the **only** surviving `supabase.storage.upload` call in the admin SPA. Verified: `grep -rn "\.upload(" src --include=*.ts --include=*.tsx` returns exactly those two lines, and `grep -rln "media-upload" src` returns the same seven components. Regression guard worth stating in review: any `.upload(` under `src/components/**` is a defect by definition, and so is any new literal `'stoarge'` outside the files listed in §7/RN-S26.
+
+The Worker side supplies what the deleted code never had: `requireAdminUser` before the bucket is touched, a 10 MB rejection (`index.ts:575`), per-segment filename sanitisation with `.`/`..` dropped and a 4-segment folder cap (`:580-592`), and a UUID prefix on every key. Its remaining weakness is RN-S5 (unauthenticated read, uploader-controlled content type), not the routing.
+
+### RN-D2 — Duplicated admin content API, removed in `83146a3`
+
+`git log --diff-filter=D` shows four Next.js route files deleted when the content engine moved behind the admin-owned server:
+
+```
+restnest-nextjs/src/app/api/admin/content/articles/[id]/route.ts
+restnest-nextjs/src/app/api/admin/content/articles/route.ts
+restnest-nextjs/src/app/api/admin/content/generate/route.ts
+restnest-nextjs/src/app/api/admin/content/settings/route.ts
+```
+
+This was a real authorization defect, not tidiness: privileged content endpoints existed in the *public site's* API layer as well as the admin surface, so a fix applied to one silently left the other open. Content writes now go through the Worker's single `requireAdminUser` gate (`index.ts:1969`). Record it so nobody re-adds `/api/admin/**` to `restnest-nextjs`: privileged writes belong on the Worker.
+
+### RN-D3 — Duplication still present
+
+| What | Where | Security relevance |
+|---|---|---|
+| Legacy admin app tree, unreferenced by any build (`grep restnest-react vite.config.ts package.json Dockerfile` → no match) | `restnest-react/` — 21 MB, **156 tracked files**, own `src/lib/supabase.ts` (RN-S15) | shadow copy: fixes to `src/` never reach it, and it can be mistaken for the deployed app and redeployed with stale auth |
+| Commented-out client + stale 5-phase roadmap that reads as current | `src/lib/supabase.ts:78-90`, `:92-127` (phases already done), live export `:133-140` | the file says "will be removed" while exporting the client; a reader follows the roadmap and re-enables Supabase auth |
+| Two media-binding aliases | `index.ts:621` `env.restnest_staging_media ?? env.MEDIA` | staging-specific name baked into shared code; production needs the same fallback or a rename |
+| Duplicate allowlist for one host | `restnest-nextjs/next.config.js` `remotePatterns` + `layout.tsx` preconnects | two places must change together — the 2026-12-03 image outage was exactly this drift |
+| Repo hygiene | 8 `IMG-20251029-WA000*.jpg` at root, `README.original.md`, `README.source.md`, `task.md`, `checklist.html`, `csv-export/` (6 MB), loose `fix_null_featured_images.sql`, `SQL/`, `.git` 53 MB, 3.1 MB PNG and 2.7 MB JPG duplicated between `restnest-nextjs/public` and `restnest-react/public` | not a leak; inflates clone size and the cost of the RN-S4 history purge. The unreviewed photo exports warrant an EXIF glance before any repo is made public |
+| Already-clean superseded tooling | `scripts/setup-staging-tls.sh` deleted in `07d6086` (−99 lines), replaced by `scripts/install-origin-cert.sh`; `40a0924` removed a hard-coded analytics pixel from the legacy site | recorded so deleted scripts are not restored from habit |
+
+---
+
+## 10. Controls verified as working
+
+- Every admin handler is gated. The route table (`index.ts:1872-1984`) exposes 24 `/admin/` route entries resolving to 20 distinct handlers; a programmatic check of each function body found a `requireAdminUser()`/`isAdmin()` guard in **all 20**, with 26 `requireAdminUser(context)` call sites in total. No ungated admin handler found. Confirmed live without credentials: `GET /admin/rows/guests` → **401**, `POST /admin/media` → **401**.
+- `/admin/rows/:table` is bound by `ADMIN_TABLES` (`index.ts:1068-1074`, enforced `:1102-1105`), which deliberately excludes `users`, `user_credentials`, `auth_sessions`, `admin_user_roles`, `property_access_passwords` and `rate_limits` — a valid admin session cannot read the credential tables through the generic row API. `limit` bounded 1-500 (`:1112`).
+- SQL injection is contained: tables through `ADMIN_TABLES`, columns through `tableColumns()`/`*_FIELDS` allowlists (`:495-501,846-850,1117-1125`, `changes.mjs:48-52`), all values bound as `?`.
+- Credentials hygiene in code: PBKDF2-100k with constant-time compare, hashed session tokens, hashed reset tokens, single-use resets, sessions revoked on reset, no enumeration, `safeUser()` returns no hashes.
+- Media upload hardening: auth-gated, size-capped, sanitised folder and filename, UUID key, immutable cache with ETag/304 and `nosniff` on read.
+- Guest OTP: HMAC-stored, expiring, attempt-capped, single-use, fails closed when the secret is missing.
+- Transport: `staging.restnest.ca` is HTTPS with HSTS-to-be (RN-S23) enforced at the Cloudflare edge (301 from HTTP), zone is Full (strict), origin key 600.
+- Artifacts: no source maps in either deployed bundle, no token value in the admin bundle, no JWT in the Next browser chunks, service-role code confined to `server-only` modules, `dangerouslyAllowSVG: false`, `removeConsole` in production builds, no `.htaccess` credential, no `autoindex` anywhere.
+- Revalidate route server-side guard: `timingSafeEqual`, origin allowlist, path regex, path count and interval limits.
+- `property_access_passwords` stores PBKDF2 hashes only, and `/api/properties/:id/access` never returns the password itself.
+
+---
+
+## 11. Priority order for remediation
+
+1. **RN-S1** — `SameSite=Lax` plus an `Origin` check on mutating routes. Smallest diff, closes an admin-takeover path.
+2. **RN-S4** — untrack `worker/.wrangler`, purge history, invalidate the sessions and password in that snapshot, correct the two `KNOWN_ISSUES.md` claims it falsifies.
+3. **RN-S2 / RN-S3** — server-side predicates and explicit column lists for public routes; admin-gate `/api/tables`.
+4. **RN-S21** — move revalidation out of `VITE_*` before it is ever enabled.
+5. **RN-S14** — `.gitignore` fix, then secret and state scanning in CI so §3 of the spec is enforced rather than asserted.
+6. **RN-S22 / RN-S23 / RN-S24** — dotfile deny + real headers in nginx, firewall origin ports to Cloudflare, `server_tokens off`.
+7. **RN-S5** — cookieless media origin or forced safe content types.
+8. **RN-S10 / RN-S9 / RN-S7 / RN-S8 / RN-S11** — quota-resilient login, throttle the expensive unthrottled routes, cap reset abuse, stop returning raw tokens, prune sessions.
+9. **RN-S6 / RN-S13 / RN-S12 / RN-S16** — tighten the allowlist, make `Secure` unconditional, replace the service-role credential, resolve the dead access-token gate.
+10. **RN-D3 / RN-S15 / RN-S25 / RN-S19 / RN-S18** — deletion pass: retire `restnest-react`, the commented client and roadmap, the dead Supabase branches and hard-coded legacy URLs, the stale cookie comment; add a password policy.
+
+Items 1-5 are the ones I would not carry into a production cutover.
+
+---
+
+## 12. Mapping to `SECURITY_AND_PRIVACY.md` §7
+
+| Checklist item | Verdict | Evidence |
+|---|---|---|
+| Role and permission inventory confirmed against source | **met** | `ADMIN_TABLES` `index.ts:1068`, `isAdmin` `:180`, `admin_user_roles` schema; but the UI collapses both roles (§8) |
+| Authorization tests for every privileged route | **partially met** | static review clean (§10); no automated authorization test exists |
+| OTP expiry, retry and rate-limit behavior tested | **verified in code, not exercised live** | `guest.ts:2,17-33`; `index.ts:737-738,785,792-801` |
+| Secrets scan clean; no `.env` or key tracked | **NOT met** | RN-S4 (committed sqlite with hash + session tokens), RN-S14, RN-S21 |
+| Secure cookie and CORS configuration verified per environment | **NOT met** | RN-S1, RN-S6, RN-S13, §3 matrix |
+| Public API tested for draft/admin-data leakage | **NOT met** | RN-S2, RN-S3 — Draft and `hidden=true` rows returned live |
+| Analytics payload reviewed for personal identifiers | **not reviewed** | out of scope this pass; the client-controlled limit keys are noted (RN-S17) |
+| Backup/restore and rollback runbook verified | met previously | `docs/database/D1_ROLLBACK_TEST.md` — note RN-S4 means one snapshot is also sitting in git |
+| Findings and residual risks recorded in `KNOWN_ISSUES.md` | **now recorded** | this document plus the entries added to `KNOWN_ISSUES.md` alongside it |
+
+Additional controls the spec requires that this pass confirms **missing outright**: §4 CSRF defenses for cookie auth (RN-S1), §3 CI secret scanning (RN-S4), §5 staging must not hold production personal data (RN-S4), §2 server-side authorization as the sole boundary since D1 has no RLS (§1).

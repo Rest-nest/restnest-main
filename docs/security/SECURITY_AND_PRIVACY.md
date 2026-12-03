@@ -1,6 +1,6 @@
 # Security and Privacy Requirements
 
-**Status:** Draft specification — actual roles, policies and provider configuration must be verified during the repository audit.
+**Status:** Requirements specification. Verification against the staging deployment is recorded in [`SECURITY_REVIEW_2026-12.md`](SECURITY_REVIEW_2026-12.md) (2026-12-03), which maps every item in §7 to a verdict with file:line evidence.
 
 ## 1. Principles
 

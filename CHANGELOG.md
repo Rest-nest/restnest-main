@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-03 — Staging security review
+
+- Added `docs/security/SECURITY_REVIEW_2026-12.md`: verified audit of the Worker (CORS, cookies, CSRF, auth, rate limits, public data exposure), the admin SPA and Next.js artifacts, nginx transport config, host file modes, git history and the residual Supabase surface. Findings are registered as RN-S1…RN-S27 plus RN-D1…RN-D3, each with `file:line` evidence and the live probe that confirmed it.
+- Confirmed by probe, not inference: unauthenticated `/api/tables` returns 37 table counts; `/api/properties?limit=500` returns 2 Draft and 7 `hidden=true` rows and a Draft resolves by slug; `OPTIONS /auth/login` reflects only allowlisted origins; `/.htaccess` serves 200/3,992 bytes; no CSP/XFO/HSTS on any server block; `worker/.wrangler/state/v3/**` is tracked and present on `origin/main`.
+- Corrected during verification: a plain-HTTP cookie-observability concern was disproven — `http://staging.restnest.ca/` returns 301 at the Cloudflare edge and the cookie is `HttpOnly; Secure`.
+- Recorded the previously removed duplication so it is not reintroduced: the seven hand-rolled Supabase `stoarge` upload blocks collapsed into `src/lib/media-upload.ts` (`e598c43`), the four duplicated `/api/admin/content/**` Next routes deleted (`83146a3`), and the superseded TLS scripts/analytics pixel (`07d6086`, `40a0924`).
+- `KNOWN_ISSUES.md` gained a Security section with an open item per finding; `docs/security/SECURITY_AND_PRIVACY.md` status now points at this verification. No code, configuration, DNS or billing change was made in this pass.
+
+
 ## 2026-12-03 — Admin uploads write to R2
 
 - Added `src/lib/media-upload.ts` (`uploadMediaFile`): admin file uploads POST to the Worker `/admin/media`, which stores the bytes in `restnest-staging-media` (R2) and returns the `/media/<key>` public URL. Supabase Storage remains the fallback when the Worker API is disabled.
