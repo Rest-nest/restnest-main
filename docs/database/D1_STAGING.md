@@ -87,3 +87,37 @@ Do not run seed or remote import commands as part of routine CI. They are migrat
 - Version ID: `e78d8ec4-35fd-4203-b517-280cf69f6406`.
 - Live health and property reads verified against staging D1.
 - No production deployment, DNS change or production migration was performed.
+
+## Verified staging status — 2026-12-03 (VPS 77.216.136.111)
+
+Data import complete and verified against D1 `restnest-staging`:
+
+| table | rows | | table | rows |
+|---|---|---|---|---|
+| properties | 42 | | seo_settings | 47 |
+| bookings | 404 | | amenities | 70 |
+| guests | 404 | | experiences | 75 |
+| owners | 117 | | activities | 2 |
+| blog_posts | 39 | | inquiries | 103 |
+| page_views | 11934 | | subscribers | 2 |
+| accounting_invoices | 40 | | accounting_expenses | 19 |
+
+Parent tables imported for FK integrity: users 5, tenants 1, accounting_owners 10, accounting_houses 12.
+**Total imported rows: 13,326** (the earlier 12,670 / 17,818 / 17,633 figures were truncated/erroneous; the
+full service-role re-export is authoritative). `PRAGMA foreign_key_check` and `integrity_check` clean.
+Migration 0005 adds `bookings.hostaway_reservation_id` and `bookings.managed_by_hostaway`.
+
+Admin SPA (Vite/React) now builds (`tsc -b` + `vite build` clean) and is served by nginx from
+`/var/www/restnest-admin` on the VPS. Auth/session/role go through the Worker via a same-origin nginx proxy
+(`/auth/`, `/admin/`, `/api/` → `https://restnest-staging-api.restnest.workers.dev`), so cookies are
+first-party. End-to-end auth verified: `/auth/login` 200, `/auth/me` returns `is_admin:true`,
+`/admin/counts` returns live D1 data.
+
+Open gaps before cutover:
+- **Credentials:** Supabase password hashes cannot be exported; `user_credentials` is empty except for a
+  disposable QA admin (`qa-admin@restnest.local`, password in `/root/.restnest-qa-admin`, 600). Real admin
+  users must set passwords via a reset flow before production.
+- **Hostname:** `restnestnew.clubemkt.digital` is NOT free — it currently serves a different ClubeMkt
+  Laravel/Livewire app ("WebKit by ClubeMkt") and the `clubemkt.digital` zone is not accessible from the
+  RestNest Cloudflare account (only `restnest.ca` is). A staging hostname must be chosen and its Cloudflare
+  origin pointed at the VPS (or a new subdomain under `restnest.ca` created). No DNS change was made.
