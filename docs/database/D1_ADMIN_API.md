@@ -128,11 +128,14 @@ return `401`.
 - Admin components that still call Supabase directly: `PropertyForm`,
   `BlogForm`, `OwnerForm`, photo managers, `UsersManager`, guest-portal settings
   and analytics. The accounting store is migrated.
-- Photo upload in those components still targets Supabase Storage. The Worker
-  now serves all site media from R2 at `/media/<key>` and rewrites legacy
-  Supabase Storage URLs in API responses, but files uploaded through the SPA
-  after the R2 backfill do not exist in R2 until the photo managers call
-  `/admin/media` instead.
+- Admin uploads now write to R2. `src/lib/media-upload.ts` (`uploadMediaFile`)
+  posts files to the Worker `/admin/media` in Worker mode (Supabase Storage is
+  the fallback) and is wired into the photo managers, the property/blog/owner
+  forms, the guest-guide photo field and accounting invoices. The Worker stores
+  the bytes in `restnest-staging-media` and returns the `/media/<key>` URL. The
+  surrounding record writes in `PropertyForm`/`PhotoManager`
+  (e.g. the `property_images` insert) still use the Supabase client and remain
+  to be ported to `/admin/rows/:table`.
 - Admin users/RPC management still uses Supabase functions.
 - Cursor coverage for tables without `updated_at`.
 - Realtime latency has not been measured against a real admin workload.

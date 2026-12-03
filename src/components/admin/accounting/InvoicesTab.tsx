@@ -23,7 +23,7 @@ import {
   type InvoiceFormState,
 } from './invoiceForm';
 import { convertToCSV, downloadCSV, generateTimestamp, exportToExcel } from '../../../lib/csvUtils';
-import { supabase } from '../../../lib/supabase';
+import { uploadMediaFile } from '../../../lib/media-upload';
 import { isConnected, uploadFile, ensureFolder } from '../../../lib/googleDrive';
 import { useInvoiceSheetSync } from './useInvoiceSheetSync';
 
@@ -212,19 +212,8 @@ export function InvoicesTab({ store, addInvoice, addInvoiceGroup, updateInvoice,
     try {
       const fileExt = file.name.split('.').pop();
       const safeName = `${crypto.randomUUID()}.${fileExt}`;
-      const filePath = `accounting-invoices/${safeName}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('stoarge')
-        .upload(filePath, file);
-
-      if (uploadError) throw uploadError;
-
-      const { data: urlData } = supabase.storage
-        .from('stoarge')
-        .getPublicUrl(filePath);
-
-      fileUrl = urlData.publicUrl;
+      // Upload to the media store (R2 in Worker mode)
+      fileUrl = await uploadMediaFile(file, safeName, 'accounting-invoices');
 
       if (syncToDrive && isConnected()) {
         try {

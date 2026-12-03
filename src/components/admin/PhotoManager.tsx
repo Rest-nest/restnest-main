@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { ArrowLeft, Upload, Trash2, GripVertical, Star, Eye, Image, FolderOpen, Download, Plus } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/lib/supabase';
+import { uploadMediaFile } from '@/lib/media-upload';
 import { useToast } from '@/hooks/use-toast';
 
 interface Photo {
@@ -505,20 +506,10 @@ export function PhotoManager({ propertyId, propertyName, onClose }: PhotoManager
       setUploadProgress(prev => ({ ...prev, [file.name]: 0 }));
       
       try {
-        // Upload file to Supabase Storage
+        // Upload file to the media store (R2 in Worker mode)
         const fileExt = file.name.split('.').pop();
-        const fileName = `${propertyId}/${Date.now()}-${index}.${fileExt}`;
-        
-        const { data: uploadData, error: uploadError} = await supabase.storage
-          .from('stoarge')
-          .upload(fileName, file);
-
-        if (uploadError) throw uploadError;
-
-        // Get public URL
-        const { data: { publicUrl } } = supabase.storage
-          .from('stoarge')
-          .getPublicUrl(fileName);
+        const fileName = `${Date.now()}-${index}.${fileExt}`;
+        const publicUrl = await uploadMediaFile(file, fileName, `properties/${propertyId}`);
 
         // Verify user is authenticated before database insert
         const { data: { session } } = await supabase.auth.getSession();

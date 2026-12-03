@@ -575,16 +575,35 @@ async function handleMediaUpload(context: RouteContext): Promise<Response> {
   if (file.size > 10 * 1024 * 1024) return json({ error: 'file_too_large' }, 413, headers)
 
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_')
-  const key = `uploads/${crypto.randomUUID()}-${safeName}`
+  // Optional logical folder (e.g. "properties/<id>" or "owner-documents") so
+  // uploads stay grouped; each segment is sanitized and traversal is dropped.
+  const rawFolder = form.get('folder')
+  const folder = typeof rawFolder === 'string'
+    ? rawFolder
+        .split('/')
+        .map((segment) => segment.replace(/[^a-zA-Z0-9._-]/g, '_'))
+        .filter((segment) => segment && segment !== '.' && segment !== '..')
+        .slice(0, 4)
+        .join('/')
+    : ''
+  const key = folder
+    ? `uploads/${folder}/${crypto.randomUUID()}-${safeName}`
+    : `uploads/${crypto.randomUUID()}-${safeName}`
   await bucket.put(key, file.stream(), { httpMetadata: { contentType: file.type || 'application/octet-stream' } })
   const base = context.env.MEDIA_PUBLIC_BASE_URL?.replace(/\/$/, '')
   const publicUrl = base ? `${base}/${key}` : `r2://${key}`
   const id = crypto.randomUUID()
-  await context.db.run(
-    `INSERT INTO media_objects (id, r2_key, public_url, content_type, size_bytes, uploaded_by)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [id, key, publicUrl, file.type || null, file.size, admin.id],
-  )
+  // Best-effort catalog write: the object is already stored in R2, so a D1
+  // failure (e.g. daily write quota) must not fail the upload.
+  try {
+    await context.db.run(
+      `INSERT INTO media_objects (id, r2_key, public_url, content_type, size_bytes, uploaded_by)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, key, publicUrl, file.type || null, file.size, admin.id],
+    )
+  } catch {
+    // catalog is advisory; the object URL is still returned below
+  }
   return json({ object: { id, key, public_url: publicUrl, content_type: file.type || null, size_bytes: file.size } }, 201, headers)
 }
 

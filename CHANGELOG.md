@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-03 — Admin uploads write to R2
+
+- Added `src/lib/media-upload.ts` (`uploadMediaFile`): admin file uploads POST to the Worker `/admin/media`, which stores the bytes in `restnest-staging-media` (R2) and returns the `/media/<key>` public URL. Supabase Storage remains the fallback when the Worker API is disabled.
+- Wired it into `PhotoManager`, `ExperiencePhotoManager`, `PropertyForm` (sleep-room images + owner documents), `BlogForm`, `OwnerForm`, `GuidePhotoField`, and accounting `InvoicesTab`.
+- `/admin/media` accepts an optional `folder` form field (sanitized, max 4 segments) so keys stay grouped as `uploads/<folder>/<uuid>-<name>`; the `media_objects` catalog insert is now best-effort so a D1 write-quota failure cannot fail an upload already stored in R2.
+- Verified: Worker deployed (`6600ef2b`); unauthenticated `/admin/media` returns 401; a remote `uploads/…` object serves 200 via `/media` and 404 after delete; admin bundle wiring confirmed.
+
 ## 2026-12-03 — Public site on D1, media on R2
 
 - Ported public content reads (`restnest-api.ts`, `actions.ts`, page `generateStaticParams`, sitemap) from Supabase to the Worker API; fetch caching uses `next: { revalidate: 60 }` so home/properties/experiences/blog stay static with ISR.

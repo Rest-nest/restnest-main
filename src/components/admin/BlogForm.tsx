@@ -11,6 +11,7 @@ import { ArrowLeft, Upload, Calendar, User, Eye } from 'lucide-react';
 import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
 import { supabase } from '@/lib/supabase';
+import { uploadMediaFile } from '@/lib/media-upload';
 import { useToast } from '@/hooks/use-toast';
 
 interface BlogFormProps {
@@ -115,22 +116,9 @@ export function BlogForm({ post, onClose }: BlogFormProps) {
 
       // Generate unique filename
       const timestamp = Date.now();
-      const filename = `blog-images/${timestamp}-${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
-
-      // Upload to Supabase storage
-      const { data, error } = await supabase.storage
-        .from('stoarge')
-        .upload(filename, file, {
-          cacheControl: '3600',
-          upsert: false
-        });
-
-      if (error) throw error;
-
-      // Get public URL
-      const { data: { publicUrl } } = supabase.storage
-        .from('stoarge')
-        .getPublicUrl(filename);
+      const filename = `${timestamp}-${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
+      // Upload to the media store (R2 in Worker mode)
+      const publicUrl = await uploadMediaFile(file, filename, 'blog-images');
 
       setFormData(prev => ({ ...prev, featuredImage: publicUrl }));
 
