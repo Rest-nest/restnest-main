@@ -67,6 +67,14 @@ function boundedInt(value: string | null, fallback: number, min: number, max: nu
 }
 
 function isSecure(request: Request): boolean {
+  // The Worker is always reached over HTTPS (nginx proxies to workers.dev), but
+  // the browser-facing scheme is what decides whether the cookie may be Secure.
+  // Cloudflare overwrites X-Forwarded-Proto at its edge, so nginx also sends a
+  // dedicated header with the browser-facing scheme.
+  const originScheme = request.headers.get('x-origin-scheme')
+  if (originScheme) return originScheme.trim().toLowerCase() === 'https'
+  const forwarded = request.headers.get('x-forwarded-proto')
+  if (forwarded) return forwarded.split(',')[0].trim().toLowerCase() === 'https'
   return request.url.startsWith('https://')
 }
 

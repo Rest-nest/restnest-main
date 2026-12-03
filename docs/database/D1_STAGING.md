@@ -147,3 +147,13 @@ token reuse rejected; and the UI reset page completed successfully via headless 
 
 Remaining: real users still need a reset link generated once (or a password set) by a super admin; email
 delivery requires a provider key to be set as a Worker secret.
+
+## Staging on the VPS IP (2026-12-03 interim)
+
+Until the `staging.restnest.ca` DNS record is flipped, staging is reachable directly at
+`http://77.216.136.111` (nginx :80, SPA + same-origin Worker proxy). Browsers reject `Secure`
+cookies on `http://` origins, so nginx now sends `X-Origin-Scheme: $scheme` and the Worker derives
+`Secure`/`SameSite` from it (`isSecure`): over http the session cookie is `SameSite=Lax` without
+`Secure`, over https it stays `SameSite=None; Secure`. Verified through nginx: login 200, `/auth/me`
+returns the QA user, `/admin/counts` 200. Cloudflare overwrites `X-Forwarded-Proto` at its edge, which
+is why the dedicated header exists. Production restnest.ca and its DNS/mail are untouched.
