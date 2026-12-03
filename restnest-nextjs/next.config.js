@@ -25,6 +25,10 @@ const nextConfig = {
       },
       {
         protocol: 'https',
+        hostname: 'restnest-staging-api.restnest.workers.dev',
+      },
+      {
+        protocol: 'https',
         hostname: 'restnest.ca',
       },
       {
