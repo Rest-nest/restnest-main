@@ -117,10 +117,16 @@ Open gaps before cutover:
 - **Credentials:** Supabase password hashes cannot be exported; `user_credentials` is empty except for a
   disposable QA admin (`qa-admin@restnest.local`, password in `/root/.restnest-qa-admin`, 600). Real admin
   users must set passwords via a reset flow before production.
-- **Hostname:** `restnestnew.clubemkt.digital` is NOT free — it currently serves a different ClubeMkt
-  Laravel/Livewire app ("WebKit by ClubeMkt") and the `clubemkt.digital` zone is not accessible from the
-  RestNest Cloudflare account (only `restnest.ca` is). A staging hostname must be chosen and its Cloudflare
-  origin pointed at the VPS (or a new subdomain under `restnest.ca` created). No DNS change was made.
+- **Hostname:** decided 2026-12-03: staging lives at **`https://staging.restnest.ca`** (admin SPA) with the
+  Worker API at `https://db.restnest.workers.dev` (proxied same-origin under `/auth/`, `/admin/`, `/api/`).
+  The `restnest.ca` zone is authoritative on Cloudflare (miles/lucy.ns.cloudflare.com). The existing
+  `staging` A record is stale — it points at `65.108.145.78` where nothing listens. It must be replaced with
+  `A staging -> 77.216.136.111`, **Proxied** (orange cloud). nginx on the VPS already answers
+  `Host: staging.restnest.ca` on :80 and proxies the API paths to the Worker. Once DNS resolves here, run
+  `scripts/setup-staging-tls.sh` (certbot webroot + a :443 server block) so the zone's Full/Full-strict
+  SSL mode reaches the origin over HTTPS; the script is idempotent and aborts until DNS is correct.
+  `wrangler`'s OAuth token has `zone (read)` only — it cannot edit DNS, so the record change needs the
+  Cloudflare dashboard or a scoped API token (Zone.DNS Edit).
 
 ## Admin user management + password reset (2026-12-03)
 
