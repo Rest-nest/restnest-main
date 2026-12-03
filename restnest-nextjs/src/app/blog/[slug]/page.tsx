@@ -33,15 +33,8 @@ export async function generateMetadata({ params }: BlogPostPageProps) {
 
 // Generate static params for all blog posts at build time
 export async function generateStaticParams() {
-  const supabase = await import('@/lib/supabase-server').then(m => m.createServerClient())
-  const { data: posts } = await supabase
-    .from('blog_posts')
-    .select('slug')
-    .eq('status', 'Published')
-
-  return posts?.map((post) => ({
-    slug: post.slug,
-  })) || []
+  const posts = await getAllBlogPosts()
+  return posts.map((post) => ({ slug: post.slug }))
 }
 
 export default async function BlogPostPage({ params }: BlogPostPageProps) {

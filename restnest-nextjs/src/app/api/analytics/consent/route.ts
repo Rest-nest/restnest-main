@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServiceClient } from '@/lib/server/admin'
+import { apiPost } from '@/lib/restnest-api'
 import { validateConsentPayload } from '@/lib/analytics/validation'
 
 export const runtime = 'nodejs'
@@ -71,21 +71,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Too many consent updates' }, { status: 429, headers })
   }
 
-  const supabase = createServiceClient()
-  if (!supabase) {
-    return NextResponse.json({ error: 'Consent storage is not configured' }, { status: 503, headers })
-  }
-
-  const now = new Date().toISOString()
-  const { error } = await supabase.from('analytics_consent').upsert({
-    consent_identifier: validated.value.visitorId,
-    consent_categories: { analytics: validated.value.analytics },
-    policy_version: validated.value.policyVersion,
-    consented_at: validated.value.analytics ? now : null,
-    updated_at: now,
-  }, { onConflict: 'consent_identifier' })
-
-  if (error) {
+  try {
+    await apiPost('/api/analytics/consent', {
+      visitorId: validated.value.visitorId,
+      analytics: validated.value.analytics,
+      policyVersion: validated.value.policyVersion,
+    })
+  } catch (error) {
+    console.error('Could not record consent:', error)
     return NextResponse.json({ error: 'Could not record consent' }, { status: 500, headers })
   }
 

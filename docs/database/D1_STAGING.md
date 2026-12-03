@@ -183,5 +183,46 @@ on the VPS so the front page is reviewable without touching production hosting:
   `/contact` 200, no console errors.
 - Rebuild/deploy: `scripts/deploy-preview.sh`.
 
-This preview is Supabase-backed only; porting the public reads/writes to Worker/D1 remains the open scope
-decision (no D1 code exists in `restnest-nextjs/` yet).
+## Public site ported to Worker + D1 (2026-12-03)
+
+The preview now serves content from Cloudflare D1 through the Worker; Supabase is no longer read for
+public content, and the public forms write to D1.
+
+- Content reads: `restnest-nextjs/src/lib/restnest-api.ts` calls the Worker
+  (`RESTNEST_API_ORIGIN`, default `https://restnest-staging-api.restnest.workers.dev`) for properties,
+  experiences, blog posts and SEO settings. `src/app/actions.ts` delegates to it, so the server
+  components and `generateStaticParams` share one code path. Fetch caching uses
+  `next: { revalidate: 60 }` to keep the home/properties/experiences/blog pages statically generated
+  with ISR (property detail stays request-time dynamic by design).
+- Forms: `POST /api/inquiries`, `POST /api/subscribers` (new Next route + Newsletter/DiscountPopup now
+  post same-origin), `POST /api/analytics/events`, `POST /api/analytics/consent` all proxy to Worker
+  endpoints that write `inquiries`, `subscribers` (upsert), `analytics_events`, `analytics_consent` and
+  the legacy `page_views` table used by the admin dashboard.
+- Migration `0007_public_analytics.sql` adds `analytics_events` (dedup key unique index) and
+  `analytics_consent`.
+- Child content tables imported from Supabase REST with the service-role key already on the VPS:
+  `property_images` 1,966, `property_amenities` 986, `experience_images` 91 (FK-checked against D1
+  parents before import).
+- Verified on `https://staging.restnest.ca:8443`: `/` 200, `/properties` 200 (payload carries exactly
+  33 Published properties, 0 Draft), `/experiences` 200, `/blog` 200, `/contact` 200, sitemap.xml 160
+  URLs (15 static + 33 properties + 75 experiences + 37 posts); subscriber + inquiry POSTs return 201/200
+  and persist in D1.
+- Bug found while verifying: the analytics consent `policyVersion` (`2026-11-28`) was being stripped by
+  the PII filter because it resembles a phone number, so every event was rejected as "no current
+  analytics consent". `validateEventPayload` now copies `analytics`/`policyVersion` through verbatim and
+  a regression test covers it.
+
+Media files are still served from `https://supabase.restnest.ca/storage/...`; the image URLs are content
+stored in D1, so moving the binaries to R2 is a separate step.
+
+Still Supabase-backed on purpose (not part of the public content port): guest portal
+(`src/lib/guest-portal`, `/api/guest/*`), checkout quote/payment flow, password-protected property
+access (`src/lib/property-access.ts`, needs a service-role key), and the admin-side analytics
+integrations. The Worker already implements property-access verification and guest OTP endpoints for
+when those move over.
+
+Outstanding cleanup: D1 hit its free-tier daily write limit again after the child-table import, so the
+QA rows created while verifying (subscriber `qa+d1check@example.com`, one `general` inquiry,
+`analytics_events`/`analytics_consent` rows for visitor `qa-d1check-visitor`, and its `page_views` entry)
+have to be deleted after 00:00 UTC; the duplicate-event path could not be exercised while writes were
+blocked.

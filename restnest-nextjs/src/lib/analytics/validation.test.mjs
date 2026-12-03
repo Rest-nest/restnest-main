@@ -56,6 +56,15 @@ test('strips personal identifiers from properties', () => {
   }
 })
 
+test('keeps the consent policy version even though it looks like a phone number', () => {
+  const result = validateEventPayload(base())
+  assert.equal(result.ok, true)
+  if (result.ok) {
+    assert.equal(result.value.consent.policyVersion, ANALYTICS_CONSENT_POLICY_VERSION)
+    assert.equal(hasValidAnalyticsConsent(result.value), true)
+  }
+})
+
 test('consent opt-out returns an event that the endpoint must ignore', () => {
   const result = validateEventPayload({ ...base(), consent: { analytics: false } })
   assert.equal(result.ok, true)

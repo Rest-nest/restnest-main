@@ -6,7 +6,7 @@ export interface D1Statement {
 export interface D1Adapter {
   all<T = unknown>(sql: string, params?: unknown[]): Promise<T[]>
   first<T = unknown>(sql: string, params?: unknown[]): Promise<T | null>
-  run(sql: string, params?: unknown[]): Promise<void>
+  run(sql: string, params?: unknown[]): Promise<number>
   batch(statements: D1Statement[]): Promise<void>
 }
 
@@ -17,9 +17,11 @@ export function createD1Adapter(db: D1Database): D1Adapter {
       if (!result.success) throw new Error('D1 query failed')
       return result.results ?? []
     },
-    async run(sql: string, params: unknown[] = []): Promise<void> {
+    async run(sql: string, params: unknown[] = []): Promise<number> {
       const result = await db.prepare(sql).bind(...params).run()
       if (!result.success) throw new Error('D1 statement failed')
+      const changes = (result.meta as { changes?: number } | undefined)?.changes
+      return typeof changes === 'number' ? changes : 0
     },
     async first<T = unknown>(sql: string, params: unknown[] = []): Promise<T | null> {
       const result = await db.prepare(sql).bind(...params).first<T>()

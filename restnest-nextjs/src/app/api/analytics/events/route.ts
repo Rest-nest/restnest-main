@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServiceClient } from '@/lib/server/admin'
+import { apiPost } from '@/lib/restnest-api'
 import { eventDeduplicationKey, hasValidAnalyticsConsent, isOptedOut, validateEventPayload } from '@/lib/analytics/validation'
 
 export const runtime = 'nodejs'
@@ -79,51 +79,42 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Too many events' }, { status: 429, headers })
   }
 
-  const supabase = createServiceClient()
-  if (!supabase) {
-    return NextResponse.json({ error: 'Analytics storage is not configured' }, { status: 503, headers })
-  }
-
   const event = validated.value
-  const { error } = await supabase.from('analytics_events').insert({
-    event_name: event.eventName,
-    event_version: event.eventVersion,
-    occurred_at: event.occurredAt,
-    visitor_id: event.visitorId,
-    session_id: event.sessionId,
-    page_path: event.pagePath,
-    referrer: event.referrer ?? null,
-    source: event.source ?? null,
-    medium: event.medium ?? null,
-    campaign: event.campaign ?? null,
-    property_id: event.propertyId ?? null,
-    article_id: event.articleId ?? null,
-    event_properties: event.properties,
-    consent_state: event.consent,
-    deduplication_key: eventDeduplicationKey(event),
-  }).select('id').maybeSingle()
+  const pageView = event.eventName === 'page_view'
+    ? {
+        pagePath: event.pagePath,
+        pageTitle: typeof event.properties.title === 'string' ? event.properties.title.slice(0, 300) : null,
+        entityType: typeof event.properties.entityType === 'string' ? event.properties.entityType : null,
+        entityId: typeof event.properties.entityId === 'string' ? event.properties.entityId : null,
+        userAgent: (request.headers.get('user-agent') || '').slice(0, 300) || null,
+      }
+    : null
 
-  if (error) {
-    if (error.code === '23505') {
+  try {
+    const result = await apiPost<{ ok?: boolean; duplicate?: boolean }>('/api/analytics/events', {
+      eventName: event.eventName,
+      eventVersion: event.eventVersion,
+      occurredAt: event.occurredAt,
+      visitorId: event.visitorId,
+      sessionId: event.sessionId,
+      pagePath: event.pagePath,
+      referrer: event.referrer ?? null,
+      source: event.source ?? null,
+      medium: event.medium ?? null,
+      campaign: event.campaign ?? null,
+      propertyId: event.propertyId ?? null,
+      articleId: event.articleId ?? null,
+      eventProperties: event.properties,
+      consent: event.consent,
+      deduplicationKey: eventDeduplicationKey(event),
+      pageView,
+    })
+    if (result.duplicate) {
       return NextResponse.json({ ok: true, ignored: 'duplicate event' }, { status: 202, headers })
     }
+  } catch (error) {
+    console.error('Could not record analytics event:', error)
     return NextResponse.json({ error: 'Could not record event' }, { status: 500, headers })
-  }
-
-  // Keep the existing admin page-view dashboard working while the new
-  // first-party event store becomes the source of truth.
-  if (event.eventName === 'page_view') {
-    await supabase.from('page_views').insert({
-      page_path: event.pagePath,
-      page_title: typeof event.properties.title === 'string' ? event.properties.title.slice(0, 300) : null,
-      entity_type: typeof event.properties.entityType === 'string' ? event.properties.entityType : null,
-      entity_id: typeof event.properties.entityId === 'string' ? event.properties.entityId : null,
-      session_id: event.sessionId,
-      visitor_id: event.visitorId,
-      referrer: event.referrer ?? null,
-      user_agent: (request.headers.get('user-agent') || '').slice(0, 300) || null,
-      viewed_at: event.occurredAt,
-    })
   }
 
   return NextResponse.json({ ok: true }, { status: 202, headers })

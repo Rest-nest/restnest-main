@@ -1550,6 +1550,210 @@ async function handleResetPassword(context: RouteContext): Promise<Response> {
   return json({ ok: true }, 200, headers)
 }
 
+// ============================================
+// Public site content (D1)
+// ============================================
+
+function normalizeSeoSetting(row: Record<string, unknown>): Record<string, unknown> {
+  const result = { ...row }
+  if (typeof result.noindex === 'number') result.noindex = Boolean(result.noindex)
+  if (typeof result.nofollow === 'number') result.nofollow = Boolean(result.nofollow)
+  return result
+}
+
+async function listSeoSettings(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(
+      'SELECT * FROM seo_settings ORDER BY created_at DESC',
+    )
+    return json({ rows: rows.map(normalizeSeoSetting) }, 200, headers)
+  } catch (error) {
+    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  }
+}
+
+function requestIp(request: Request): string {
+  return request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown'
+}
+
+function trimmedString(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  return trimmed.slice(0, max)
+}
+
+async function handleCreateInquiry(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const allowed = await checkRateLimit(context.db, `inquiry:ip:${await sha256Hex(requestIp(context.request))}`, 10, 10 * 60)
+  if (!allowed) return json({ error: 'rate_limited' }, 429, headers)
+
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const name = trimmedString(body.name, 200)
+  const email = trimmedString(body.email, 320)
+  const type = trimmedString(body.type, 40)
+  if (!name || !email || !type) return json({ error: 'missing_required_fields' }, 400, headers)
+  if (!EMAIL_RE.test(email)) return json({ error: 'invalid_email' }, 400, headers)
+
+  let propertyId = trimmedString(body.property_id, 64)
+  if (propertyId) {
+    const property = await context.db.first<{ id: string }>('SELECT id FROM properties WHERE id = ? LIMIT 1', [propertyId])
+    if (!property) propertyId = null
+  }
+  if (type === 'booking' && !propertyId) return json({ error: 'missing_property_id' }, 400, headers)
+
+  const guestsNumber = Number(body.guests)
+  const id = crypto.randomUUID()
+  await context.db.run(
+    `INSERT INTO inquiries (id, created_at, type, name, email, status, phone, check_in_date, check_out_date, guests, property_id, subject, message)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      nowIso(),
+      type,
+      name,
+      email,
+      trimmedString(body.status, 20) ?? 'new',
+      trimmedString(body.phone, 40),
+      trimmedString(body.check_in_date, 32),
+      trimmedString(body.check_out_date, 32),
+      Number.isFinite(guestsNumber) && guestsNumber > 0 ? Math.trunc(guestsNumber) : null,
+      propertyId,
+      trimmedString(body.subject, 200),
+      trimmedString(body.message, 5000),
+    ],
+  )
+  return json({ success: true, inquiryId: id }, 200, headers)
+}
+
+async function handleSubscribe(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const allowed = await checkRateLimit(context.db, `subscribe:ip:${await sha256Hex(requestIp(context.request))}`, 10, 10 * 60)
+  if (!allowed) return json({ error: 'rate_limited' }, 429, headers)
+
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const email = trimmedString(body.email, 320)?.toLowerCase()
+  if (!email || !EMAIL_RE.test(email)) return json({ error: 'invalid_email' }, 400, headers)
+  const source = trimmedString(body.source, 60) ?? 'website'
+  const now = nowIso()
+  await context.db.run(
+    `INSERT INTO subscribers (id, created_at, updated_at, email, source, status, metadata)
+     VALUES (?, ?, ?, ?, ?, 'active', '{}')
+     ON CONFLICT(email) DO UPDATE SET status = 'active', updated_at = excluded.updated_at, source = excluded.source`,
+    [crypto.randomUUID(), now, now, email, source],
+  )
+  return json({ ok: true }, 200, headers)
+}
+
+async function handleAnalyticsEvent(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const visitorId = trimmedString(body.visitorId, 64) ?? 'unknown'
+  const allowed = await checkRateLimit(context.db, `analytics:${await sha256Hex(visitorId)}`, 60, 60)
+  if (!allowed) return json({ error: 'rate_limited' }, 429, headers)
+
+  const eventName = trimmedString(body.eventName, 60)
+  const occurredAt = trimmedString(body.occurredAt, 40) ?? nowIso()
+  const dedupKey = trimmedString(body.deduplicationKey, 200)
+  if (!eventName || !dedupKey) return json({ error: 'missing_required_fields' }, 400, headers)
+
+  const changes = await context.db.run(
+    `INSERT INTO analytics_events (id, created_at, event_name, event_version, occurred_at, visitor_id, session_id, page_path, referrer, source, medium, campaign, property_id, article_id, event_properties, consent_state, deduplication_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(deduplication_key) DO NOTHING`,
+    [
+      crypto.randomUUID(),
+      nowIso(),
+      eventName,
+      Number.isFinite(Number(body.eventVersion)) ? Number(body.eventVersion) : null,
+      occurredAt,
+      trimmedString(body.visitorId, 64),
+      trimmedString(body.sessionId, 64),
+      trimmedString(body.pagePath, 512),
+      trimmedString(body.referrer, 1024),
+      trimmedString(body.source, 120),
+      trimmedString(body.medium, 120),
+      trimmedString(body.campaign, 120),
+      trimmedString(body.propertyId, 64),
+      trimmedString(body.articleId, 64),
+      JSON.stringify(body.eventProperties ?? {}),
+      JSON.stringify(body.consent ?? {}),
+      dedupKey,
+    ],
+  )
+
+  if (eventName === 'page_view' && typeof body.pageView === 'object' && body.pageView) {
+    const pageView = body.pageView as Record<string, unknown>
+    await context.db.run(
+      `INSERT INTO page_views (id, page_path, page_title, entity_type, entity_id, session_id, visitor_id, referrer, user_agent, country, city, viewed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        crypto.randomUUID(),
+        trimmedString(pageView.pagePath, 512) ?? trimmedString(body.pagePath, 512) ?? '/',
+        trimmedString(pageView.pageTitle, 300),
+        trimmedString(pageView.entityType, 60),
+        trimmedString(pageView.entityId, 64),
+        trimmedString(body.sessionId, 64),
+        trimmedString(body.visitorId, 64),
+        trimmedString(body.referrer, 1024),
+        trimmedString(pageView.userAgent ?? context.request.headers.get('User-Agent'), 300),
+        trimmedString(pageView.country ?? context.request.headers.get('CF-IPCountry'), 8),
+        null,
+        occurredAt,
+      ],
+    )
+  }
+
+  return json({ ok: true, duplicate: changes === 0 }, 202, headers)
+}
+
+async function handleAnalyticsConsent(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const identifier = trimmedString(body.visitorId, 64)
+  if (!identifier) return json({ error: 'visitor_required' }, 400, headers)
+  const allowed = await checkRateLimit(context.db, `consent:${await sha256Hex(identifier)}`, 10, 60)
+  if (!allowed) return json({ error: 'rate_limited' }, 429, headers)
+
+  const now = nowIso()
+  const analyticsAllowed = body.analytics === true
+  await context.db.run(
+    `INSERT INTO analytics_consent (consent_identifier, consent_categories, policy_version, consented_at, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(consent_identifier) DO UPDATE SET consent_categories = excluded.consent_categories,
+       policy_version = excluded.policy_version, consented_at = excluded.consented_at, updated_at = excluded.updated_at`,
+    [
+      identifier,
+      JSON.stringify({ analytics: analyticsAllowed }),
+      trimmedString(body.policyVersion, 40),
+      analyticsAllowed ? now : null,
+      now,
+    ],
+  )
+  return json({ ok: true, policyVersion: body.policyVersion ?? null }, 202, headers)
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const headers = corsHeaders(request, env)
@@ -1663,6 +1867,11 @@ export default {
       if (url.pathname === '/api/locations' && request.method === 'GET') return await listRows(context, 'locations')
       if (url.pathname === '/api/amenities' && request.method === 'GET') return await listRows(context, 'amenities')
       if (url.pathname.startsWith('/api/tenant-content/') && request.method === 'GET') return await getTenantContent(context)
+      if (url.pathname === '/api/seo-settings' && request.method === 'GET') return await listSeoSettings(context)
+      if (url.pathname === '/api/inquiries' && request.method === 'POST') return await handleCreateInquiry(context)
+      if (url.pathname === '/api/subscribers' && request.method === 'POST') return await handleSubscribe(context)
+      if (url.pathname === '/api/analytics/events' && request.method === 'POST') return await handleAnalyticsEvent(context)
+      if (url.pathname === '/api/analytics/consent' && request.method === 'POST') return await handleAnalyticsConsent(context)
 
       return json({ error: 'not_found' }, 404, headers)
     } catch (error) {

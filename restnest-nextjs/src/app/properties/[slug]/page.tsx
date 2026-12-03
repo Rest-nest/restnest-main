@@ -1,4 +1,4 @@
-import { getPropertyBySlug, getFeaturedProperties } from '@/app/actions'
+import { getPropertyBySlug, getFeaturedProperties, getAllProperties } from '@/app/actions'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import Image from '@/components/OptimizedImage'
@@ -97,15 +97,8 @@ export async function generateMetadata({ params }: PropertyPageProps) {
 
 // Generate static params for all properties at build time
 export async function generateStaticParams() {
-  const supabase = await import('@/lib/supabase-server').then(m => m.createServerClient())
-  const { data: properties } = await supabase
-    .from('properties')
-    .select('slug')
-    .eq('status', 'Published')
-
-  return properties?.map((property) => ({
-    slug: property.slug,
-  })) || []
+  const properties = await getAllProperties()
+  return properties.map((property) => ({ slug: property.slug }))
 }
 
 export default async function PropertyPage({ params }: PropertyPageProps) {

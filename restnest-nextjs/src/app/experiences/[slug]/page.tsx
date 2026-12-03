@@ -35,15 +35,8 @@ export async function generateMetadata({ params }: ExperiencePageProps) {
 
 // Generate static params for all experiences at build time
 export async function generateStaticParams() {
-  const supabase = await import('@/lib/supabase-server').then(m => m.createServerClient())
-  const { data: experiences } = await supabase
-    .from('experiences')
-    .select('slug')
-    .eq('status', 'Published')
-
-  return experiences?.map((experience) => ({
-    slug: experience.slug,
-  })) || []
+  const experiences = await getAllExperiences()
+  return experiences.map((experience) => ({ slug: experience.slug }))
 }
 
 export default async function ExperiencePage({ params }: ExperiencePageProps) {

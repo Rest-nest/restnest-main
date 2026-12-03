@@ -1,306 +1,75 @@
 'use server'
 
-import { createServerClient, type Property, type Experience, type BlogPost } from '@/lib/supabase-server'
 import { revalidatePath } from 'next/cache'
+import {
+  getAllBlogPosts as fetchAllBlogPosts,
+  getAllExperiences as fetchAllExperiences,
+  getAllProperties as fetchAllProperties,
+  getAllSeoSettings,
+  getBlogPostBySlug as fetchBlogPostBySlug,
+  getExperienceBySlug as fetchExperienceBySlug,
+  getExtraordinaryProperties as fetchExtraordinaryProperties,
+  getFeaturedBlogPosts as fetchFeaturedBlogPosts,
+  getFeaturedExperiences as fetchFeaturedExperiences,
+  getFeaturedProperties as fetchFeaturedProperties,
+  getPropertiesForHome as fetchPropertiesForHome,
+  getPropertyBySlug as fetchPropertyBySlug,
+} from '@/lib/restnest-api'
 
 // ============================================
-// PROPERTY QUERIES
+// PROPERTY QUERIES (Cloudflare Worker + D1)
 // ============================================
 
-/**
- * Fetch all published properties with images and amenities
- */
-export async function getAllProperties(): Promise<Property[]> {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('properties')
-    .select(`
-      *,
-      property_images (*),
-      property_amenities (
-        amenity_id,
-        amenities (*)
-      )
-    `)
-    .eq('status', 'Published')
-    .eq('hidden', false)
-    .order('display_order', { ascending: true, nullsFirst: false })
-    .order('created_at', { ascending: false })
-
-  if (error) {
-    console.error('Error fetching properties:', error)
-    return []
-  }
-
-  return data || []
+export async function getAllProperties() {
+  return fetchAllProperties()
 }
+
 export async function getPropertiesForHome() {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('properties')
-    .select(`
-      id,
-      title,
-      slug,
-      location,
-      featured_image_url,
-      max_guests,
-      bedrooms,
-      bathrooms,
-      price_per_night,
-      price_type,
-      is_extraordinary,
-      is_featured,
-      display_order,
-      property_images (
-        image_url,
-        order_index
-      )
-    `)
-    .eq('status', 'Published')
-    .eq('hidden', false)
-    .order('display_order', { ascending: true, nullsFirst: false })
-    .order('created_at', { ascending: false })
-
-  if (error) {
-    console.error('Error fetching properties for home:', error)
-    return []
-  }
-
-  return data || []
+  return fetchPropertiesForHome()
 }
 
-/**
- * Fetch extraordinary properties for home page
- */
 export async function getExtraordinaryProperties() {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('properties')
-    .select(`
-      id,
-      title,
-      slug,
-      location,
-      featured_image_url,
-      max_guests,
-      bedrooms,
-      bathrooms,
-      price_per_night,
-      price_type,
-      is_extraordinary,
-      is_featured,
-      display_order,
-      property_images (
-        image_url,
-        order_index
-      )
-    `)
-    .eq('status', 'Published')
-    .eq('hidden', false)
-    .eq('is_extraordinary', true)
-    .order('display_order', { ascending: true, nullsFirst: false })
-    .order('created_at', { ascending: false })
-
-  if (error) {
-    console.error('Error fetching extraordinary properties:', error)
-    return []
-  }
-
-  return data || []
+  return fetchExtraordinaryProperties()
 }
 
-/**
- * Fetch a single property by slug with full details
- */
-export async function getPropertyBySlug(slug: string): Promise<Property | null> {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('properties')
-    .select(`
-      *,
-      image_category_config,
-      property_images (*),
-      property_amenities (
-        amenity_id,
-        amenities (*)
-      )
-    `)
-    .eq('slug', slug)
-    .eq('status', 'Published')
-    .single()
-
-  if (error) {
-    console.error('Error fetching property by slug:', error)
-    return null
-  }
-
-  return data
+export async function getPropertyBySlug(slug: string) {
+  return fetchPropertyBySlug(slug)
 }
 
-/**
- * Fetch featured/related properties
- */
-export async function getFeaturedProperties(limit = 3): Promise<Property[]> {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('properties')
-    .select(`
-      *,
-      property_images (*),
-      property_amenities (
-        amenity_id,
-        amenities (*)
-      )
-    `)
-    .eq('status', 'Published')
-    .eq('hidden', false)
-    .order('display_order', { ascending: true, nullsFirst: false })
-    .order('created_at', { ascending: false })
-    .limit(limit)
-
-  if (error) {
-    console.error('Error fetching featured properties:', error)
-    return []
-  }
-
-  return data || []
+export async function getFeaturedProperties(limit = 3) {
+  return fetchFeaturedProperties(limit)
 }
 
 // ============================================
 // EXPERIENCE QUERIES
 // ============================================
 
-/**
- * Fetch all published experiences
- */
-export async function getAllExperiences(): Promise<Experience[]> {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('experiences')
-    .select(`
-      *,
-      experience_images (*)
-    `)
-    .eq('status', 'Published')
-    .order('created_at', { ascending: false })
-
-  if (error) {
-    console.error('Error fetching experiences:', error)
-    return []
-  }
-
-  return data || []
+export async function getAllExperiences() {
+  return fetchAllExperiences()
 }
 
-/**
- * Fetch a single experience by slug
- */
-export async function getExperienceBySlug(slug: string): Promise<Experience | null> {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('experiences')
-    .select(`
-      *,
-      experience_images (*)
-    `)
-    .eq('slug', slug)
-    .eq('status', 'Published')
-    .single()
-
-  if (error) {
-    console.error('Error fetching experience by slug:', error)
-    return null
-  }
-
-  return data
+export async function getExperienceBySlug(slug: string) {
+  return fetchExperienceBySlug(slug)
 }
 
-/**
- * Fetch featured experiences
- */
-export async function getFeaturedExperiences(limit = 3): Promise<Experience[]> {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('experiences')
-    .select(`
-      *,
-      experience_images (*)
-    `)
-    .eq('status', 'Published')
-    .order('display_order', { ascending: true })
-    .limit(limit)
-
-  if (error) {
-    console.error('Error fetching featured experiences:', error)
-    return []
-  }
-
-  return data || []
+export async function getFeaturedExperiences(limit = 3) {
+  return fetchFeaturedExperiences(limit)
 }
 
 // ============================================
 // BLOG QUERIES
 // ============================================
 
-/**
- * Fetch all published blog posts
- */
-export async function getAllBlogPosts(): Promise<BlogPost[]> {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('blog_posts')
-    .select('*')
-    .eq('status', 'Published')
-    .order('publish_date', { ascending: false })
-    .order('created_at', { ascending: false })
-
-  if (error) {
-    console.error('Error fetching blog posts:', error)
-    return []
-  }
-
-  return data || []
+export async function getAllBlogPosts() {
+  return fetchAllBlogPosts()
 }
 
-/**
- * Fetch a single blog post by slug
- */
-export async function getBlogPostBySlug(slug: string): Promise<BlogPost | null> {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('blog_posts')
-    .select('*')
-    .eq('slug', slug)
-    .eq('status', 'Published')
-    .single()
-
-  if (error) {
-    console.error('Error fetching blog post by slug:', error)
-    return null
-  }
-
-  return data
+export async function getBlogPostBySlug(slug: string) {
+  return fetchBlogPostBySlug(slug)
 }
 
-/**
- * Fetch featured blog posts
- */
-export async function getFeaturedBlogPosts(limit = 3): Promise<BlogPost[]> {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('blog_posts')
-    .select('*')
-    .eq('status', 'Published')
-    .order('published_at', { ascending: false })
-    .limit(limit)
-
-  if (error) {
-    console.error('Error fetching featured blog posts:', error)
-    return []
-  }
-
-  return data || []
+export async function getFeaturedBlogPosts(limit = 3) {
+  return fetchFeaturedBlogPosts(limit)
 }
 
 // ============================================
@@ -327,39 +96,18 @@ export interface SEOSetting {
  * Fetch SEO settings by entity type and ID
  */
 export async function getSEOByEntity(entityType: string, entityId: string): Promise<SEOSetting | null> {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('seo_settings')
-    .select('*')
-    .eq('entity_type', entityType)
-    .eq('entity_id', entityId)
-    .single()
-
-  if (error) {
-    // SEO settings might not exist for all entities, this is okay
-    return null
-  }
-
-  return data
+  const rows = await getAllSeoSettings()
+  const match = rows.find((row) => row.entity_type === entityType && row.entity_id === entityId)
+  return (match as SEOSetting | undefined) ?? null
 }
 
 /**
  * Fetch SEO settings by page path
  */
 export async function getSEOByPath(path: string): Promise<SEOSetting | null> {
-  const supabase = createServerClient()
-  const { data, error } = await supabase
-    .from('seo_settings')
-    .select('*')
-    .eq('page_path', path)
-    .single()
-
-  if (error) {
-    // SEO settings might not exist for all pages, this is okay
-    return null
-  }
-
-  return data
+  const rows = await getAllSeoSettings()
+  const match = rows.find((row) => row.page_path === path)
+  return (match as SEOSetting | undefined) ?? null
 }
 
 // ============================================

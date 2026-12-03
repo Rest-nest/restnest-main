@@ -141,7 +141,13 @@ export function validateEventPayload(body: unknown): ValidationResult {
     }
   }
 
-  const consent = isRecord(body.consent) ? sanitizeProperties(body.consent) : {}
+  const rawConsent = isRecord(body.consent) ? body.consent : {}
+  const consent: Record<string, unknown> = sanitizeProperties(rawConsent)
+  // Consent control fields are not free-form properties: the PII filter would
+  // drop the ISO-like policy version because it resembles a phone number.
+  if (typeof rawConsent.analytics === 'boolean') consent.analytics = rawConsent.analytics
+  const policyVersion = cleanString(rawConsent.policyVersion, 40)
+  if (policyVersion) consent.policyVersion = policyVersion
   if (consent.analytics === false) {
     return { ok: true, value: {
       eventName: eventName as FirstPartyEventName,

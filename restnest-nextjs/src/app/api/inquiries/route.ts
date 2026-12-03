@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient } from '@/lib/supabase-server'
+import { apiPost } from '@/lib/restnest-api'
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
-    const supabase = createServerClient()
 
     if (!body.name || !body.email || !body.type) {
       return NextResponse.json(
@@ -34,24 +33,11 @@ export async function POST(request: NextRequest) {
       status: body.status || 'new',
     }
 
-    const { data, error } = await supabase
-      .from('inquiries')
-      .insert(inquiryPayload)
-      .select('id')
-      .single()
-
-    if (error) {
-      console.error('Error saving inquiry:', error)
-      return NextResponse.json(
-        {
-          error: 'Failed to save inquiry',
-          details: error.message,
-        },
-        { status: 500 }
-      )
+    const data = await apiPost<{ success?: boolean; inquiryId?: string }>('/api/inquiries', inquiryPayload)
+    if (!data.inquiryId) {
+      return NextResponse.json({ error: 'Failed to save inquiry' }, { status: 500 })
     }
-
-    return NextResponse.json({ success: true, inquiryId: data.id })
+    return NextResponse.json({ success: true, inquiryId: data.inquiryId })
   } catch (error) {
     console.error('Error submitting inquiry:', error)
     return NextResponse.json(
