@@ -121,3 +121,23 @@ Open gaps before cutover:
   Laravel/Livewire app ("WebKit by ClubeMkt") and the `clubemkt.digital` zone is not accessible from the
   RestNest Cloudflare account (only `restnest.ca` is). A staging hostname must be chosen and its Cloudflare
   origin pointed at the VPS (or a new subdomain under `restnest.ca` created). No DNS change was made.
+
+## Admin user management + password reset (2026-12-03)
+
+Supabase password hashes are not exportable, so `user_credentials` started empty. A D1-backed reset flow now
+closes that gap (migration `0006_password_reset.sql`, worker `restnest-staging-api` version deployed):
+
+- `GET/POST /admin/users`, `PATCH/DELETE /admin/users/:id` — super-admin user management (replaces the old
+  Supabase RPCs `list_admin_users` / `admin_create_user` / `admin_update_user` / `admin_delete_user`).
+  PATCH with a `password` sets the PBKDF2 hash directly and revokes the user's sessions.
+- `POST /admin/users/:id/reset-password` — issues a one-time, 1-hour reset token; returns the link and emails
+  it when Resend/Mailgun is configured (`RESET_FROM_EMAIL` / `GUEST_PORTAL_FROM_EMAIL`).
+- `POST /auth/request-reset` (generic, no account enumeration) and `POST /auth/reset-password` — self-service.
+- SPA: Users page has a key icon to generate a reset link (with copy) and shows a `no password` badge; public
+  `/reset-password?token=` page sets a new password; login screen has a Forgot password link.
+
+Verified end to end against the Worker: login -> issue token -> reset -> re-login 200, old password rejected,
+token reuse rejected; and the UI reset page completed successfully via headless browser.
+
+Remaining: real users still need a reset link generated once (or a password set) by a super admin; email
+delivery requires a provider key to be set as a Worker secret.
