@@ -13,6 +13,8 @@
 // These will be replaced one-for-one as the migration progresses.
 // Importing code should eventually import from '@/lib/d1-client' instead.
 
+import type { PropertyLocation } from './db-types';
+
 // Re-export types temporarily so imports don't break
 export type {
   Property,
@@ -29,11 +31,48 @@ export type {
   OwnerDocument,
   OwnerProperty,
   Guest,
+  Booking,
   GuestInterest,
   Activity,
   PropertyLocation,
   SleepRoom
-} from './d1-client';
+} from './db-types';
+
+// Helper function to get location details from a property location field
+export function getLocationDetails(location: string | PropertyLocation | any | null | undefined): { name: string; latitude?: number | null; longitude?: number | null } {
+  if (!location) {
+    return { name: '', latitude: null, longitude: null };
+  }
+
+  // If it's already an object (JSON parsed by the D1 helper)
+  if (typeof location === 'object' && location !== null) {
+    return {
+      name: location.name || '',
+      latitude: location.latitude,
+      longitude: location.longitude
+    };
+  }
+
+  // If it's a string, try to parse as JSON first
+  if (typeof location === 'string') {
+    try {
+      const parsed = JSON.parse(location);
+      if (parsed && typeof parsed === 'object' && parsed.name) {
+        return {
+          name: parsed.name,
+          latitude: parsed.latitude || null,
+          longitude: parsed.longitude || null
+        };
+      }
+    } catch {
+      // Not JSON, treat as legacy string format (just the location name)
+    }
+    // Legacy string format - just the location name
+    return { name: location, latitude: null, longitude: null };
+  }
+
+  return { name: '', latitude: null, longitude: null };
+}
 
 // ============================================
 // Temporary: Keep supabase client for reference
@@ -121,5 +160,3 @@ export const isSupabaseMigrationComplete = (): boolean => {
 
 // Export both the old supabase client AND the new d1-client
 // Importing code can gradually switch over export { supabase, d1 } from './supabase';
-
-export { supabase, supConfigured };

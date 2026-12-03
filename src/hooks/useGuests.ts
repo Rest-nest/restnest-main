@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase, type Guest, isSupabaseMigrationComplete } from '@/lib/supabase';
 import {
   createAdminRow,
@@ -44,12 +44,11 @@ export function useGuests() {
       let user: any = null;
 
       if (isSupabaseMigrationComplete()) {
-        const { data: { user: supaUser } } = await supabase.auth.getUser();
+        const { data: { user: supaUser } } = await supabase!.auth.getUser();
         user = supaUser;
       } else {
-        const { data: adminData } = await fetch('/api/admin/session', {
-          credentials: 'include',
-        });
+        const res = await fetch('/api/admin/session', { credentials: 'include' });
+        const adminData = await res.json();
         user = adminData.user;
       }
 

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase, type Booking, isSupabaseMigrationComplete } from '@/lib/supabase';
 import {
   createAdminRow,
@@ -27,7 +27,7 @@ function cleanValues(values: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
 }
 
-export function useBookings() {
+export function useBookings(refreshWhileVisible = false) {
   const [bookings, setBookings] = useState<BookingWithDetails[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -47,12 +47,13 @@ export function useBookings() {
       let user: any = null;
 
       if (isSupabaseMigrationComplete()) {
-        const { data: { user: supaUser } } = await supabase.auth.getUser();
+        const { data: { user: supaUser } } = await supabase!.auth.getUser();
         user = supaUser;
       } else {
-        const { data: adminData } = await fetch('/api/admin/session', {
+        const sessionRes = await fetch('/api/admin/session', {
           credentials: 'include',
         });
+        const adminData = await sessionRes.json();
         user = adminData.user;
       }
 

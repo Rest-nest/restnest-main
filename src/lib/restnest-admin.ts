@@ -3,7 +3,14 @@
 // Opt in with VITE_RESTNEST_API_ORIGIN. When it is unset the admin app keeps
 // using Supabase, so the existing deployment is unaffected.
 
-const API_ORIGIN = (import.meta.env.VITE_RESTNEST_API_ORIGIN || 'https://restnest-staging-api.restnest.workers.dev' as string).replace(/\/$/, '');
+// Default to the page's own origin so the admin talks to the Worker through the
+// same-origin nginx proxy (first-party cookies, no CORS). Override with
+// VITE_RESTNEST_API_ORIGIN to point at a Worker host directly.
+const DEFAULT_API_ORIGIN =
+  typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : 'https://restnest-staging-api.restnest.workers.dev';
+const API_ORIGIN = (import.meta.env.VITE_RESTNEST_API_ORIGIN || DEFAULT_API_ORIGIN as string).replace(/\/$/, '');
 
 export function restnestAdminEnabled(): boolean {
   return Boolean(API_ORIGIN);

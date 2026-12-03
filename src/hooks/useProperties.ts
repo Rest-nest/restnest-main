@@ -33,9 +33,8 @@ export function useProperties() {
         user = supaUser;
       } else {
           // D1/PBKDF2 mode: verify session via Worker API
-        const { data: adminData } = await fetch('/api/admin/session', {
-          credentials: 'include',
-        });
+        const res = await fetch('/api/admin/session', { credentials: 'include' });
+        const adminData = await res.json();
         user = adminData.user;
       }
 
@@ -115,9 +114,8 @@ export function useProperty(id: string) {
         const { data: { user: supaUser } } = await supabase.auth.getUser();
         user = supaUser;
       } else {
-        const { data: adminData } = await fetch('/api/admin/session', {
-          credentials: 'include',
-        });
+        const res = await fetch('/api/admin/session', { credentials: 'include' });
+        const adminData = await res.json();
         user = adminData.user;
       }
 

@@ -1,4 +1,4 @@
-import { supabase, supabaseConfigured } from './supabase';
+import { supabase, supConfigured } from './supabase';
 import {
   restnestAdminEnabled,
   workerLogin,
@@ -40,7 +40,7 @@ export async function getAdminUser(): Promise<AdminSessionUser | null> {
     const user = await workerMe();
     return user ? fromWorker(user) : null;
   }
-  if (!supabaseConfigured) return null;
+  if (!supConfigured) return null;
   const { data } = await supabase.auth.getUser();
   return data.user ? { id: data.user.id, email: data.user.email ?? null } : null;
 }
@@ -81,7 +81,7 @@ export function onAdminAuthChange(callback: (user: AdminSessionUser | null) => v
       if (typeof window !== 'undefined') window.removeEventListener(AUTH_EVENT, handler);
     };
   }
-  if (!supabaseConfigured) return () => undefined;
+  if (!supConfigured) return () => undefined;
   const { data } = supabase.auth.onAuthStateChange((_event, session) => {
     callback(session?.user ? { id: session.user.id, email: session.user.email ?? null } : null);
   });
@@ -90,7 +90,7 @@ export function onAdminAuthChange(callback: (user: AdminSessionUser | null) => v
 
 export async function getAdminRole(user: AdminSessionUser): Promise<'admin' | 'super_admin'> {
   if (adminAuthMode() === 'worker') return user.is_admin ? 'super_admin' : 'admin';
-  if (!supabaseConfigured) return 'super_admin';
+  if (!supConfigured) return 'super_admin';
   const { data } = await supabase
     .from('admin_user_roles')
     .select('role')

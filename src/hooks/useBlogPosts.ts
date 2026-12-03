@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase, type BlogPost, isSupabaseMigrationComplete } from '@/lib/supabase';
 import {
   createAdminRow,
@@ -36,12 +36,13 @@ export function useBlogPosts() {
       let user: any = null;
 
       if (isSupabaseMigrationComplete()) {
-        const { data: { user: supaUser } } = await supabase.auth.getUser();
+        const { data: { user: supaUser } } = await supabase!.auth.getUser();
         user = supaUser;
       } else {
-        const { data: adminData } = await fetch('/api/admin/session', {
+        const sessionRes = await fetch('/api/admin/session', {
           credentials: 'include',
         });
+        const adminData = await sessionRes.json();
         user = adminData.user;
       }
 
@@ -168,6 +169,7 @@ export function useBlogPosts() {
 
   return {
     posts,
+    blogPosts: posts,
     loading,
     error,
     refetch: fetchBlogPosts,

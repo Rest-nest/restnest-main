@@ -159,7 +159,7 @@ export function useAccountingStore() {
           googleDriveLink: i.google_drive_link,
           lastSyncedToDrive: i.last_synced_to_drive,
           groupId: i.group_id ?? undefined,
-        });
+        }));
 
         setStore({
           owners: mappedOwners,
@@ -242,7 +242,7 @@ export function useAccountingStore() {
           googleDriveLink: i.google_drive_link,
           lastSyncedToDrive: i.last_synced_to_drive,
           groupId: i.group_id ?? undefined,
-        });
+        }));
 
         setStore({
           owners: mappedOwners,
@@ -551,9 +551,6 @@ export function useAccountingStore() {
 // ---------------------------------------------------------------------------
 // Migration helpers & types
 // ---------------------------------------------------------------------------
-
-/** Simple spread-compatible object type. */
-type AnyObject = Record<string, any>;
 
 /** LEDGER_INVOICE_FIELDS — triggers expense reconciliation when these fields change. */
 const LEDGER_INVOICE_FIELDS: (keyof InvoiceItem)[] = [

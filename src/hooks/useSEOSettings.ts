@@ -35,9 +35,8 @@ export function useSEOSettings() {
         const { data: { user: supaUser } } = await supabase.auth.getUser();
         user = supaUser;
       } else {
-        const { data: adminData } = await fetch('/api/admin/session', {
-          credentials: 'include',
-        });
+        const res = await fetch('/api/admin/session', { credentials: 'include' });
+        const adminData = await res.json();
         user = adminData.user;
       }
 

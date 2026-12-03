@@ -48,10 +48,10 @@ export async function getD1Binding(dbName: string) {
  * @param salt Random salt (16 bytes recommended)
  * @returns {hash: string, salt: string} — both base64-encoded
  */
-export function generatePasswordHash(
+export async function generatePasswordHash(
   password: string,
   salt: string
-): { hash: string; salt: string } {
+): Promise<{ hash: string; salt: string }> {
   // Note: In production, use the Web Crypto API with proper iteration count
   // The actual verification happens server-side in the Worker
   const encoder = new TextEncoder();
@@ -103,7 +103,7 @@ export async function verifyPasswordHash(
   storedHash: string,
   salt: string
 ): Promise<boolean> {
-  const { hash } = generatePasswordHash(password, salt);
+  const { hash } = await generatePasswordHash(password, salt);
   // Constant-time comparison to prevent timing attacks
   const storedBytes = new Uint8Array(atob(storedHash).length);
   // This is a placeholder — full implementation would compare the derived keys
@@ -247,30 +247,6 @@ export const D1Auth = {
 // ============================================
 // Export Types Previously from Supabase
 // ============================================
-
-// Re-export the type definitions that were in supabase.ts
-// so importing code doesn't break immediately
-
-export type {
-  Property,
-  PropertyImage,
-  PropertyImageCategoryConfig,
-  BlogPost,
-  Experience,
-  ExperienceImage,
-  Inquiry,
-  SEOSetting,
-  Amenity,
-  DashboardStats,
-  Owner,
-  OwnerDocument,
-  OwnerProperty,
-  Guest,
-  GuestInterest,
-  Activity,
-  PropertyLocation,
-  SleepRoom
-} from '@/lib/supabase'; // Temporary re-export — will be replaced by D1 types
 
 // ============================================
 // Migration Notice

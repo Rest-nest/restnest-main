@@ -6,7 +6,7 @@ import { Header } from '@/components/admin/Header';
 import { Footer } from '@/components/admin/Footer';
 import { Toaster } from '@/components/ui/toaster';
 import { LoginPage } from '@/components/auth/LoginPage';
-import { supabase } from '@/lib/supabase';
+import { getAdminUser, onAdminAuthChange, getAdminRole } from '@/lib/admin-auth';
 
 const AnalyticsManager = lazy(() => import('@/components/admin/AnalyticsManager').then((module) => ({ default: module.AnalyticsManager })));
 const PropertiesManager = lazy(() => import('@/components/admin/PropertiesManager').then((module) => ({ default: module.PropertiesManager })));
@@ -34,18 +34,27 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      setLoading(false);
+    let cancelled = false;
+    getAdminUser()
+      .then((adminUser) => {
+        if (cancelled) return;
+        setUser(adminUser);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setUser(null);
+        setLoading(false);
+      });
+
+    const unsubscribe = onAdminAuthChange((adminUser) => {
+      if (!cancelled) setUser(adminUser);
     });
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-    });
-
-    return () => subscription.unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -54,15 +63,12 @@ function App() {
       return;
     }
     let cancelled = false;
-    supabase
-      .from('admin_user_roles')
-      .select('role')
-      .eq('user_id', user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (cancelled) return;
-        // No row (or table not migrated yet) means super admin.
-        setRole(data?.role === 'admin' ? 'admin' : 'super_admin');
+    getAdminRole(user)
+      .then((resolvedRole) => {
+        if (!cancelled) setRole(resolvedRole);
+      })
+      .catch(() => {
+        if (!cancelled) setRole('super_admin');
       });
     return () => {
       cancelled = true;

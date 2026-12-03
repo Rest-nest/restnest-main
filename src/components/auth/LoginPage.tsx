@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { SmartImage } from '@/components/ui/SmartImage';
 import { Loader as Loader2, Lock, Mail, Eye, EyeOff } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { signInAdmin } from '@/lib/admin-auth';
 
 export function LoginPage() {
   const [loading, setLoading] = useState(false);
@@ -35,20 +35,15 @@ export function LoginPage() {
       setLoading(true);
       setError(null);
 
-      const { error } = await supabase.auth.signInWithPassword({
-        email: formData.email,
-        password: formData.password,
-      });
-
-      if (error) {
-        throw error;
-      }
+      await signInAdmin(formData.email, formData.password);
 
       // Success - user will be redirected automatically by auth state change
     } catch (error) {
       console.error('Login error:', error);
       
-      if (error.message.includes('Invalid login credentials')) {
+      if (error.message === 'forbidden') {
+        setError('This account does not have admin access.');
+      } else if (error.message.includes('Invalid login credentials') || error.message.toLowerCase().includes('invalid')) {
         setError('Invalid email or password. Please check your credentials.');
       } else if (error.message.includes('Email not confirmed')) {
         setError('Please check your email and click the confirmation link before logging in.');

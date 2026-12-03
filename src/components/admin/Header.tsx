@@ -3,7 +3,9 @@ import { Menu, Search, User, FileText, Building, MapPin, LogOut } from 'lucide-r
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Input } from '@/components/ui/input';
-import { supabase, getLocationDetails } from '@/lib/supabase';
+import { getLocationDetails } from '@/lib/supabase';
+import { getAdminUser, onAdminAuthChange, signOutAdmin } from '@/lib/admin-auth';
+import { fetchAdminRows } from '@/lib/restnest-admin';
 import { useToast } from '@/hooks/use-toast';
 
 interface HeaderProps {
@@ -28,18 +30,15 @@ export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
   const deferredSearchQuery = useDeferredValue(searchQuery.trim());
 
   React.useEffect(() => {
-    const getUser = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      setUser(user);
-    };
-
-    void getUser();
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user || null);
+    let cancelled = false;
+    void getAdminUser().then((adminUser) => {
+      if (!cancelled) setUser(adminUser);
     });
-
-    return () => subscription.unsubscribe();
+    const unsubscribe = onAdminAuthChange((adminUser) => setUser(adminUser));
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, []);
 
   React.useEffect(() => {
@@ -56,28 +55,19 @@ export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
         setSearchLoading(true);
 
         const [propertiesResult, blogPostsResult, experiencesResult] = await Promise.all([
-          supabase.from('properties').select('id, title, location'),
-          supabase.from('blog_posts').select('id, title, excerpt'),
-          supabase.from('experiences').select('id, title, location'),
+          fetchAdminRows<{ id: string; title: string; location?: any }>('properties', { limit: 500 }),
+          fetchAdminRows<{ id: string; title: string; excerpt?: string }>('blog_posts', { limit: 500 }),
+          fetchAdminRows<{ id: string; title: string; location?: string }>('experiences', { limit: 500 }),
         ]);
 
         if (!isActive) {
           return;
         }
 
-        const firstError =
-          propertiesResult.error ||
-          blogPostsResult.error ||
-          experiencesResult.error;
-
-        if (firstError) {
-          throw firstError;
-        }
-
         const query = deferredSearchQuery.toLowerCase();
         const results: SearchResult[] = [];
 
-        (propertiesResult.data ?? []).forEach((property) => {
+        (propertiesResult.rows ?? []).forEach((property) => {
           const locationName = getLocationDetails(property.location).name;
           if (
             property.title.toLowerCase().includes(query) ||
@@ -92,7 +82,7 @@ export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
           }
         });
 
-        (blogPostsResult.data ?? []).forEach((post) => {
+        (blogPostsResult.rows ?? []).forEach((post) => {
           if (
             post.title.toLowerCase().includes(query) ||
             post.excerpt?.toLowerCase().includes(query)
@@ -106,7 +96,7 @@ export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
           }
         });
 
-        (experiencesResult.data ?? []).forEach((experience) => {
+        (experiencesResult.rows ?? []).forEach((experience) => {
           if (
             experience.title.toLowerCase().includes(query) ||
             experience.location?.toLowerCase().includes(query)
@@ -148,7 +138,7 @@ export function Header({ setSidebarOpen, setActiveSection }: HeaderProps) {
 
   const handleLogout = async () => {
     try {
-      await supabase.auth.signOut();
+      await signOutAdmin();
       toast({
         title: 'Logged out successfully',
         description: 'You have been logged out of your account.',
