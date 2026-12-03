@@ -115,8 +115,8 @@ export default function RootLayout({
         <meta name="msapplication-TileColor" content="#C9A14A" />
 
         {/* Preconnects */}
-        <link rel="preconnect" href="https://supabase.restnest.ca" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://supabase.restnest.ca" />
+        <link rel="preconnect" href="https://restnest-staging-api.restnest.workers.dev" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://restnest-staging-api.restnest.workers.dev" />
         <link rel="preconnect" href="https://images.unsplash.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://images.unsplash.com" />
 
