@@ -1,6 +1,22 @@
 # Hostaway checkout: staging flow and live boundary
 
-The accepted architecture keeps checkout in RestNest and collection in Hostaway through its connected Stripe account. RestNest must not charge Stripe directly or manufacture offline charges to imitate online payment.
+The live checkout supports two collection modes. The original flow collects through Hostaway. Option A collects through RestNest's Stripe account and records the captured payment in Hostaway. The direct collection setting selects Option A.
+
+## Option A production setup
+
+1. Apply `supabase/migrations/20261203000000_restnest_direct_card_payments.sql` to the guest portal database after the Hostaway handoff migrations.
+2. Grant the site's live restricted Stripe key write access to Payment Intents and Customer Sessions and the existing Customers and Payment Methods access. Confirm that the site's publishable key belongs to this same Stripe account.
+3. In Stripe Live Workbench, configure `https://restnest.ca/api/checkout/stripe/direct-webhook` for `payment_intent.succeeded`, `payment_intent.canceled`, `refund.created`, and `refund.updated`. Save its signing secret as `STRIPE_DIRECT_WEBHOOK_SECRET` in the site's environment. The staging webhook remains separate.
+4. Verify that the Hostaway Direct listings released to Option A have no Hostaway online auto-charge rule that will collect money on bookings charged by RestNest. Review channel and listing assignments in Hostaway. Existing reservations with an open Hostaway charge retain their Hostaway payment path.
+5. Set `RESTNEST_DIRECT_CARD_ENABLED=true` alongside the existing production checkout settings. Restart the site and verify a one-payment stay, a deposit and portal balance payment, a declined card, and a full or partial refund on a controlled reservation. Compare the Stripe transaction and Hostaway ledger for every operation.
+
+The first purchase uses the existing server-side Hostaway quote and price components. Stripe authorizes the card and RestNest verifies the latest price before capture. A durable attempt links the captured payment to a Hostaway Direct inquiry, records the external receipt, and confirms the inquiry. For split payments, the outstanding balance and due date are available in the Guest Portal. The guest pays the balance from **Finalize payment**. Option A does not schedule automatic Stripe capture of the second installment. Existing direct reservations with awaiting, paused, failed, or unrecognized Hostaway charges use Hostaway or staff reconciliation before RestNest collects.
+
+Issue refunds from the original Stripe payment. The signed Stripe event records each successful refund against its corresponding external Hostaway receipt. A guest portal invoice and the Admin Dashboard read Hostaway's resulting balance and status through the existing integration.
+
+If payment was captured and the booking or receipt did not settle, inspect `restnest_direct_card_payments` by Stripe PaymentIntent or checkout ID. Stripe events and the guest's status check can resume reconciliation. Search Hostaway for a reservation with source `rn-card-<checkout-id>`, or for a charge titled `RestNest Stripe <checkout-id>`. A started Hostaway write with no verifiable result requires staff review before any new write. If availability prevented a booking and no reservation exists, refund the original Stripe payment. The reservations team must reconcile any successful Stripe refund whose Hostaway receipt is unresolved. Leave the webhook enabled during rollback so outstanding payments and refunds can reconcile.
+
+References: [Stripe manual capture](https://docs.stripe.com/payments/place-a-hold-on-a-payment-method), [Hostaway external charges](https://api.hostaway.com/documentation#create-offline-charge), [Hostaway external refunds](https://api.hostaway.com/documentation#refund-offline-charge).
 
 ## Current implementation
 

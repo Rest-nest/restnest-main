@@ -13,10 +13,10 @@ import { settleTransferCredit } from './hostaway-transfer-rewards'
 const digest = (input: string) => createHmac('sha256', process.env.HOSTAWAY_CHECKOUT_IDEMPOTENCY_SECRET!).update(input).digest('hex')
 const table = () => guestPortalStore().from('hostaway_checkout_handoffs')
 const stripe = () => new Stripe(process.env.STRIPE_SECRET_KEY!)
-const sessionToken = (attemptId: string) => digest(`access:${attemptId}`)
-type Review = { quote: Quote; listingId: number; dueCents: number; balanceDate: string | null }
+export const sessionToken = (attemptId: string) => digest(`access:${attemptId}`)
+export type Review = { quote: Quote; listingId: number; dueCents: number; balanceDate: string | null }
 
-function validateToken(body: Record<string, unknown>) {
+export function validateToken(body: Record<string, unknown>) {
   const { attemptId, token } = body
   if (typeof attemptId !== 'string' || !/^[a-f0-9-]{36}$/.test(attemptId)
     || typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)
@@ -26,11 +26,14 @@ function validateToken(body: Record<string, unknown>) {
   return attemptId
 }
 
-const reviewHash = (review: Review, guest: GuestContact) => digest(JSON.stringify({
+export const reviewHash = (review: Review, guest: GuestContact) => digest(JSON.stringify({
   propertyId: review.quote.propertyId, listingId: review.listingId, checkIn: review.quote.checkIn, checkOut: review.quote.checkOut,
   guests: review.quote.guests, addOns: [...(review.quote.selectedAddOns ?? [])].sort((a, b) => a.id - b.id),
   total: review.quote.totalCents, due: review.dueCents, balanceDate: review.balanceDate, guest,
 }))
+
+export const checkoutFingerprint = (review: Review, guest: GuestContact) =>
+  digest(JSON.stringify(['reservation', review.listingId, review.quote.checkIn, review.quote.checkOut, guest.email]))
 
 export async function prepareHostawayCard(review: Review, guest: GuestContact, verifiedEmail: string | null, origin: string) {
   const publishableKey = process.env.STRIPE_PUBLISHABLE_KEY
@@ -113,7 +116,7 @@ async function createHostawayAttempt(body: Record<string, unknown>, attemptId: s
   financeField: unknown, method: { card: string } | { transferEmail: string; points: number }) {
   if (!Array.isArray(financeField) || !financeField.length) throw new CheckoutError('Hostaway did not return booking price details.', 409)
   const isTransfer = 'transferEmail' in method
-  const fingerprint = digest(JSON.stringify(['reservation', review.listingId, review.quote.checkIn, review.quote.checkOut, guest.email]))
+  const fingerprint = checkoutFingerprint(review, guest)
   const { error: claimError } = isTransfer && method.points > 0
     ? await guestPortalStore().rpc('claim_hostaway_transfer_credit', {
       p_fingerprint: fingerprint, p_attempt_id: attemptId, p_listing_id: review.listingId,

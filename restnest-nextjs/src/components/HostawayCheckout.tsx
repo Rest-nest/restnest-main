@@ -1,8 +1,9 @@
 'use client'
 
-import { useMemo, useRef, useState, type FormEvent } from 'react'
-import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js'
+import { useMemo, useState } from 'react'
+import { Elements } from '@stripe/react-stripe-js'
 import { loadStripe } from '@stripe/stripe-js'
+import CheckoutCardForm from './CheckoutCardForm'
 import { hostawayDraftKey, hostawayRecoveryKey, requestHostawayCheckout, type HostawayCheckoutAccess, type Stay } from '@/lib/checkout/hostaway-browser'
 import type { Quote } from '@/lib/checkout/domain'
 import { dueNowCents } from '@/lib/checkout/payment-schedule'
@@ -20,45 +21,6 @@ const money = new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD
 const date = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 const displayDate = (day: string) => date.format(new Date(`${day}T00:00:00Z`))
 const button = 'min-h-12 bg-gold px-5 py-3 text-sm font-semibold text-white hover:bg-gold/90 disabled:opacity-50'
-
-function CardForm({ due, onVerified }: { due: string; onVerified: (setupIntentId: string) => Promise<void> }) {
-  const stripe = useStripe()
-  const elements = useElements()
-  const running = useRef(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!stripe || !elements || running.current) return
-    running.current = true
-    setBusy(true)
-    setError('')
-    try {
-      const result = await stripe.confirmSetup({
-        elements, redirect: 'if_required', confirmParams: { return_url: window.location.origin + window.location.pathname + window.location.search },
-      })
-      if (result.error || result.setupIntent?.status !== 'succeeded') {
-        throw new Error(result.error?.message || 'The card could not be verified.')
-      }
-      await onVerified(result.setupIntent.id)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Checkout is temporarily unavailable.')
-    } finally {
-      running.current = false
-      setBusy(false)
-    }
-  }
-
-  return <form onSubmit={submit} className="space-y-4">
-    <PaymentElement />
-    <p className="text-sm text-dark/70">By continuing, you authorize the payment of {due} and any remaining balance on the date shown.</p>
-    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    <button type="submit" disabled={!stripe || !elements || busy} className={button}>
-      {busy ? 'Submitting booking…' : `Confirm booking · ${due}`}
-    </button>
-  </form>
-}
 
 export default function HostawayCheckout({ propertyPath, checkout, recovery, onBack, onPaymentStep }: {
   propertyPath: string
@@ -129,7 +91,7 @@ export default function HostawayCheckout({ propertyPath, checkout, recovery, onB
 
   async function submitBooking(setupIntentId: string) {
     if (!setup || !accepted) return
-    const access = { attemptId: setup.attemptId, token: setup.token }
+    const access = { attemptId: setup.attemptId, token: setup.token, direct: setup.direct }
     setPosted(access)
     try { window.sessionStorage.setItem(hostawayRecoveryKey(propertyPath), JSON.stringify(access)) } catch { /* Current tab can still check status. */ }
     setBusy(true)
@@ -235,7 +197,7 @@ export default function HostawayCheckout({ propertyPath, checkout, recovery, onB
         {stripePromise && setup ? <Elements stripe={stripePromise} options={{
           clientSecret: setup.clientSecret, customerSessionClientSecret: setup.customerSessionClientSecret,
         }}>
-          <CardForm due={due} onVerified={submitBooking} />
+          <CheckoutCardForm due={due} direct={setup.direct} onVerified={submitBooking} />
         </Elements> : <>
           {review?.methods?.card && <>
             <button type="button" className={button} disabled={busy} onClick={() => void prepare()}>Continue to card details</button>

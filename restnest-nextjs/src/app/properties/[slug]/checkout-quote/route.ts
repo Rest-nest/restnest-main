@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { hostawayCardSetupOrigin, hostawayEtransferSettings, hostawayReviewOrigin } from '@/lib/checkout/config'
+import { directCardCheckoutOrigin, hostawayCardSetupOrigin, hostawayEtransferSettings, hostawayReviewOrigin } from '@/lib/checkout/config'
+import { captureDirectCard, directCardStatus, ownedDirectPayment, prepareDirectBooking } from '@/lib/checkout/direct-card'
 import { balanceDueDate, CheckoutError, guestContact, selection } from '@/lib/checkout/domain'
 import { requestedAddOns } from '@/lib/checkout/add-ons'
 import { hostawayPricedStay, requireCadHostawayListing } from '@/lib/checkout/hostaway'
@@ -35,12 +36,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (typeof action !== 'string' || !['review', 'setup', 'submit', 'status', 'rewards', 'transfer_setup', 'transfer_submit'].includes(action)) {
       throw new CheckoutError('Invalid checkout action.')
     }
-    const card = hostawayCardSetupOrigin() === origin
+    const directCard = directCardCheckoutOrigin() === origin
+    const card = process.env.RESTNEST_DIRECT_CARD_ENABLED === 'true' ? directCard : hostawayCardSetupOrigin() === origin
     const transfer = hostawayEtransferSettings()
     if ((action === 'setup' || action === 'submit') && !card) throw new CheckoutError('Card checkout is unavailable.', 404)
     const isTransfer = action === 'transfer_setup' || action === 'transfer_submit'
     if ((isTransfer || action === 'rewards') && !transfer) throw new CheckoutError('E-transfer is unavailable.', 404)
-    if (action === 'status' && !card && !transfer) throw new CheckoutError('Checkout is unavailable.', 404)
+    if (action === 'status' && !card && !transfer && body.direct !== true) throw new CheckoutError('Checkout is unavailable.', 404)
     const addOns = body.addOns === undefined ? [] : requestedAddOns(body.addOns)
 
     if (!await allowAttempt(`hostaway-review:${clientIp(request)}`, 30, '15 minutes')) {
@@ -58,7 +60,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const token = request.cookies.get(propertyAccessCookieName(property.id))?.value
       if (!await hasPropertyAccess(property.id, token)) throw new CheckoutError('Property unavailable.', 404)
     }
-    if (action === 'status' || action === 'submit' || action === 'transfer_submit') {
+    const directPayment = body.direct === true && ['status', 'submit'].includes(action) ? await ownedDirectPayment(body) : null
+    if (directPayment) {
+      if (!directPayment.details || directPayment.listing_id !== Number(property.hostaway_listing_id)
+        || directPayment.details.review.quote.propertyId !== property.id) throw new CheckoutError('Payment not found.', 404)
+      if (action === 'status') return NextResponse.json(await directCardStatus(directPayment), { headers })
+      if (!directCard) throw new CheckoutError('Card checkout is unavailable.', 404)
+    } else if (action === 'submit' && directCard) {
+      throw new CheckoutError('The checkout changed. Start a new card payment.', 409)
+    } else if (action === 'status' || action === 'submit' || action === 'transfer_submit') {
       const status = await readHostawayCheckoutStatus(body, Number(property.hostaway_listing_id))
       if (action === 'status' || status.state !== 'not_submitted') return NextResponse.json(status, { headers })
     }
@@ -98,8 +108,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       if (points > 0 && (!Array.isArray(financeField) || financeField.length === 0)) {
         throw new CheckoutError('The provider did not return enough price details to apply a credit.', 409)
       }
-      const result = action === 'setup' ? await prepareHostawayCard(review, guest, (await guestSession(request))?.email ?? null, origin)
-        : action === 'submit' ? await submitHostawayCheckout(body, review, guest, financeField)
+      const result = action === 'setup' ? directCard
+        ? await prepareDirectBooking(review, guest, financeField, (await guestSession(request))?.email ?? null, origin)
+        : await prepareHostawayCard(review, guest, (await guestSession(request))?.email ?? null, origin)
+        : action === 'submit' ? directPayment
+          ? await captureDirectCard(directPayment, { review, guest })
+          : await submitHostawayCheckout(body, review, guest, financeField)
         : action === 'transfer_setup' ? prepareHostawayTransfer()
         : await submitHostawayTransfer(body, review, guest,
           points > 0 ? [...financeField, hostawayCreditComponent(points)] : financeField, transfer!.email, points)

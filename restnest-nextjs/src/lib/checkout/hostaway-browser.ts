@@ -1,4 +1,4 @@
-export type HostawayCheckoutAccess = { attemptId: string; token: string }
+export type HostawayCheckoutAccess = { attemptId: string; token: string; direct?: boolean }
 export type Stay = { checkIn: string; checkOut: string; guests: number; name: string; email: string; phone: string }
 
 export function hostawayCheckoutUrl(slug: string) {

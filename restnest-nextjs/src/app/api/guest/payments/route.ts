@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getGuestCharges, getListingFeeSettings, getVerifiedReservation } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { normalizeFinancials } from '@/lib/checkout/financials'
+import { directCardCheckoutOrigin } from '@/lib/checkout/config'
+import { directBalanceContext } from '@/lib/checkout/direct-card'
+import { hasOpenHostawayCharge } from '@/lib/checkout/hostaway-payment-state'
 import { guestGuideStore } from '@/lib/guest-portal/store'
 import type { Attempt } from '@/lib/checkout/domain'
 
@@ -41,9 +44,12 @@ export async function GET(request: NextRequest) {
     }
     let chargesAvailable = true
     let charges: Array<{ id: number; type: string; title: string; amount: number; currency: string; paymentMethod: string; status: string; date: string | null }> = []
-    const [chargeResult, feeResult] = await Promise.allSettled([
+    const directEnabled = Boolean(directCardCheckoutOrigin()) && /^[1-9]\d{0,11}$/.test(String(reservation.id))
+      && Number(reservation.channelId) === 2000 && reservation.currency === 'CAD'
+    const [chargeResult, feeResult, directResult] = await Promise.allSettled([
       getGuestCharges(String(reservation.id)),
       reservation.listingMapId ? getListingFeeSettings(reservation.listingMapId) : Promise.resolve([]),
+      directEnabled ? directBalanceContext(Number(reservation.id), session.email) : Promise.resolve(null),
     ])
     if (chargeResult.status === 'fulfilled') {
       const records = chargeResult.value
@@ -93,7 +99,8 @@ export async function GET(request: NextRequest) {
     }) : []
     if (feeResult.status === 'rejected') console.error('Hostaway listing fee settings could not be loaded')
     const financials = normalizeFinancials(reservation, chargeResult.status === 'fulfilled' ? chargeResult.value : null)
-    let balanceDueDate: string | undefined
+    const direct = directResult.status === 'fulfilled' ? directResult.value : null
+    let balanceDueDate = direct?.dueDate ?? undefined
     let priceBreakdown = (reservation.financeField ?? []).flatMap(field => {
       const amount = field.total ?? field.value
       const title = field.name?.trim()
@@ -116,6 +123,10 @@ export async function GET(request: NextRequest) {
         ...financials,
         currency,
         paymentUrl,
+        directBalancePending: Boolean(direct?.pending),
+        directBalanceAvailable: Boolean(direct) && !direct?.pending && (financials.balance ?? 0) >= 0.5 && chargesAvailable
+          && ['new', 'modified', 'confirmed'].includes(String(reservation.status).toLowerCase())
+          && !charges.some(hasOpenHostawayCharge),
         balanceDueDate,
         charges,
         chargesAvailable,
