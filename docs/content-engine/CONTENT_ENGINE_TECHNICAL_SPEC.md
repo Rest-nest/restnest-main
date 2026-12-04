@@ -1,5 +1,25 @@
 # AI Content Engine Technical Specification
 
+> **Superseded for staging by the Worker port (2026-12-04).** This specification describes the
+> `admin-server/` engine on Supabase/Postgres. On `staging.restnest.ca` the routes are
+> `/admin/content/*` in `worker/src/index.ts`, the editorial rules are unit-tested in
+> `worker/src/content-automation.mjs`, the storage is `worker/migrations/0008_content_automation.sql`
+> in D1, and generation runs outside the request: the Worker only queues, and the Hermes runner in
+> `scripts/content-runner/` claims the job, drafts, and posts the text back.
+>
+> What is unchanged is the contract this document defines — ADR-004 (automation prepares and
+> requests review; only a human approves or publishes), the state graph, and the rule that only
+> allowlisted, verified sources may be cited. `approval_required` is stronger than the code check
+> described here: the D1 column has `CHECK ("approval_required" = 1)`, so no API call or migration
+> can turn approval off.
+>
+> What is *not* portable is the enforcement mechanism. RLS policies and the "Supabase admin Bearer
+> token" requirement have no D1 equivalent: the boundary is `requireAdminUser` per handler plus the
+> deliberate exclusion of the `content_*` tables from `ADMIN_TABLES`, and the queue is a separate
+> bearer credential (`HUDS_RUNNER_TOKEN`, 503 when unset). Two defects this spec's state list
+> implied but `state-machine.ts` did not implement are recorded as RN-S29 in
+> `docs/security/SECURITY_REVIEW_2026-12.md` §13.
+
 ## 1. Workflow
 
 ```text
