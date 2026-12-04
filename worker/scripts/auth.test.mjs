@@ -23,15 +23,24 @@ test('password hashing verifies only the original password', async () => {
   assert.equal(await verifyPassword('correct horse battery staple', 'not-a-hash'), false)
 })
 
-test('session token is non-empty and cookie flags are secure-aware', () => {
+test('session cookie takes SameSite from the request policy', () => {
   const token = createSessionToken()
   assert.ok(token.length >= 32)
-  const secureCookie = sessionCookie(token, 60, true)
-  assert.match(secureCookie, /HttpOnly/)
-  assert.match(secureCookie, /Secure/)
-  assert.match(secureCookie, /SameSite=None/)
-  const insecureCookie = sessionCookie(token, 60, false)
-  assert.doesNotMatch(insecureCookie, /Secure/)
-  assert.match(insecureCookie, /SameSite=Lax/)
-  assert.match(clearSessionCookie(true), /Max-Age=0/)
+
+  const lax = sessionCookie(token, 60, { secure: true, sameSite: 'Lax' })
+  assert.match(lax, /HttpOnly/)
+  assert.match(lax, /Secure/)
+  assert.match(lax, /SameSite=Lax/)
+
+  const none = sessionCookie(token, 60, { secure: true, sameSite: 'None' })
+  assert.match(none, /SameSite=None/)
+  assert.match(none, /Secure/)
+
+  // Local dev (http) must never emit Secure, and defaults to Lax.
+  const dev = sessionCookie(token, 60, { secure: false })
+  assert.doesNotMatch(dev, /Secure/)
+  assert.match(dev, /SameSite=Lax/)
+
+  assert.match(clearSessionCookie({ secure: true, sameSite: 'Lax' }), /Max-Age=0/)
+  assert.match(clearSessionCookie({ secure: true }), /SameSite=Lax/)
 })

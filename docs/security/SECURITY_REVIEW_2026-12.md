@@ -11,6 +11,8 @@
 
 Severity describes impact **if exploited today on staging**. `→ PROD` marks a finding that must be closed before restnest.ca is cut over to this stack, because the same code and configuration would carry it into production. Production itself was not modified, probed or referenced beyond configuration that this staging deployment inherits.
 
+Findings are recorded as they were found. §13 is the remediation log: it says which items have since been closed, by which change, and how each was verified.
+
 Two structural facts drive most of what follows.
 
 **D1 has no RLS.** Supabase enforced 75 row-level-security policies inside the database. The Worker replaced them with TypeScript allowlists (`ADMIN_TABLES`, per-entity field lists) and a per-handler `requireAdminUser()` call. A single forgotten gate, or one over-broad `SELECT *`, is now a full data exposure with no database backstop. `SECURITY_AND_PRIVACY.md` §2 "Enforce authorization server-side on every privileged route" went from one-of-two layers to the *only* layer.
@@ -375,3 +377,49 @@ Items 1-5 are the ones I would not carry into a production cutover.
 | Findings and residual risks recorded in `KNOWN_ISSUES.md` | **now recorded** | this document plus the entries added to `KNOWN_ISSUES.md` alongside it |
 
 Additional controls the spec requires that this pass confirms **missing outright**: §4 CSRF defenses for cookie auth (RN-S1), §3 CI secret scanning (RN-S4), §5 staging must not hold production personal data (RN-S4), §2 server-side authorization as the sole boundary since D1 has no RLS (§1).
+
+---
+
+## 13. Remediation log
+
+Sections 2–12 stay as audited on 2026-12-03 so the evidence remains reviewable; this section records what has since been closed, by what change, and how it was verified.
+
+### RN-S1 + RN-S13 — closed in code 2026-12-04, not yet on the live Worker
+
+Recommendations 1 and 2 of §3 (RN-S1) were implemented together with the RN-S13 cookie fix, because both live in the same two functions.
+
+`worker/src/request-security.mjs` (new) holds two pure helpers, and the router calls them at one choke point instead of twenty handlers:
+
+- `csrfViolation(request, allowedOrigins)` — only for `POST/PATCH/PUT/DELETE` that **carry the `restnest_session` cookie**. A write with no session cookie (`/auth/login`, public form posts) is not a CSRF target and stays open. When a cookie is present the request must show an allowlisted `Origin` (or `Referer` origin, for browsers that omit `Origin`); with neither, `Sec-Fetch-Site: same-origin|none` is accepted — a header script cannot forge. Anything else is `403 {"error":"csrf_blocked"}` before routing.
+- `cookieSitePolicy(request)` — `Secure` now comes from the Worker's own request protocol, never from `x-origin-scheme`/`x-forwarded-proto`, so a direct `workers.dev` caller can no longer ask for a non-`Secure` cookie. `SameSite` is `Lax` when the caller origin's host equals the browser-facing host (`X-Forwarded-Host`, added by nginx) and `None` only for a genuine cross-origin client, which still requires `Secure`. `isSecure()` and the stale "the admin app is served from a different origin" comment (RN-S19) are gone.
+
+Verification, in the miniflare simulation (`wrangler dev --local`, migrations applied locally, disposable QA admin created and then deleted; no remote D1 touched):
+
+| probe, with a session cookie | before | after |
+|---|---|---|
+| `POST /admin/users` from `https://evil.example` | 201 — mints a `super_admin` | **403 `origin_not_allowed`** |
+| `POST /admin/rows/:table` from `https://evil.example` | 201 | **403 `origin_not_allowed`** |
+| `POST /auth/logout` from `https://evil.example` | 200 — logs the admin out | **403 `origin_not_allowed`** |
+| `POST /admin/rows/:table` with no `Origin` | 201 | **403 `origin_missing`** |
+| same, with `Sec-Fetch-Site: same-origin` | 201 | 201 (handler reached) |
+| `POST /admin/rows/:table` from an allowlisted origin | 201 | 201 (handler reached) |
+| `GET` any admin route from a foreign origin | 200 | 200 — reads unaffected |
+| `POST /auth/login` from a foreign origin | 200 | 200 — no cookie, so not a target |
+| `OPTIONS` preflight | 204 | 204 |
+| `Set-Cookie` on login | `SameSite=None` | **`SameSite=Lax`** in the proxy topology, `Lax` on plain-http dev, cleared cookie on logout also `Lax` |
+
+`node --experimental-sqlite --test scripts/*.mjs` → 28/28 pass, including eleven new cases in `worker/scripts/request-security.test.mjs`; `tsc --noEmit -p tsconfig.json` clean.
+
+Host side: `scripts/add-forwarded-host.sh` inserts `proxy_set_header X-Forwarded-Host $host;` into the `/auth/`, `/admin/` and `/api/` locations of both staging server blocks. Previous configs backed up at `/root/nginx-backup-20261204072034`; `nginx -t` passed, nginx reloaded, and `/`, `/health`, `/api/properties` returned 200 with `/admin/rows/guests` still 401. That header feeds **only** the cookie `SameSite` decision; `csrfViolation` never reads it, because a direct `workers.dev` caller can set it to anything and it must not become a way to satisfy the gate.
+
+Live state before this deploy, probed through `https://staging.restnest.ca` with a bogus session cookie: `POST /admin/users`, `POST /admin/rows/guests` (foreign `Origin`, and no-`Origin` with `Sec-Fetch-Site: cross-site`) all reach the session lookup and return **401 `unauthenticated`** — proof there is no router-level refusal on the deployed bundle. After the fix the same probes must return **403 `csrf_blocked`**; 401 vs 403 is the observable difference and is what the deploy script asserts.
+
+`scripts/deploy-worker.sh` prompts for a scoped Cloudflare API token, runs `wrangler deploy`, then re-runs those eight probes against the live host (plus a check that a failed login sets no cookie) and exits non-zero if any differs. `SKIP_DEPLOY=1 STAGING_BASE=http://127.0.0.1:8787 SAME_ORIGIN=https://staging.restnest.ca bash scripts/deploy-worker.sh` runs the same suite against the local simulation, which is how the table above was produced: all eight pass on the new bundle.
+
+Still open in this item:
+
+- **The live Worker has not been redeployed**, so staging still runs the pre-fix bundle and the RN-S1 finding is still live. Run `bash scripts/deploy-worker.sh`; the VPS has no cached wrangler auth and CI only runs `wrangler deploy --dry-run` (`.github/workflows/ci.yml:99`, "no deployment").
+- **The gate inherits the CORS allowlist**, so it depends on `https://staging.restnest.ca` staying in `ALLOWED_ORIGINS` (`worker/wrangler.toml:9`, confirmed present in source). If a deployment drops it — or a `wrangler secret put ALLOWED_ORIGINS` overrides the var, which cannot be checked from the VPS without Cloudflare auth — same-origin admin writes fail closed with 403. The `same-origin write reaches auth` probe exists precisely to catch that.
+- **`X-CSRF-Token` is still advertised and still never verified** (`index.ts:50`). Recommendation 3 applies only if cross-origin direct mode is kept; otherwise the header should be deleted from `Access-Control-Allow-Headers`. Leaving it is the exact pattern §3 calls "worse than no header".
+- The guest cookie (`restnest_guest_session`) is not covered by the gate — it is `SameSite=Strict` today and its routes are not privileged, so it was left out deliberately to keep this change to the admin path.
+- RN-S6 (allowlist contents) is now load-bearing in a new way: `csrfViolation` trusts the same set, so `restnestnew.clubemkt.digital` is not only allowed to read, it is allowed to write. Tightening it belongs to the next batch.

@@ -24,6 +24,7 @@ import {
   sha256Hex,
   verifyPassword,
 } from './auth'
+import { cookieSitePolicy, csrfViolation } from './request-security.mjs'
 
 interface RouteContext {
   request: Request
@@ -90,17 +91,10 @@ function boundedInt(value: string | null, fallback: number, min: number, max: nu
   return Math.min(max, Math.max(min, parsed))
 }
 
-function isSecure(request: Request): boolean {
-  // The Worker is always reached over HTTPS (nginx proxies to workers.dev), but
-  // the browser-facing scheme is what decides whether the cookie may be Secure.
-  // Cloudflare overwrites X-Forwarded-Proto at its edge, so nginx also sends a
-  // dedicated header with the browser-facing scheme.
-  const originScheme = request.headers.get('x-origin-scheme')
-  if (originScheme) return originScheme.trim().toLowerCase() === 'https'
-  const forwarded = request.headers.get('x-forwarded-proto')
-  if (forwarded) return forwarded.split(',')[0].trim().toLowerCase() === 'https'
-  return request.url.startsWith('https://')
-}
+// Cookie flags and cross-site write policy live in request-security.mjs: they
+// are derived from the Worker's own request URL and from browser-controlled
+// Origin/Referer/Sec-Fetch-Site headers, never from x-origin-scheme or
+// x-forwarded-proto, which any direct caller of workers.dev can forge (RN-S13).
 
 function nowIso(): string {
   return new Date().toISOString()
@@ -245,9 +239,8 @@ async function handleLogin(context: RouteContext): Promise<Response> {
     [crypto.randomUUID(), user.id, tokenHash, nowIso(), sessionExpiryIso(), nowIso(), ipHash, context.request.headers.get('User-Agent')],
   )
 
-  const secure = isSecure(context.request)
   const response = json({ user: safeUser(user) }, 200, headers)
-  response.headers.append('Set-Cookie', sessionCookie(token, sessionTtlSeconds(), secure))
+  response.headers.append('Set-Cookie', sessionCookie(token, sessionTtlSeconds(), cookieSitePolicy(context.request)))
   return response
 }
 
@@ -258,7 +251,7 @@ async function handleLogout(context: RouteContext): Promise<Response> {
     await context.db.run('UPDATE auth_sessions SET revoked_at = ? WHERE token_hash = ?', [nowIso(), await sha256Hex(token)])
   }
   const response = json({ ok: true }, 200, headers)
-  response.headers.append('Set-Cookie', clearSessionCookie(isSecure(context.request)))
+  response.headers.append('Set-Cookie', clearSessionCookie(cookieSitePolicy(context.request)))
   return response
 }
 
@@ -813,7 +806,7 @@ async function handleGuestVerify(context: RouteContext): Promise<Response> {
     [await sha256Hex(token), challenge.email, challenge.reservation_id, new Date(Date.now() + SESSION_LIFETIME_SECONDS * 1000).toISOString()],
   )
 
-  const secure = isSecure(context.request)
+  const secure = cookieSitePolicy(context.request).secure
   const response = json({ success: true }, 200, headers)
   const attributes = [`restnest_guest_session=${encodeURIComponent(token)}`, 'HttpOnly', 'Path=/', `Max-Age=${SESSION_LIFETIME_SECONDS}`, 'SameSite=Strict']
   if (secure) attributes.push('Secure')
@@ -1867,6 +1860,14 @@ export default {
     const db = createD1Adapter(env.DB)
     const url = new URL(request.url)
     const context: RouteContext = { request, env, url, db }
+
+    // RN-S1: a mutating request that arrives with an admin session cookie must
+    // present an allowlisted Origin. This runs before routing, so every /admin/*,
+    // /auth/* and /api/ write is covered without touching 20 handlers.
+    const csrf = csrfViolation(request, allowedOrigins(env))
+    if (csrf) {
+      return json({ error: 'csrf_blocked', reason: csrf }, 403, headers)
+    }
 
     try {
       if (url.pathname === '/health') {

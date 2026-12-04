@@ -81,22 +81,26 @@ export function parseCookies(header) {
   return cookies
 }
 
-export function sessionCookie(token, maxAge, secure) {
+export function sessionCookie(token, maxAge, policy) {
+  const { secure, sameSite = 'Lax' } = policy || {}
   const attributes = [
     `restnest_session=${encodeURIComponent(token)}`,
     'HttpOnly',
     'Path=/',
     `Max-Age=${maxAge}`,
-    // The admin app is served from a different origin than the Worker, so the
-    // session cookie must be sent on cross-site fetch requests.
-    secure ? 'SameSite=None' : 'SameSite=Lax',
+    // SameSite=Lax is the default because the deployed admin SPA is served from
+    // the same host as the Worker through the nginx proxy. Only a genuinely
+    // cross-origin client (cookieSitePolicy) asks for SameSite=None, and that is
+    // emitted solely when the cookie is also Secure.
+    `SameSite=${sameSite}`,
   ]
   if (secure) attributes.push('Secure')
   return attributes.join('; ')
 }
 
-export function clearSessionCookie(secure) {
-  const attributes = ['restnest_session=', 'HttpOnly', 'Path=/', 'Max-Age=0', secure ? 'SameSite=None' : 'SameSite=Lax']
+export function clearSessionCookie(policy) {
+  const { secure, sameSite = 'Lax' } = policy || {}
+  const attributes = ['restnest_session=', 'HttpOnly', 'Path=/', 'Max-Age=0', `SameSite=${sameSite}`]
   if (secure) attributes.push('Secure')
   return attributes.join('; ')
 }
