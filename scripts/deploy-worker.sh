@@ -48,6 +48,9 @@ probe() { # <label> <expected-code(s, |-separated)> <curl args...>
 echo "==> verify at $BASE"
 probe 'health'                          200 "$BASE/health"
 probe 'admin read without session'      401 "$BASE/admin/counts"
+# 401 rather than 404 is the marker that the analytics roll-up shipped: the
+# handler exists and the admin gate runs before any D1 query.
+probe 'analytics overview without session' 401 "$BASE/admin/analytics/overview"
 probe 'preflight returns 204'           204 \
   -X OPTIONS -H "Origin: $SAME_ORIGIN" -H 'Access-Control-Request-Method: POST' "$BASE/auth/login"
 

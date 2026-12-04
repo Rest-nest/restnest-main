@@ -1,4 +1,5 @@
 import { createD1Adapter } from './adapter'
+import { buildOverview, overviewQueries, resolveRange } from './analytics-overview.mjs'
 import { changesQuery, parseSince, resolveChangeTables } from './changes.mjs'
 import { ledgerSyncStatements } from './ledger.mjs'
 import { PUBLIC_TABLES } from './tables'
@@ -1222,6 +1223,76 @@ async function handleAdminCounts(context: RouteContext): Promise<Response> {
   }
 }
 
+// Admin analytics roll-up. Reads the event tables directly instead of the
+// `analytics_daily_aggregates` table the Supabase-era route expected, which was
+// never created in D1 and has nothing computing it. page_views and
+// daily_page_stats stay out of ADMIN_TABLES on purpose — this is an explicit,
+// admin-gated aggregation, not a generic row read.
+async function handleAdminAnalyticsOverview(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  const params = context.url.searchParams
+  const range = resolveRange(
+    { days: params.get('days'), from: params.get('from'), to: params.get('to') },
+    new Date(),
+  )
+  const queries = overviewQueries(range, {
+    pages: boundedInt(params.get('pageLimit'), 12, 1, 50),
+    events: boundedInt(params.get('eventLimit'), 10, 1, 50),
+    countries: boundedInt(params.get('countryLimit'), 20, 1, 50),
+  })
+  const sourceLimit = boundedInt(params.get('sourceLimit'), 10, 1, 50)
+
+  // Each pass is independent and each failure is reported rather than swallowed
+  // as a zero: analytics_events is absent on any database where migration 0007
+  // was never applied, and the page-view half of the panel has to keep working.
+  const errors: Record<string, string> = {}
+  const first = async (name: string, query: { sql: string; params: unknown[] }) => {
+    try {
+      return await context.db.first<Record<string, unknown>>(query.sql, query.params)
+    } catch (error) {
+      errors[name] = error instanceof Error ? error.message : String(error)
+      return null
+    }
+  }
+  const all = async (name: string, query: { sql: string; params: unknown[] }): Promise<Record<string, unknown>[]> => {
+    try {
+      return await context.db.all<Record<string, unknown>>(query.sql, query.params)
+    } catch (error) {
+      errors[name] = error instanceof Error ? error.message : String(error)
+      return []
+    }
+  }
+
+  const [pageTotals, daily, pages, sources, countries, eventTotals, eventNames, visitorRow] = await Promise.all([
+    first('pageTotals', queries.pageTotals),
+    all('daily', queries.daily),
+    all('pages', queries.pages),
+    all('sources', queries.sources),
+    all('countries', queries.countries),
+    first('eventTotals', queries.eventTotals),
+    all('eventNames', queries.eventNames),
+    first('visitors', queries.visitors),
+  ])
+
+  return json(buildOverview({
+    range,
+    pageTotals,
+    daily,
+    pages,
+    sources,
+    countries,
+    eventTotals,
+    eventNames,
+    visitors: visitorRow,
+    sourceLimit,
+    errors,
+    generatedAt: nowIso(),
+  }), 200, headers)
+}
+
 async function handleChanges(context: RouteContext): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   const admin = await requireAdminUser(context)
@@ -1921,6 +1992,7 @@ export default {
       if (url.pathname === '/admin/reconcile' && request.method === 'GET') return await handleReconcile(context)
       if (url.pathname === '/admin/changes' && request.method === 'GET') return await handleChanges(context)
       if (url.pathname === '/admin/counts' && request.method === 'GET') return await handleAdminCounts(context)
+      if (url.pathname === '/admin/analytics/overview' && request.method === 'GET') return await handleAdminAnalyticsOverview(context)
       if (url.pathname === '/admin/users' && request.method === 'GET') return await handleAdminListUsers(context)
       if (url.pathname === '/admin/users' && request.method === 'POST') return await handleAdminCreateUser(context)
       if (url.pathname.startsWith('/admin/users/') && url.pathname.endsWith('/reset-password') && request.method === 'POST') {

@@ -206,6 +206,73 @@ export function fetchAdminCounts() {
   return restnestFetch<AdminCounts>('/admin/counts');
 }
 
+export interface AnalyticsRankedItem {
+  key: string;
+  value: number;
+}
+
+/** A ranked group that also carries its own distinct-visitor count. */
+export interface AnalyticsGroupItem extends AnalyticsRankedItem {
+  visitors: number;
+}
+
+export interface AnalyticsOverviewResult {
+  range: { startDate: string; endDate: string };
+  firstParty: {
+    events: number;
+    uniqueVisitors: number;
+    pageViews: number;
+    sessions: number;
+    topEvents: AnalyticsRankedItem[];
+    topPages: Array<AnalyticsGroupItem & { title: string | null }>;
+    sources: AnalyticsRankedItem[];
+  };
+  /** Country code groups, upper-cased by the Worker. `city` is never collected. */
+  countries: AnalyticsGroupItem[];
+  daily: Array<{ date: string; views: number; visitors: number }>;
+  thirdParty: {
+    metrics: Array<{ provider: string; name: string; value: number }>;
+    note: string;
+  };
+  integrations: Array<{
+    provider: string;
+    status: string;
+    last_sync_at: string | null;
+    last_success_at: string | null;
+    last_error: string | null;
+  }>;
+  syncJobs: Array<{
+    id: string;
+    provider: string;
+    status: string;
+    started_at: string;
+    completed_at: string | null;
+    last_error: string | null;
+  }>;
+  meta: {
+    generated_at: string;
+    window_days: number;
+    timezone: string;
+    sources: string[];
+    unavailable: string[];
+    errors: Record<string, string>;
+  };
+}
+
+/**
+ * Admin traffic roll-up, aggregated from page_views and analytics_events in D1.
+ * `days` (default 30) or an explicit from/to pair select the window; both are
+ * interpreted as UTC calendar days, which is how the Worker buckets them.
+ */
+export function fetchAdminAnalyticsOverview(options: { days?: number; from?: string; to?: string } = {}) {
+  const params = new URLSearchParams();
+  if (options.days !== undefined) params.set('days', String(options.days));
+  if (options.from) params.set('from', options.from);
+  if (options.to) params.set('to', options.to);
+  const query = params.toString();
+  return restnestFetch<AnalyticsOverviewResult>(`/admin/analytics/overview${query ? `?${query}` : ''}`);
+}
+
 export function createAdminRow<T = any>(table: string, values: Record<string, unknown>) {
   return restnestFetch<{ ok: boolean; id: string; row: T | null }>(
     `/admin/rows/${encodeURIComponent(table)}`,

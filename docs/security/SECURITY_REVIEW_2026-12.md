@@ -434,3 +434,14 @@ Still open in this item:
 - **A new class of silent breakage is recorded rather than assumed fixed.** Any column added later that holds JSON is a string until it is listed in `JSON_COLUMNS`; there is no schema-level guarantee. `KNOWN_ISSUES.md` §Database carries that as an open item.
 
 Verification for this item is behavioural, against the local miniflare simulation and the published bundle only — no remote D1 write, and the Worker half still waits on the same Cloudflare token as RN-S1. See `CHANGELOG.md` 2026-12-04.
+
+### Not a finding, but it stress-tested §1 and §3 — the analytics roll-up (2026-12-04)
+
+Adding `GET /admin/analytics/overview` is the first handler that reads a table this register deliberately keeps away from the admin row API. `page_views` holds per-visitor `visitor_id`, `session_id`, `referrer`, `user_agent` and `country`, and it is outside `ADMIN_TABLES` precisely because §1 makes the allowlist plus `requireAdminUser()` the only authorisation boundary in D1 — there is no RLS underneath. So the endpoint could not be a generic row read wearing a different URL: it is an explicit `requireAdminUser` handler that returns aggregates only (counts, top-N groups, a cross-table distinct-visitor union), and the probe suite asserts that `/admin/rows/page_views` still answers `table_not_allowed` for an admin afterwards.
+
+Two things the review recommended showed up as real constraints while building it:
+
+- **§3's single router-level choke point is what made a new read route cheap.** No handler had to think about writes, and the evidence is the other direction: `POST /admin/analytics/overview` returns **403** from `csrfViolation()` rather than 404 from routing, which proves the gate still runs before route matching for an unauthenticated-looking path as well as the documented admin ones.
+- **§1's "the boundary is the Worker" also governs what a metric may be.** The tracker's `page_views` INSERT omits `duration_seconds` and `ip_address` and binds `city` to a literal `NULL` (`worker/src/index.ts:1866`), so the payload lists those under `meta.unavailable` instead of approximating them, and `thirdParty.metrics` stays empty with a note because no provider credential exists. A panel that shows a derived guess would be indistinguishable from one that shows measured data.
+
+The residual exposure is within an admin's existing remit: an admin can now read ranked referrer hosts and country-level visitor counts, which is strictly less than what unauthenticated `/api/tables` and `/api/properties` leak until RN-S2/RN-S3 close. Verification is again local-simulation only — `scripts/qa-analytics-check.sh`, 49 probes, disposable identities, all rows deleted — and the live Worker still returns 404 for the route, with `scripts/deploy-worker.sh` asserting 401-instead-of-404 as the marker that it shipped. See `CHANGELOG.md` 2026-12-04.

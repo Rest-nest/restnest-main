@@ -1,10 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase, isSupabaseMigrationComplete } from '@/lib/supabase';
 import {
-  createAdminRow,
-  fetchAdminRows,
+  fetchAdminAnalyticsOverview,
   restnestAdminEnabled,
-  updateAdminRow,
+  type AnalyticsOverviewResult,
 } from '@/lib/restnest-admin';
 
 export interface PageViewStats {
@@ -49,19 +48,37 @@ export interface AnalyticsStats {
 
 // --- Feature flag: during migration, Supabase mode is supported temporarily ---
 
+/** Local-day bounds, which is what the Supabase branch filters on. */
+function endOfToday() {
+  const date = new Date();
+  date.setHours(23, 59, 59, 999);
+  return date;
+}
+
+function startOfDaysAgo(days: number) {
+  const date = new Date();
+  date.setDate(date.getDate() - days + 1);
+  date.setHours(0, 0, 0, 0);
+  return date;
+}
+
 /**
  * Fetches analytics data from the appropriate source.
- * During migration: Supabase mode (temp). After migration: Worker API mode.
+ * During migration: Supabase mode (temp). After migration: the legacy
+ * `/api/admin/analytics` Next.js route, which no staging deployment serves —
+ * Worker builds take the aggregated `/admin/analytics/overview` route in
+ * `useAnalytics` instead.
+ *
+ * `from`/`to` are whole calendar days and replace `days` when both are given.
  */
-async function fetchAnalyticsData(days: number = 30) {
+async function fetchAnalyticsData(days: number = 30, from?: string, to?: string) {
+  const range = from && to ? { from, to } : null;
+
   // During migration, use Supabase (temporary)
   if (isSupabaseMigrationComplete()) {
     // Supabase mode: direct query
-    const endDate = new Date();
-    endDate.setHours(23, 59, 59, 999);
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - days + 1);
-    startDate.setHours(0, 0, 0, 0);
+    const endDate = range ? new Date(`${range.to}T23:59:59.999`) : endOfToday();
+    const startDate = range ? new Date(`${range.from}T00:00:00`) : startOfDaysAgo(days);
 
     const { data, error } = await supabase
       .from('page_views')
@@ -75,12 +92,55 @@ async function fetchAnalyticsData(days: number = 30) {
   }
 
   // After migration: Worker API mode
-  const resp = await fetch(`/api/admin/analytics?days=${days}`, {
+  const params = range ? `from=${range.from}&to=${range.to}` : `days=${days}`;
+  const resp = await fetch(`/api/admin/analytics?${params}`, {
     credentials: 'include',
   });
 
   if (!resp.ok) throw new Error('Failed to fetch analytics');
   return await resp.json();
+}
+
+/**
+ * Map the Worker's aggregated payload onto the shape this screen renders.
+ *
+ * The Worker returns counts rather than rows, so a 30-day window costs a few
+ * dozen numbers instead of shipping every `page_views` row (staging holds 11,935
+ * of them) to the browser to reduce. Two numbers the Supabase path derived from
+ * rows cannot be collected from D1 at all and are left empty instead of
+ * estimated: the tracker's `page_views` INSERT omits `duration_seconds` and binds
+ * `city` to NULL, so `avgDuration` stays 0 — which `formatDuration` renders as
+ * "--" — and locations stop at the country.
+ *
+ * Days here are UTC calendar days, which is how the Worker's `date()` buckets
+ * them; the Supabase path used local midnights.
+ */
+export function overviewToStats(overview: AnalyticsOverviewResult): AnalyticsStats {
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const todayBucket = overview.daily.find((day) => day.date === todayUtc);
+  return {
+    overview: {
+      totalPageViews: overview.firstParty.pageViews,
+      uniqueVisitors: overview.firstParty.uniqueVisitors,
+      avgDuration: 0,
+      todayViews: todayBucket?.views ?? 0,
+      todayVisitors: todayBucket?.visitors ?? 0,
+    },
+    dailyStats: overview.daily.map((day) => ({ date: day.date, views: day.views, visitors: day.visitors })),
+    topPages: overview.firstParty.topPages.map((page) => ({
+      page_path: page.key,
+      page_title: page.title,
+      views: page.value,
+      unique_visitors: page.visitors,
+      avg_duration: null,
+    })),
+    visitorLocations: overview.countries.map((country) => ({
+      country: country.key,
+      city: null,
+      visitors: country.visitors,
+      views: country.value,
+    })),
+  };
 }
 
 export function useAnalytics(days: number = 30, customStartDate?: string, customEndDate?: string) {
@@ -104,7 +164,17 @@ export function useAnalytics(days: number = 30, customStartDate?: string, custom
       setLoading(true);
       setError(null);
 
-      const data = await fetchAnalyticsData(days);
+      // Worker/D1 mode reads the roll-up endpoint; `fetchAnalyticsData`'s own
+      // `/api/admin/analytics` branch is a Next.js route nothing deploys.
+      if (restnestAdminEnabled()) {
+        const range = customStartDate && customEndDate
+          ? { from: customStartDate, to: customEndDate }
+          : { days };
+        setStats(overviewToStats(await fetchAdminAnalyticsOverview(range)));
+        return;
+      }
+
+      const data = await fetchAnalyticsData(days, customStartDate, customEndDate);
 
       // Calculate overview stats
       const views = data || [];
@@ -234,7 +304,7 @@ export function useAnalytics(days: number = 30, customStartDate?: string, custom
     } finally {
       setLoading(false);
     }
-  }, [days]);
+  }, [days, customStartDate, customEndDate]);
 
   useEffect(() => {
     fetchAnalytics();
@@ -256,8 +326,15 @@ export function useTodayStats() {
       try {
         setLoading(true);
 
-        // During migration, use Supabase for today stats (temp)
-        if (isSupabaseMigrationComplete()) {
+        // A one-day window of the same roll-up the rest of the screen uses, so
+        // "today" cannot disagree with the chart about what counts as a visitor.
+        if (restnestAdminEnabled()) {
+          const overview = await fetchAdminAnalyticsOverview({ days: 1 });
+          const todayUtc = new Date().toISOString().slice(0, 10);
+          const bucket = overview.daily.find((day) => day.date === todayUtc);
+          setStats({ views: bucket?.views ?? 0, visitors: bucket?.visitors ?? 0 });
+        } else if (isSupabaseMigrationComplete()) {
+          // During migration, use Supabase for today stats (temp)
           const startOfToday = new Date();
           startOfToday.setHours(0, 0, 0, 0);
 
@@ -364,8 +441,12 @@ export function useEntityAnalytics(entityType: 'property' | 'blog' | 'experience
  * useAnalytics() uses `isSupabaseMigrationComplete()` to transition from
  * Supabase direct queries to Worker API proxies.
  * 
- * Admin routes: /api/admin/analytics (with ?days parameter), 
- * /api/admin/analytics/today, /api/admin/analytics/entity
+ * Admin routes: `GET /admin/analytics/overview` on the Worker (shipped) is what
+ * `useAnalytics` and `useTodayStats` use in D1 builds; the planned
+ * `/api/admin/analytics` and `/api/admin/analytics/today` Next routes are not
+ * served by any deployment. `/api/admin/analytics/entity`
+ * (`useEntityAnalytics`) still has no Worker equivalent, so entity drill-downs
+ * stay empty on D1 builds.
  * 
  * Data source: page_views table in D1 (via Worker API)
  * 
