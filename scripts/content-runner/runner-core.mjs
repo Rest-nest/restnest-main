@@ -15,6 +15,31 @@
 export const DEFAULT_API_ORIGIN = 'https://staging.restnest.ca'
 
 /**
+ * Where Hermes is actually reachable as an OpenAI-compatible API on this box.
+ *
+ * The dashboard server (127.0.0.1:57427) has no completions route -- its own
+ * /openapi.json lists 358 paths and none of them take a prompt; the webapp drives
+ * the agent over /ws. The OpenAI-compatible surface is `hermes proxy start`
+ * (`hermes proxy --help`: "Run a local HTTP server that forwards OpenAI-compatible
+ * requests to an OAuth-authenticated provider"), which listens on 127.0.0.1:8645/v1
+ * and attaches the hermes account's real credential to whatever bearer token the
+ * client sends. So http mode points at the proxy, and the key is a formality whose
+ * only job is to exist in the Authorization header.
+ *
+ * Verified on the box 2026-12-04: /v1/models answered the upstream catalogue
+ * (qwen/qwen4-35b-a3b, google/gemini-4-hydrogen, anthropic/claude-fable-5.2:batch,
+ * ...) and the start banner printed "Use any bearer token in the client".
+ */
+export const DEFAULT_HERMES_URL = 'http://127.0.0.1:8645/v1/chat/completions'
+
+/**
+ * An upstream model id, not the Worker's `hermes-agent` label. buildGenerationPayload
+ * puts DEFAULT_MODEL in the payload as a persona name (content-automation.mjs:27) and
+ * no code path varies it, so the proxy would reject it; the runner's own setting wins.
+ */
+export const DEFAULT_HERMES_MODEL = 'qwen/qwen4-35b-a3b'
+
+/**
  * Production guard. restnest.ca and staging.restnest.ca are different D1 bases,
  * but a copied env file would point a runner at live content, and a runner writes
  * blog_posts rows. Production needs a deliberate, explicit opt-in.
@@ -39,11 +64,12 @@ export const USAGE = `restnest content runner
 
 Environment (see install-runner.sh, which prompts for the secrets):
   RUNNER_TOKEN                 bearer token matching the Worker's HUDS_RUNNER_TOKEN
-  RUNNER_MODE                  'cli' (default) or 'http'
+  RUNNER_MODE                  'http' (default) or 'cli'
   RUNNER_API_ORIGIN            default ${DEFAULT_API_ORIGIN}
-  RUNNER_HERMES_BIN            default /home/hermes/.local/bin/hermes
-  RUNNER_HERMES_URL            http mode only, default http://127.0.0.1:57427/api/v1/chat/completions
-  RUNNER_HERMES_KEY            http mode only
+  RUNNER_HERMES_URL            http mode only, default ${DEFAULT_HERMES_URL}
+  RUNNER_HERMES_KEY            http mode only; the Hermes proxy accepts any value
+  RUNNER_HERMES_MODEL          upstream model id for the proxy, default ${DEFAULT_HERMES_MODEL}
+  RUNNER_HERMES_BIN            cli mode only, default /home/hermes/.local/bin/hermes
   RUNNER_POLL_SECONDS          idle wait between claims (default 20)
   RUNNER_ALLOW_PRODUCTION_ORIGIN  must be '1' to point at restnest.ca
 `
@@ -107,7 +133,7 @@ export function readConfig(env = process.env) {
   const token = String(env.RUNNER_TOKEN || '').trim()
   if (!token) throw new ConfigError('RUNNER_TOKEN is not set (it must equal the Worker secret HUDS_RUNNER_TOKEN)')
 
-  const mode = String(env.RUNNER_MODE || 'cli').trim().toLowerCase()
+  const mode = String(env.RUNNER_MODE || 'http').trim().toLowerCase()
   if (mode !== 'cli' && mode !== 'http') throw new ConfigError(`RUNNER_MODE must be 'cli' or 'http', got "${mode}"`)
 
   const workDir = String(env.RUNNER_WORK_DIR || '/var/lib/restnest-content-runner')
@@ -132,9 +158,9 @@ export function readConfig(env = process.env) {
       model: String(env.RUNNER_HERMES_MODEL || '').trim(),
     },
     http: {
-      url: String(env.RUNNER_HERMES_URL || 'http://127.0.0.1:57427/api/v1/chat/completions'),
+      url: String(env.RUNNER_HERMES_URL || DEFAULT_HERMES_URL),
       key: String(env.RUNNER_HERMES_KEY || '').trim(),
-      model: String(env.RUNNER_HERMES_MODEL || 'hermes-agent').trim(),
+      model: String(env.RUNNER_HERMES_MODEL || DEFAULT_HERMES_MODEL).trim(),
       sessionPrefix: String(env.RUNNER_HERMES_SESSION_PREFIX || 'restnest-content'),
     },
   }
@@ -177,6 +203,36 @@ export function buildHermesInvocation({ config, prompt, jobId, attempt = 1 }) {
 
 export function usageFilePath(config, jobId, attempt = 1) {
   return `${config.usageDir}/${String(jobId).replace(/[^A-Za-z0-9_-]/g, '')}-attempt-${attempt}.json`
+}
+
+/**
+ * Which model an http request names.
+ *
+ * The Worker's payload always carries `hermes-agent` (its DEFAULT_MODEL, a persona
+ * label no caller varies), and the proxy resolves upstream model ids instead, so the
+ * runner's setting wins and the payload only backstops an empty one. Reporting then
+ * stores whatever the response echoes, which is the model that really wrote the draft.
+ */
+export function resolveHermesModel({ config, payload = {} }) {
+  const configured = String(config?.http?.model || '').trim()
+  if (configured) return configured
+  const fromPayload = String(payload?.model || '').trim()
+  return fromPayload && fromPayload !== 'hermes-agent' ? fromPayload : DEFAULT_HERMES_MODEL
+}
+
+/**
+ * The catalogue endpoint that sits beside a completions URL, used by the self test:
+ * GET /v1/models proves the proxy is up and authenticated-enough without spending a
+ * completion. Anything that is not a URL returns '' rather than a guess.
+ */
+export function modelsUrlOf(completionsUrl) {
+  try {
+    const url = new URL(String(completionsUrl))
+    const base = url.pathname.replace(/\/chat\/completions\/?$/, '')
+    return `${url.origin}${base || '/v1'}/models`
+  } catch {
+    return ''
+  }
 }
 
 /**

@@ -1,0 +1,38 @@
+[Unit]
+Description=Hermes OpenAI-compatible proxy (loopback gateway to the agent account's provider credentials)
+Documentation=file:@REPO@/scripts/content-runner/run-drafts.mjs
+After=network-online.target
+
+[Service]
+Type=simple
+# This one runs as the account that owns the Hermes login, on purpose: it is the only
+# process on the box that needs a provider credential, and it exposes nothing but a
+# completion call bound to 127.0.0.1. The content runner -- the process that handles
+# article text coming out of a queue -- is the one that gets the sandbox, in
+# restnest-content-runner.service.
+#
+# `hermes proxy --help`: "External apps can point at the proxy with any bearer token;
+# the proxy attaches your real credentials." So the client key in the runner env file is
+# a formality, and the access boundary is the loopback bind plus this box's local
+# accounts -- recorded as RN-S31 rather than assumed away.
+#
+# No ProtectHome here: the proxy refreshes its own bearer under ~/.hermes, and this
+# account's home is the one it is meant to use. It keeps the rest of the hardening.
+User=@PROXY_USER@
+Group=@PROXY_USER@
+ExecStart=@PROXY_BIN@ proxy start --provider @PROXY_PROVIDER@ --host @PROXY_HOST@ --port @PROXY_PORT@
+Restart=always
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=60
+SyslogIdentifier=restnest-hermes-proxy
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

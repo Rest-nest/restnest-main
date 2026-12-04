@@ -4,6 +4,8 @@ import { buildGenerationPayload } from '../../worker/src/content-automation.mjs'
 import {
   ConfigError,
   DEFAULT_API_ORIGIN,
+  DEFAULT_HERMES_MODEL,
+  DEFAULT_HERMES_URL,
   backoffMs,
   buildHermesInvocation,
   childEnv,
@@ -12,15 +14,20 @@ import {
   formatLine,
   hostOf,
   isHttpRetryable,
+  modelsUrlOf,
   parseArgs,
   readConfig,
   redact,
+  resolveHermesModel,
   usageFromReport,
 } from './runner-core.mjs'
 
 const baseEnv = {
   RUNNER_TOKEN: 'a-runner-token-of-some-length',
   RUNNER_WORK_DIR: '/tmp/restnest-runner-test',
+  // http is the default mode, and http needs a key, so every config() call in this
+  // file is a valid one unless a test clears it. The Hermes proxy takes any value.
+  RUNNER_HERMES_KEY: 'proxy-any-bearer-token',
 }
 
 function config(overrides = {}) {
@@ -56,10 +63,43 @@ test('an origin that is not http(s), or has no host, is refused', () => {
 })
 
 test('http mode needs the Hermes key, cli mode does not', () => {
-  assert.throws(() => config({ RUNNER_MODE: 'http' }), /RUNNER_MODE=http needs RUNNER_HERMES_KEY/)
+  assert.throws(
+    () => readConfig({ ...baseEnv, RUNNER_MODE: 'http', RUNNER_HERMES_KEY: '' }),
+    /RUNNER_MODE=http needs RUNNER_HERMES_KEY/,
+  )
   assert.equal(config({ RUNNER_MODE: 'http', RUNNER_HERMES_KEY: 'hermes-key' }).http.key, 'hermes-key')
   assert.equal(config({ RUNNER_MODE: 'cli' }).mode, 'cli')
   assert.throws(() => config({ RUNNER_MODE: 'websocket' }), /must be 'cli' or 'http'/)
+})
+
+// The shape the installer writes, asserted as constants because getting one of these
+// wrong is a job that fails three times and leaves a queue row nobody understands.
+test('http defaults point at the Hermes proxy, not the dashboard', () => {
+  const c = config()
+  assert.equal(c.mode, 'http', 'http is the default: it is the mode a sandboxed account can run')
+  assert.equal(c.http.url, DEFAULT_HERMES_URL)
+  assert.equal(c.http.url.includes('57427'), false, '57427 is the dashboard, which has no completions route')
+  assert.equal(c.http.url.endsWith('/v1/chat/completions'), true)
+  assert.equal(c.http.model, DEFAULT_HERMES_MODEL)
+  assert.equal(c.cli.bin, '/home/hermes/.local/bin/hermes')
+})
+
+test('the runner model wins over the Worker persona label', () => {
+  const c = config()
+  assert.equal(resolveHermesModel({ config: c, payload: { model: 'hermes-agent' } }), DEFAULT_HERMES_MODEL)
+  assert.equal(resolveHermesModel({ config: c, payload: {} }), DEFAULT_HERMES_MODEL)
+  assert.equal(resolveHermesModel({ config: c, payload: undefined }), DEFAULT_HERMES_MODEL)
+  assert.equal(resolveHermesModel({ config: { http: { model: 'qwen/qwen4-max' } }, payload: {} }), 'qwen/qwen4-max')
+  // An empty setting with a real upstream id in the payload is the only case where the
+  // payload wins, and the persona label alone never reaches the proxy.
+  assert.equal(resolveHermesModel({ config: { http: { model: '' } }, payload: { model: 'tencent/hy4' } }), 'tencent/hy4')
+  assert.equal(resolveHermesModel({ config: { http: { model: '' } }, payload: { model: 'hermes-agent' } }), DEFAULT_HERMES_MODEL)
+})
+
+test('the self test probes the catalogue beside the completions URL', () => {
+  assert.equal(modelsUrlOf('http://127.0.0.1:8645/v1/chat/completions'), 'http://127.0.0.1:8645/v1/models')
+  assert.equal(modelsUrlOf('https://gw.example/api/v1/chat/completions'), 'https://gw.example/api/v1/models')
+  assert.equal(modelsUrlOf('not a url'), '')
 })
 
 test('numeric settings are clamped rather than trusted', () => {

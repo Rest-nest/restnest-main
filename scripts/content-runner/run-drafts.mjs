@@ -24,9 +24,11 @@ import {
   flattenMessages,
   formatLine,
   isHttpRetryable,
+  modelsUrlOf,
   parseArgs,
   readConfig,
   redact,
+  resolveHermesModel,
   usageFromReport,
 } from './runner-core.mjs'
 
@@ -171,7 +173,7 @@ async function runHermesHttp(config, { prompt, jobId, attempt }) {
         'X-Hermes-Session-Key': `${config.http.sessionPrefix}-${jobId}-attempt-${attempt}`,
       },
       body: JSON.stringify({
-        model: payload?.model || config.http.model,
+        model: resolveHermesModel({ config, payload }),
         messages: payload?.messages ?? [],
         temperature: payload?.temperature,
         max_tokens: payload?.max_tokens,
@@ -193,7 +195,7 @@ async function runHermesHttp(config, { prompt, jobId, attempt }) {
       usage: {
         token_usage: Number(usage.total_tokens ?? usage.prompt_tokens ?? 0) || 0,
         estimated_cost: 0,
-        model: json.model ?? config.http.model,
+        model: json.model ?? resolveHermesModel({ config, payload }),
       },
       warning: null,
     }
@@ -324,15 +326,21 @@ async function selfTest(config) {
       }
     }))
   } else {
-    await check('hermes api reachability', async () => {
+    await check('hermes proxy reachable', async () => {
+      // The catalogue is the cheap, honest probe: it answers only when `hermes proxy`
+      // is up on the configured host and port, and it costs no completion. A 401 here
+      // still means something is listening, so the text says what was seen rather than
+      // guessing -- the first real run is what exercises the model itself.
+      const url = modelsUrlOf(config.http.url)
+      if (!url) throw new Error(`RUNNER_HERMES_URL is not a URL: ${config.http.url}`)
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 15_000)
       try {
-        const response = await fetch(config.http.url, { method: 'HEAD', signal: controller.signal }).catch(() => null)
-        if (!response) throw new Error(`${config.http.url} did not answer`)
-        // 401 here is the good answer: the port is Hermes and the key is checked
-        // by the first real run rather than by a probe that would spend a completion.
-        return `${config.http.url} -> ${response.status}`
+        const response = await fetch(url, { headers: { Authorization: `Bearer ${config.http.key}` }, signal: controller.signal }).catch(() => null)
+        if (!response) throw new Error(`${url} did not answer; start it with: hermes proxy start --host 127.0.0.1 --port 8645`)
+        const models = await response.json().then((body) => (Array.isArray(body?.data) ? body.data.length : Array.isArray(body?.models) ? body.models.length : 0)).catch(() => 0)
+        if (response.status !== 200) return `${url} -> ${response.status} (something is listening; the key is checked by the first run)`
+        return `${url} -> ${response.status}, ${models} models offered`
       } finally {
         clearTimeout(timer)
       }
@@ -387,6 +395,7 @@ async function main() {
     poll_seconds: config.pollSeconds,
     max_jobs: args.maxJobs ?? config.maxJobs,
     hermes: config.mode === 'cli' ? config.cli.bin : config.http.url,
+    model: config.mode === 'cli' ? (config.cli.model || 'agent default') : config.http.model,
   })
 
   if (args.selfTest) {

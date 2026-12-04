@@ -9,6 +9,14 @@
 # a job. Re-running converges everything and keeps the existing token, so the
 # Worker secret stays valid across reinstalls.
 #
+# Defaults: a dedicated `restnest-runner` system account (created if missing, no
+# groups, nologin) driving Hermes over loopback HTTP, with /home hidden and the
+# docker socket made inaccessible in the unit. The model gateway itself runs as a
+# separate unit (restnest-hermes-proxy.service) as the account that owns the Hermes
+# login, so the queue-facing process needs none of that account's reach. `hermes` +
+# `cli` is still accepted but gives up both sandbox settings -- see RN-S31 in
+# docs/security/SECURITY_REVIEW_2026-12.md.
+#
 # Nothing here reads somebody else's credential file and no secret is echoed: the
 # token is generated, written, and piped straight into wrangler in one process.
 # Production restnest.ca is out of scope -- the runner refuses it, and this script
@@ -21,11 +29,13 @@ INSTALL_DIR="${INSTALL_DIR:-/usr/local/lib/restnest-content-runner}"
 ENV_FILE="${ENV_FILE:-/etc/restnest/content-runner.env}"
 WORK_DIR="${WORK_DIR:-/var/lib/restnest-content-runner}"
 UNIT_NAME="restnest-content-runner"
-UNIT_FILE="/etc/systemd/system/${UNIT_NAME}.service"
+# Overridable so the script can be exercised against a scratch directory (the harness
+# in scripts/content-runner/) without touching a real systemd path.
+UNIT_FILE="${UNIT_FILE:-/etc/systemd/system/${UNIT_NAME}.service}"
 SKIP_WORKER_SECRET="${1:-}"
 
 if [[ "$SKIP_WORKER_SECRET" == "-h" || "$SKIP_WORKER_SECRET" == "--help" ]]; then
-  sed -n '2,15p' "${BASH_SOURCE[0]}"
+  awk 'NR > 1 { if ($0 ~ /^#/ || $0 ~ /^[[:space:]]*$/) print; else exit }' "${BASH_SOURCE[0]}"
   exit 0
 fi
 
@@ -70,16 +80,55 @@ ask_hidden() { # <name> <prompt>
 
 echo "==> content runner for $REPO"
 
+# The defaults are the hardened shape, so pressing Enter through this script installs
+# the safe one: a dedicated account that owns nothing else on the box, talking to
+# Hermes over loopback HTTP. `hermes` + `cli` still works when typed -- but that
+# account is in sudo and docker, which the unit then cannot sandbox away (RN-S31).
 RUNNER_USER=""
-ask RUNNER_USER "service user (the account that owns Hermes)" "hermes"
-if ! id "$RUNNER_USER" >/dev/null 2>&1; then
-  echo "user '$RUNNER_USER' does not exist" >&2
+ask RUNNER_USER "service user (created if missing)" "restnest-runner"
+
+RUNNER_MODE=""
+ask RUNNER_MODE "Hermes mode -- http (API server) or cli (hermes -z)" "http"
+if [[ "$RUNNER_MODE" != "cli" && "$RUNNER_MODE" != "http" ]]; then
+  echo "RUNNER_MODE must be cli or http" >&2
   exit 1
 fi
-HERMES_BIN="/home/$RUNNER_USER/.local/bin/hermes"
-if [[ ! -x "$HERMES_BIN" ]]; then
-  echo "!! $HERMES_BIN is not executable by root; the self test will say whether" \
-       "$RUNNER_USER can run it." >&2
+
+if ! id "$RUNNER_USER" >/dev/null 2>&1; then
+  # hermes missing means the box is not what this script assumes, so stop. A name
+  # the operator typed is the other case: creating that account is what they asked
+  # for, and a system user with no groups and nologin is the point of it.
+  if [[ "$RUNNER_USER" == "hermes" ]]; then
+    echo "user 'hermes' does not exist" >&2
+    exit 1
+  fi
+  read -r -p "user '$RUNNER_USER' does not exist. create it (system account, nologin, no groups)? [y/N] " create
+  if [[ "${create:-}" != "y" && "${create:-}" != "Y" ]]; then
+    echo "aborted"
+    exit 1
+  fi
+  # -U so the private group exists: the unit says Group=@USER@, and a system account
+  # without it would land in `users` and inherit that group's reach instead of none.
+  useradd --system --no-create-home --home-dir "$WORK_DIR" --shell /usr/sbin/nologin -U "$RUNNER_USER"
+  echo "==> created $RUNNER_USER (system, nologin, no supplementary groups)"
+fi
+
+# cli mode shells out to the Hermes binary, which reads its credentials from the home
+# of the account that owns Hermes -- so it only works as that account. http mode needs
+# nothing from any home, which is exactly why the dedicated user + http combination is
+# the one this script defaults to.
+HERMES_BIN=""
+if [[ "$RUNNER_MODE" == "cli" ]]; then
+  if [[ "$RUNNER_USER" != "hermes" ]]; then
+    echo "!! cli mode runs Hermes as $RUNNER_USER, and that account has no Hermes" \
+         "config or credentials -- every run will fail on auth. Press Enter to take" \
+         "the path anyway, or Ctrl-C and re-run with the hermes user." >&2
+  fi
+  ask HERMES_BIN "Hermes CLI path" "/home/$RUNNER_USER/.local/bin/hermes"
+  if [[ ! -x "$HERMES_BIN" ]]; then
+    echo "!! $HERMES_BIN is not executable by root; the self test will say whether" \
+         "$RUNNER_USER can run it." >&2
+  fi
 fi
 
 API_ORIGIN=""
@@ -95,13 +144,6 @@ case "$API_ORIGIN" in
     fi
     ;;
 esac
-
-RUNNER_MODE=""
-ask RUNNER_MODE "Hermes mode -- cli (hermes -z) or http (API server)" "cli"
-if [[ "$RUNNER_MODE" != "cli" && "$RUNNER_MODE" != "http" ]]; then
-  echo "RUNNER_MODE must be cli or http" >&2
-  exit 1
-fi
 
 # --- the token -------------------------------------------------------------
 # Generated here rather than pasted: only these two sides ever need it, and a typed
@@ -124,20 +166,45 @@ if [[ -z "$TOKEN" ]]; then
   echo "==> generated a new runner token"
 fi
 
+# http mode means the Hermes *proxy* (`hermes proxy start`), which is the OpenAI-compatible
+# surface on this box. The dashboard on :57427 is not -- it has no completions route, only
+# /ws and a session API (checked against its own /openapi.json, 358 paths, 2026-12-04).
 HERMES_KEY=""
 HERMES_URL=""
+HERMES_MODEL=""
+PROXY_UNIT=""
 if [[ "$RUNNER_MODE" == "http" ]]; then
-  ask HERMES_URL "Hermes API URL" "http://127.0.0.1:57427/api/v1/chat/completions"
+  ask HERMES_URL "Hermes proxy completions URL" "http://127.0.0.1:8645/v1/chat/completions"
+  ask HERMES_MODEL "upstream model id (see: curl \$URL/../models)" "qwen/qwen4-35b-a3b"
+
   if [[ -f "$ENV_FILE" ]]; then
     HERMES_KEY="$(sed -n 's/^RUNNER_HERMES_KEY=//p' "$ENV_FILE" | head -1)"
   fi
   if [[ -n "$HERMES_KEY" ]]; then
     echo "==> keeping the stored Hermes key"
   else
-    ask_hidden HERMES_KEY "Hermes API server key (input hidden)"
+    ask_hidden HERMES_KEY "Hermes proxy bearer (Enter generates one; the proxy accepts any value)"
     if [[ -z "$HERMES_KEY" ]]; then
-      echo "http mode needs the Hermes key" >&2
-      exit 1
+      HERMES_KEY="$(openssl rand -hex 16)"
+      echo "==> generated a placeholder bearer (the proxy attaches the account's own credential)"
+    fi
+  fi
+
+  PROXY_USER=""
+  ask PROXY_USER "account that owns the Hermes login" "hermes"
+  PROXY_PROVIDER=""
+  ask PROXY_PROVIDER "proxy upstream provider (hermes proxy providers)" "nous"
+  PROXY_BIN="/home/$PROXY_USER/.local/bin/hermes"
+  if [[ ! -x "$PROXY_BIN" ]]; then
+    echo "!! $PROXY_BIN is not executable; the proxy unit would fail to start." >&2
+  fi
+  read -r -p "install and start the proxy as a service (restnest-hermes-proxy)? [Y/n] " proxy_yes
+  if [[ "${proxy_yes:-Y}" == "Y" || "${proxy_yes:-Y}" == "y" || -z "${proxy_yes:-}" ]]; then
+    if [[ -f "$SCRIPT_DIR/restnest-hermes-proxy.service" ]]; then
+      PROXY_UNIT="restnest-hermes-proxy"
+    else
+      echo "!! $SCRIPT_DIR/restnest-hermes-proxy.service is missing; the runner will" \
+           "expect a proxy you start yourself." >&2
     fi
   fi
 fi
@@ -151,10 +218,11 @@ umask 077
   echo "RUNNER_MODE=$RUNNER_MODE"
   echo "RUNNER_API_ORIGIN=$API_ORIGIN"
   echo "RUNNER_WORK_DIR=$WORK_DIR"
-  echo "RUNNER_HERMES_BIN=$HERMES_BIN"
+  if [[ -n "$HERMES_BIN" ]]; then echo "RUNNER_HERMES_BIN=$HERMES_BIN"; fi
   echo "RUNNER_POLL_SECONDS=20"
   echo "RUNNER_MAX_JOBS=1"
   if [[ -n "$HERMES_URL" ]]; then echo "RUNNER_HERMES_URL=$HERMES_URL"; fi
+  if [[ -n "$HERMES_MODEL" ]]; then echo "RUNNER_HERMES_MODEL=$HERMES_MODEL"; fi
   if [[ -n "$HERMES_KEY" ]]; then echo "RUNNER_HERMES_KEY=$HERMES_KEY"; fi
 } >"$ENV_FILE"
 chmod 600 "$ENV_FILE"
@@ -172,14 +240,52 @@ chown "$RUNNER_USER:$RUNNER_USER" "$WORK_DIR"
 chmod 700 "$WORK_DIR"
 echo "==> installed $INSTALL_DIR, prepared $WORK_DIR for $RUNNER_USER"
 
+# --- unit hardening, which depends on who the service user is ---------------
+# The runner needs no home directory in http mode, and it never needs the docker
+# socket. On this host `hermes` is in sudo *and* docker, and
+# /var/run/docker.sock is srw-rw---- root:docker -- root-equivalent for any
+# process running as that user, and this is the process that handles model text
+# from a queue. A dedicated account therefore gets /home and the socket taken
+# away. Running as hermes cannot: ProtectHome would hide the Hermes config the CLI
+# reads, and denying the socket could break whatever Hermes itself does, so there
+# the exposure stays a documented residual (RN-S31) instead of a silent half-fix.
+PROTECT_HOME='true'
+INACCESSIBLE_PATHS='/var/run/docker.sock'
+if [[ "$RUNNER_USER" == "hermes" ]]; then
+  PROTECT_HOME='false'
+  INACCESSIBLE_PATHS=''
+  echo "!! running as hermes: that account is in sudo and docker, so the runner" \
+       "inherits root-equivalent reach. A dedicated user + http mode closes it." >&2
+fi
+
 sed -e "s|@NODE@|$NODE_BIN|g" \
   -e "s|@REPO@|$REPO|g" \
   -e "s|@USER@|$RUNNER_USER|g" \
   -e "s|@ENV_FILE@|$ENV_FILE|g" \
   -e "s|@INSTALL_DIR@|$INSTALL_DIR|g" \
   -e "s|@WORK_DIR@|$WORK_DIR|g" \
+  -e "s|@PROTECT_HOME@|$PROTECT_HOME|g" \
+  -e "s|@INACCESSIBLE_PATHS@|$INACCESSIBLE_PATHS|g" \
+  -e "s|@PROXY_UNIT@|${PROXY_UNIT:+$PROXY_UNIT.service}|g" \
   "$SCRIPT_DIR/$UNIT_NAME.service" >"$UNIT_FILE"
 echo "==> wrote $UNIT_FILE"
+
+# --- the model gateway, which is a separate trust zone ---------------------
+# Rendered from its own template because the answer to "who runs this" is different:
+# the proxy must be the account with the Hermes login, while the runner must not be.
+if [[ -n "$PROXY_UNIT" ]]; then
+  PROXY_HOST="127.0.0.1"
+  PROXY_PORT="8645"
+  PROXY_UNIT_FILE="${PROXY_UNIT_FILE:-/etc/systemd/system/$PROXY_UNIT.service}"
+  sed -e "s|@REPO@|$REPO|g" \
+    -e "s|@PROXY_USER@|$PROXY_USER|g" \
+    -e "s|@PROXY_BIN@|$PROXY_BIN|g" \
+    -e "s|@PROXY_PROVIDER@|$PROXY_PROVIDER|g" \
+    -e "s|@PROXY_HOST@|$PROXY_HOST|g" \
+    -e "s|@PROXY_PORT@|$PROXY_PORT|g" \
+    "$SCRIPT_DIR/$PROXY_UNIT.service" >"$PROXY_UNIT_FILE"
+  echo "==> wrote $PROXY_UNIT_FILE (user $PROXY_USER, provider $PROXY_PROVIDER, $PROXY_HOST:$PROXY_PORT)"
+fi
 
 # --- hand the same token to the Worker ------------------------------------
 push_worker_secret() {
@@ -209,16 +315,49 @@ fi
 systemctl daemon-reload
 systemctl enable "$UNIT_NAME.service" >/dev/null 2>&1
 
+# The proxy has to be up before the self test can see it, and it has to be the hermes
+# account's own process, so this is the one place the installer starts something it does
+# not run as.
+if [[ -n "$PROXY_UNIT" ]]; then
+  systemctl enable "$PROXY_UNIT.service" >/dev/null 2>&1
+  systemctl restart "$PROXY_UNIT.service"
+  echo "==> waiting for $PROXY_UNIT on $PROXY_HOST:$PROXY_PORT"
+  PROXY_READY=0
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if curl -s -m 3 -o /dev/null "http://$PROXY_HOST:$PROXY_PORT/v1/models"; then PROXY_READY=1; break; fi
+    sleep 2
+  done
+  if [[ "$PROXY_READY" == 1 ]]; then
+    echo "==> proxy answering"
+  else
+    echo "!! $PROXY_HOST:$PROXY_PORT/v1/models did not answer; journalctl -u $PROXY_UNIT -n 30" \
+         "--no-pager will say why (a stopped proxy means jobs fail and re-queue)." >&2
+  fi
+fi
+
 # --- self test through systemd, so no secret lands in argv or in my shell --
+# The transient unit carries the same sandbox directives as the real service. Testing
+# unsandboxed and then starting sandboxed is how an install passes a self test and
+# then dies on the first claim, so the probe has to run in the cage it will live in.
 echo "==> self test (claims no job)"
+SELFTEST_ARGS=(
+  --quiet --wait
+  --unit="${UNIT_NAME}-selftest"
+  --property="EnvironmentFile=$ENV_FILE"
+  --property="User=$RUNNER_USER"
+  --property="Group=$RUNNER_USER"
+  --property="WorkingDirectory=$WORK_DIR"
+  --property="NoNewPrivileges=yes"
+  --property="PrivateTmp=yes"
+  --property="ProtectSystem=full"
+  --property="ProtectHome=$PROTECT_HOME"
+)
+if [[ -n "$INACCESSIBLE_PATHS" ]]; then
+  SELFTEST_ARGS+=(--property="InaccessiblePaths=$INACCESSIBLE_PATHS")
+fi
+
 SELFTEST_STATUS=0
-systemd-run --quiet --wait --unit="${UNIT_NAME}-selftest" \
-  --property="EnvironmentFile=$ENV_FILE" \
-  --property="User=$RUNNER_USER" \
-  --property="Group=$RUNNER_USER" \
-  --property="WorkingDirectory=$WORK_DIR" \
-  --property="NoNewPrivileges=yes" \
-  "$NODE_BIN" "$INSTALL_DIR/run-drafts.mjs" --self-test || SELFTEST_STATUS=$?
+systemd-run "${SELFTEST_ARGS[@]}" "$NODE_BIN" "$INSTALL_DIR/run-drafts.mjs" --self-test || SELFTEST_STATUS=$?
 
 if [[ "$SELFTEST_STATUS" -ne 0 ]]; then
   echo "!! self test failed (exit $SELFTEST_STATUS); the unit is installed but not started" >&2
@@ -229,7 +368,10 @@ fi
 systemctl restart "$UNIT_NAME.service"
 sleep 2
 systemctl --no-pager --full --lines=8 status "$UNIT_NAME.service" || true
+[[ -n "$PROXY_UNIT" ]] && systemctl --no-pager --full --lines=6 status "$PROXY_UNIT.service" || true
 printf '\n'
-echo "done. Follow it with: journalctl -u $UNIT_NAME -f"
-echo "Then: turn generation on in Content Studio settings, queue a topic, and the"
-echo "draft lands as READY_FOR_REVIEW for a human to approve."
+echo "done. Follow it with: journalctl -u $UNIT_NAME -f${PROXY_UNIT:+ -u $PROXY_UNIT}"
+echo "Then: set the approved source domains in Content Studio settings (an empty list"
+echo "means every source stays pending and the prompt ships no approved sources), turn"
+echo "generation on, queue a topic, and the draft lands as READY_FOR_REVIEW for a human"
+echo "to approve. Publishing stays manual (ADR-004)."

@@ -1365,8 +1365,10 @@ async function handleAdminAnalyticsOverview(context: RouteContext): Promise<Resp
 // minutes (the HudsAI nginx gives it 300s), which is longer than a Worker request
 // can be relied on, and the Hermes API is bound to loopback on the VPS. So
 // /admin/content/generate only queues a job; scripts/content-runner/run-drafts.mjs
-// on the VPS claims it, runs Hermes (the CLI one-shot by default, the loopback
-// API when RUNNER_MODE=http), and posts the text back. The
+// on the VPS claims it, calls Hermes, and posts the text back -- by default the
+// OpenAI-compatible endpoint of `hermes proxy` on 127.0.0.1:8645 (RUNNER_MODE=http,
+// so the queue-facing process needs none of the Hermes account reach); RUNNER_MODE=cli
+// runs the `hermes -z` one-shot instead. The
 // Worker parses, validates and stores -- a draft the Worker cannot parse is a
 // failed job, not a row.
 //
