@@ -280,27 +280,59 @@ async function selfTest(config) {
     }
   }
 
-  await check('worker health', async () => {
+  await check('worker reachable', async () => {
+    // Not /health: staging's nginx has no `location = /health`, so that path is
+    // answered by the SPA's index.html with a 200 and proves nothing about the
+    // Worker. /admin/counts is proxied, and only the Worker answers it with 401
+    // `unauthenticated` JSON -- a static root cannot produce that.
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 15_000)
     try {
-      const response = await fetch(`${config.apiOrigin}/health`, { signal: controller.signal })
-      if (!response.ok) throw new Error(`GET /health returned ${response.status}`)
-      return `${config.apiOrigin} -> ${response.status}`
+      const response = await fetch(`${config.apiOrigin}/admin/counts`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      }).catch(() => null)
+      if (!response) throw new Error(`${config.apiOrigin} did not answer`)
+      const payload = await response.json().catch(() => ({}))
+      if (response.status === 401 && payload?.error === 'unauthenticated') {
+        return `${config.apiOrigin} -> 401 unauthenticated, which only the Worker can say`
+      }
+      throw new Error(`${config.apiOrigin}/admin/counts returned ${response.status} ${JSON.stringify(payload).slice(0, 100)}`)
     } finally {
       clearTimeout(timer)
     }
   })
 
   await check('runner token accepted', async () => {
-    // An unauthorised token is rejected before the queue is touched, so this
-    // proves the secret without claiming anybody's job.
-    const response = await fetch(`${config.apiOrigin}/admin/content/jobs`, {
-      headers: { Accept: 'application/json', Authorization: `Bearer ${config.token}` },
-    })
-    if (response.status === 401 || response.status === 403) throw new Error(`the Worker rejected this token (${response.status})`)
-    if (response.status === 404) return 'jobs route not deployed yet'
-    return `token reaches the admin gate (${response.status})`
+    // `GET /admin/content/jobs` cannot answer this question: that route is behind
+    // requireAdminUser, so it returns 401 to every bearer whether or not the secret
+    // matches. A complete call for a job id that cannot exist can: the runner gate
+    // runs before any lookup, and the lookup then finds nothing and writes nothing.
+    // 404 job_not_found is therefore only reachable with a token that matched.
+    const probeId = '00000000-0000-4000-8000-000000000000'
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 20_000)
+    try {
+      const response = await fetch(`${config.apiOrigin}/admin/content/jobs/${probeId}/complete`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.token}`,
+        },
+        body: JSON.stringify({ content: '' }),
+        signal: controller.signal,
+      })
+      const payload = await response.json().catch(() => ({}))
+      if (response.status === 503) {
+        throw new Error('the Worker has no HUDS_RUNNER_TOKEN secret yet: cd worker && printf %s "$RUNNER_TOKEN" | npx wrangler secret put HUDS_RUNNER_TOKEN')
+      }
+      if (response.status === 401) throw new Error('the Worker rejected this token: HUDS_RUNNER_TOKEN does not equal RUNNER_TOKEN')
+      if (response.status === 404 && payload?.error === 'job_not_found') return 'accepted — the gate passed and the probe job was not found, which is the expected answer'
+      throw new Error(`unexpected ${response.status} ${JSON.stringify(payload).slice(0, 120)}`)
+    } finally {
+      clearTimeout(timer)
+    }
   })
 
   await check('work directory', () => {
