@@ -30,7 +30,7 @@ Two structural facts drive most of what follows.
 | RN-S3 | High | Data exposure | Public property API returns Draft and `hidden` rows and carries owner-PII columns; filtering exists only in the Next client. | yes |
 | RN-S4 | High | Secrets / PII | A 12 MB local D1 snapshot with users, a password hash, session token hashes and guest/owner data is committed to git and present on `origin/main`. | yes |
 | RN-S21 | High (latent) | Secrets in client | `VITE_REVALIDATE_SECRET` is a privileged shared secret read in browser code. Unset in this build, so inert; any build that sets it publishes a cache-flush credential. | yes |
-| RN-S28 | High | Data exposure | `/api/blog-posts` had no status predicate, so automation **Draft** posts were public (list and by-slug) on both origins. Found 2026-12-04 while porting the content engine; closed in code. | yes |
+| RN-S28 | High | Data exposure | `/api/blog-posts` had no status predicate, so automation **Draft** posts were public (list and by-slug) on both origins. Found 2026-12-04 while porting the content engine; closed and live on staging the same day. | yes |
 | RN-S5 | Medium-High | Media / XSS | `/media/*` is unauthenticated and serves uploader-controlled `Content-Type` on the API origin with `ACAO: *`. | yes |
 | RN-S6 | Medium | CORS | Allowlist ships two `localhost` ports and an unrelated client's domain with `Allow-Credentials: true`. | yes |
 | RN-S7 | Medium | Abuse | `/auth/reset-password` has no rate limit; `/auth/request-reset` has no per-email cap. | yes |
@@ -45,7 +45,7 @@ Two structural facts drive most of what follows.
 | RN-S23 | Medium | Transport | No CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy or HSTS on any server block. | yes |
 | RN-S24 | Medium | Perimeter | Origin answers on the bare IP, bypassing Cloudflare; nginx and Next.js versions disclosed. | yes |
 | RN-S16 | Medium | Logic | `/api/properties/:id/access` issues an `access_token` no route ever validates — dead gate. | yes |
-| RN-S29 | Medium | Logic | The content engine's transition map omitted `REVISION_REQUESTED → DRAFT` and every edge out of `FAILED_VALIDATION`, so the panel's Revise action could not succeed and a rejected draft was un-editable. Closed in code 2026-12-04. | yes |
+| RN-S29 | Medium | Logic | The content engine's transition map omitted `REVISION_REQUESTED → DRAFT` and every edge out of `FAILED_VALIDATION`, so the panel's Revise action could not succeed and a rejected draft was un-editable. Closed in code 2026-12-04, live with the same deploy. | yes |
 | RN-S30 | Medium | Credential design | `HUDS_RUNNER_TOKEN` is a static shared bearer secret for the draft queue: no expiry, no rotation path, not bound to a per-runner identity. Fail-closed (503) when unset. | yes |
 | RN-S15 | Medium | Duplication | Legacy `restnest-react` tree duplicates the admin app, including its own Supabase client. | no |
 | RN-S17 | Low | Abuse | Analytics/consent limits key on a client-supplied `visitorId`, so they are self-service. | yes |
@@ -387,7 +387,7 @@ Additional controls the spec requires that this pass confirms **missing outright
 
 Sections 2–12 stay as audited on 2026-12-03 so the evidence remains reviewable; this section records what has since been closed, by what change, and how it was verified.
 
-### RN-S1 + RN-S13 — closed in code 2026-12-04, not yet on the live Worker
+### RN-S1 + RN-S13 — closed in code and live on staging 2026-12-04 (Worker `0f867a14`)
 
 Recommendations 1 and 2 of §3 (RN-S1) were implemented together with the RN-S13 cookie fix, because both live in the same two functions.
 
@@ -421,7 +421,7 @@ Live state before this deploy, probed through `https://staging.restnest.ca` with
 
 Still open in this item:
 
-- **The live Worker has not been redeployed**, so staging still runs the pre-fix bundle and the RN-S1 finding is still live. Run `bash scripts/deploy-worker.sh`; the VPS has no cached wrangler auth and CI only runs `wrangler deploy --dry-run` (`.github/workflows/ci.yml:99`, "no deployment").
+- ~~The live Worker has not been redeployed~~ — **done 2026-12-04.** `scripts/deploy-worker.sh` published `restnest-staging-api` version `0f867a14-50d4-4eaa-8227-9293fe4f1b64` and the whole probe set passes against the live host: foreign-origin cookie writes to `/admin/users` and `/admin/rows/guests` → 403 `origin_not_allowed`, a cookie write with no `Origin` → 403 `origin_missing`, a same-origin write still → 401 (the panel can save), a cookie-less login → 401/429, `OPTIONS` → 204, and no `Set-Cookie` on a failed login with forged `X-Origin-Scheme`/`X-Forwarded-Proto`. RN-S1 and RN-S13 are no longer live findings.
 - **The gate inherits the CORS allowlist**, so it depends on `https://staging.restnest.ca` staying in `ALLOWED_ORIGINS` (`worker/wrangler.toml:9`, confirmed present in source). If a deployment drops it — or a `wrangler secret put ALLOWED_ORIGINS` overrides the var, which cannot be checked from the VPS without Cloudflare auth — same-origin admin writes fail closed with 403. The `same-origin write reaches auth` probe exists precisely to catch that.
 - **`X-CSRF-Token` is still advertised and still never verified** (`index.ts:50`). Recommendation 3 applies only if cross-origin direct mode is kept; otherwise the header should be deleted from `Access-Control-Allow-Headers`. Leaving it is the exact pattern §3 calls "worse than no header".
 - The guest cookie (`restnest_guest_session`) is not covered by the gate — it is `SameSite=Strict` today and its routes are not privileged, so it was left out deliberately to keep this change to the admin path.
@@ -449,7 +449,7 @@ Two things the review recommended showed up as real constraints while building i
 
 The residual exposure is within an admin's existing remit: an admin can now read ranked referrer hosts and country-level visitor counts, which is strictly less than what unauthenticated `/api/tables` and `/api/properties` leak until RN-S2/RN-S3 close. Verification is again local-simulation only — `scripts/qa-analytics-check.sh`, 49 probes, disposable identities, all rows deleted — and the live Worker still returns 404 for the route, with `scripts/deploy-worker.sh` asserting 401-instead-of-404 as the marker that it shipped. See `CHANGELOG.md` 2026-12-04.
 
-### RN-S28 + RN-S29 (+ RN-S30) — the content automation moved onto the Worker, 2026-12-04, not yet live
+### RN-S28 + RN-S29 (+ RN-S30) — the content automation moved onto the Worker, 2026-12-04, live on staging
 
 This is the batch §5 and §10 warned about in the abstract: a new privileged surface was added to the same codebase that has no database-level authorisation. `admin-server/` used to own `/api/admin/content/*` and validated a **Supabase** JWT; nothing about that engine is compatible with D1, and it was never running on this host. The routes are now `worker/src/index.ts` handlers under `/admin/content/*` over nine new tables (`worker/migrations/0008_content_automation.sql`), which means every authorisation claim in §1 applies to them with no backstop.
 
@@ -481,7 +481,8 @@ What the probe covers that a unit test cannot: 401/403/503 on every new route, t
 
 Still open in this item:
 
-- **Nothing is live.** Staging D1 has no `content_*` tables and the deployed Worker has no `/admin/content/*`; both halves wait on the same Cloudflare API token as RN-S1. Until then the admin SPA's new Content Studio tab renders its error banner — the published bundle calls routes the deployed Worker does not have.
+- ~~Nothing is live~~ — **applied and deployed 2026-12-04.** Migration 0008 ran against `restnest-staging` remotely (21 queries, 41 rows written, 9 tables, 0 data rows outside the settings seed), the ADR-004 `CHECK` refusal was re-verified on the remote database, and `restnest-staging-api@0f867a14` serves `/admin/content/*`. Live probes confirm 401 on the editorial routes, 503 `runner_not_configured` on the queue, and 403 `csrf_blocked` on the cross-origin claim/approve. RN-S28 measured directly: the public feed went from 39 rows including 2 Drafts to 37 all-Published rows with `drafts_included: false`, and both draft slugs 404 anonymously while a published slug returns 200.
+- **Deploy-time probes can lie, and one did.** The first run of `scripts/deploy-worker.sh` immediately after `wrangler deploy` returned reported 2 failures — a cookie write with no `Origin` at 401 and `POST /admin/content/jobs/claim` at 404 — in the same run where four other probes proved the new gate was answering 403. Both are precisely the previous bundle's behaviour, and both passed unchanged ~60 s later: Cloudflare activates a version across its edges *after* the upload is acknowledged, so an immediate probe set straddles two versions. The script now waits for a new-bundle marker (`/admin/analytics/overview` → 401, ≤120 s) and retries any mismatch once after 15 s before counting it as a failure. Treat a green `SKIP_DEPLOY=1 bash scripts/deploy-worker.sh` as the authoritative post-deploy state.
 - RN-S30's token has no rotation story and identifies "the runner", not "which runner". A second staging box, a leaked journal line, or a compromised Hermes user all hold the same write access; there is no per-runner secret, no expiry, and revocation means a `wrangler secret put` plus an EnvironmentFile rewrite.
 - The runner is a new host-level actor with network access and its own user (the account Hermes configured). Its systemd unit is sandboxed (`NoNewPrivileges`, `ProtectSystem=full`, `PrivateTmp`, `UMask=0077`) but deliberately not `ProtectHome`, because Hermes reads its config under that home — so model credentials stay reachable to the process that passes model text. Accepted for staging; RN-S23's missing transport headers and RN-S24's open origin still apply to how the runner reaches the Worker.
 - Drafts can carry unverified factual claims into `READY_FOR_REVIEW`. Validation checks structure (length, sources cited, links allowlisted, figures worth flagging) and turns numeric claims into `validation.warnings`, but nothing establishes that a number is *true*. The human step is the control, so its UI has to show warnings prominently — and that panel has not been walked in a browser by an agent, which is why it is stated as a gap rather than a pass.

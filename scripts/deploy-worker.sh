@@ -35,17 +35,45 @@ else
   echo "==> SKIP_DEPLOY set: verifying only"
 fi
 
+# wrangler returns as soon as the upload is accepted; Cloudflare then activates
+# the new version across its edges, so probes fired in the same second can still
+# reach the previous bundle. Observed on 2026-12-04 right after a real deploy:
+# the CSRF probes passed (new) while a cookie write with no Origin returned 401
+# and POST /admin/content/jobs/claim returned 404 -- both are exactly the old
+# bundle's behaviour, and both passed a minute later with no code change. Two
+# probes failing like that is propagation, not a regression, so wait for a
+# marker only the new bundle answers and retry a mismatch once before calling it.
+wait_for_bundle() {
+  local waited=0 code
+  while :; do
+    code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' "$BASE/admin/analytics/overview" 2>/dev/null || echo 000)
+    [[ "$code" == "401" ]] && { printf '  new bundle answering after %ss\n' "$waited"; return; }
+    if (( waited >= 120 )); then
+      printf '  [warn] marker still %s after %ss, probing anyway\n' "$code" "$waited"
+      return
+    fi
+    sleep 5; waited=$((waited + 5))
+  done
+}
+
 probe() { # <label> <expected-code(s, |-separated)> <curl args...>
   local label="$1" expected="$2"; shift 2
-  local out code body mark
-  out=$(curl -s -m 20 -w '\n%{http_code}' "$@") || out=$'\n000'
-  code="${out##*$'\n'}"
-  body="${out%$'\n'*}"
+  local attempt out code body mark
+  for attempt in 1 2; do
+    out=$(curl -s -m 20 -w '\n%{http_code}' "$@") || out=$'\n000'
+    code="${out##*$'\n'}"
+    body="${out%$'\n'*}"
+    [[ "$code" =~ ^($expected)$ ]] && break
+    # Only the retry is quiet; a second failure prints below as it always did.
+    [[ "$attempt" == 1 ]] && { printf '  [....] %-40s %s, retrying\n' "$label" "$code"; sleep 15; }
+  done
   mark="FAIL"
   [[ "$code" =~ ^($expected)$ ]] && mark="ok  "
   printf '  [%s] %-40s %s (want %s) %.80s\n' "$mark" "$label" "$code" "$expected" "$body"
   [[ "$mark" == "ok  " ]] || FAILED=$((FAILED + 1))
 }
+
+[[ -z "${SKIP_DEPLOY:-}" ]] && { echo "==> wait for edge activation"; wait_for_bundle; }
 
 echo "==> verify at $BASE"
 probe 'health'                          200 "$BASE/health"
