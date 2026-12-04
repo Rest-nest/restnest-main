@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, LayoutDashboard, Building, PenSquare, MapPin, Settings, ChartBar as BarChart3, MessageCircle, ChevronLeft, ChevronRight, Sparkles, TrendingUp, Users, Calendar, Target, Briefcase, Calculator, Shield } from 'lucide-react';
+import { X, LayoutDashboard, Building, PenSquare, MapPin, Settings, ChartBar as BarChart3, MessageCircle, ChevronLeft, ChevronRight, Sparkles, TrendingUp, Users, Calendar, Target, Briefcase, Calculator, Shield, FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SmartImage } from '@/components/ui/SmartImage';
 import { cn } from '@/lib/utils';
@@ -19,6 +19,7 @@ const navigation = [
   { name: 'Properties', id: 'properties', icon: Building },
   { name: 'Amenities', id: 'amenities', icon: Sparkles },
   { name: 'Blog', id: 'blog', icon: PenSquare },
+  { name: 'Content Automation', id: 'content', icon: FileText },
   { name: 'Experiences', id: 'experiences', icon: MapPin },
   { name: 'Inquiries', id: 'inquiries', icon: MessageCircle },
   { name: 'SEO Manager', id: 'seo', icon: Settings },

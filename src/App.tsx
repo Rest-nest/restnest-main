@@ -12,6 +12,10 @@ import { getAdminUser, onAdminAuthChange, getAdminRole } from '@/lib/admin-auth'
 const AnalyticsManager = lazy(() => import('@/components/admin/AnalyticsManager').then((module) => ({ default: module.AnalyticsManager })));
 const PropertiesManager = lazy(() => import('@/components/admin/PropertiesManager').then((module) => ({ default: module.PropertiesManager })));
 const BlogManager = lazy(() => import('@/components/admin/BlogManager').then((module) => ({ default: module.BlogManager })));
+// Lazy like the other tabs: the panel owns its own hooks, and in Worker mode those
+// hooks are the only caller of /admin/content/*. Routing it is what makes the
+// queue visible -- the component existed, compiled and was mounted by nothing.
+const ContentAutomationManager = lazy(() => import('@/components/admin/ContentAutomationManager').then((module) => ({ default: module.ContentAutomationManager })));
 const ExperiencesManager = lazy(() => import('@/components/admin/ExperiencesManager').then((module) => ({ default: module.ExperiencesManager })));
 const InquiriesManager = lazy(() => import('@/components/admin/InquiriesManager').then((module) => ({ default: module.InquiriesManager })));
 const OwnersManager = lazy(() => import('@/components/admin/OwnersManager').then((module) => ({ default: module.OwnersManager })));
@@ -123,6 +127,8 @@ function App() {
         return <AmenitiesManager />;
       case 'blog':
         return <BlogManager />;
+      case 'content':
+        return <ContentAutomationManager />;
       case 'experiences':
         return <ExperiencesManager />;
       case 'inquiries':

@@ -1,0 +1,36 @@
+[Unit]
+Description=RestNest content runner (Hermes drafts into the D1 review queue)
+Documentation=file:@REPO@/scripts/content-runner/run-drafts.mjs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The agent runs as its own user because that is where Hermes keeps its config and
+# credentials. The Worker runner token is read by PID 1 from the 0600 EnvironmentFile
+# and stripped from the child environment before Hermes starts (runner-core.childEnv).
+User=@USER@
+Group=@USER@
+EnvironmentFile=@ENV_FILE@
+ExecStart=@NODE@ @INSTALL_DIR@/run-drafts.mjs
+WorkingDirectory=@WORK_DIR@
+Restart=always
+RestartSec=15
+# A draft can take minutes; give the run room to finish before SIGKILL.
+TimeoutStopSec=900
+KillSignal=SIGTERM
+SyslogIdentifier=restnest-content-runner
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+# ProtectHome is deliberately NOT set: Hermes reads its config and writes session
+# history under the runner user's home, and a sandboxed /home makes every run fail
+# with a credentials error that looks like a model problem.
+ReadWritePaths=@WORK_DIR@
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

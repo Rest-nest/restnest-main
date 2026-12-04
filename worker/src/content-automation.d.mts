@@ -1,0 +1,313 @@
+/**
+ * Types for content-automation.mjs, the pure rules module behind /admin/content/*.
+ *
+ * The module stays plain JavaScript so scripts/content-automation.test.mjs can
+ * import and run it under `node --test` with no build step. Without this file,
+ * TypeScript infers its option objects from whichever properties happen to carry
+ * defaults in the destructuring pattern -- so `sources: []` arrived as `never[]`,
+ * `parseDraft()` lost its ok/draft discrimination, and the required keys of
+ * `planTransition()` were invisible to the compiler. Declaring the contract at
+ * the boundary keeps the rules testable and the handlers checked.
+ *
+ * content-automation.test.mjs asserts every name exported here exists on the
+ * real module, so the two files cannot drift silently.
+ */
+
+export type ContentState =
+  | 'IDEA'
+  | 'PLANNED'
+  | 'RESEARCHING'
+  | 'GENERATING'
+  | 'DRAFT'
+  | 'VALIDATING'
+  | 'FAILED_VALIDATION'
+  | 'READY_FOR_REVIEW'
+  | 'REVISION_REQUESTED'
+  | 'REJECTED'
+  | 'APPROVED'
+  | 'SCHEDULED'
+  | 'PUBLISHED'
+  | 'ARCHIVED'
+
+export type ContentActor = 'automation' | 'human'
+
+export type SqlParam = string | number | null
+export interface SqlQuery {
+  sql: string
+  params: SqlParam[]
+}
+
+export interface TransitionContext {
+  reviewerId?: string | null
+  hasApproval?: boolean
+}
+
+/** D1 has no row types; every shaper below takes whatever the driver returned. */
+export type RawRow = Record<string, any>
+
+export interface SettingsRow {
+  id: string
+  weekly_target: number
+  /** Always true: ADR-004 is not a switch, and the column CHECK says so too. */
+  approval_required: true
+  preferred_categories: string[]
+  target_destinations: string[]
+  preferred_word_count: number
+  generation_enabled: boolean
+  cost_limit: number
+  default_language: string
+  brand_voice: string | null
+  approved_source_domains: string[]
+  image_license: string | null
+  updated_at: string | null
+  updated_by: string | null
+}
+
+export interface TopicRow {
+  id: string
+  title: string
+  description: string
+  target_keyword: string | null
+  supporting_keywords: string[]
+  search_intent: string | null
+  destination: string | null
+  status: string
+  planned_date: string | null
+  opportunity_score: number | string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ArticleRow {
+  id: string
+  topic_id: string | null
+  title: string
+  slug: string
+  excerpt: string
+  status: string
+  source_type: string
+  language: string
+  category: string | null
+  target_keyword: string | null
+  supporting_keywords: string[]
+  meta_title: string | null
+  meta_description: string | null
+  blog_post_id: string | null
+  approved_by: string | null
+  approved_at: string | null
+  published_at: string | null
+  scheduled_at: string | null
+  image_license: string | null
+  validation_report: Record<string, any>
+  created_at: string
+  updated_at: string
+  content_generation_jobs: Array<Record<string, any>> | null
+  content_topics: { title: string; target_keyword: string | null } | null
+  content_reviews: Array<Record<string, any>> | null
+}
+
+export interface JobRow {
+  id: string
+  topic_id: string | null
+  article_id: string | null
+  status: 'queued' | 'running' | 'success' | 'failed'
+  provider: string
+  model: string | null
+  prompt_version: string
+  attempt_count: number
+  token_usage: number
+  estimated_cost: number
+  last_error: string | null
+  claimed_at: string | null
+  started_at: string | null
+  completed_at: string | null
+  created_at: string
+  topic_title: string | null
+}
+
+export interface GeneratedDraft {
+  title: string
+  excerpt: string
+  body: string
+  meta_title: string
+  meta_description: string
+}
+
+export interface PayloadSource {
+  title: string
+  url: string
+  publisher: string | null
+  claim_summary: string | null
+}
+
+export interface GenerationPayload {
+  model: string
+  temperature: number
+  max_tokens: number
+  prompt_version: string
+  messages: Array<{ role: 'system' | 'user'; content: string }>
+  approvedSources: PayloadSource[]
+  heldSources: Array<PayloadSource & { reason: string }>
+  warnings: string[]
+  idempotency_key: string | null
+}
+
+export interface ValidationCheck {
+  name: string
+  passed: boolean
+  detail: string | null
+}
+
+export interface ValidationResult {
+  passed: boolean
+  checks: ValidationCheck[]
+  warnings: string[]
+  report: {
+    passed: boolean
+    checks: ValidationCheck[]
+    warnings: string[]
+    prompt_version: string
+    validated_at: string | null
+  }
+}
+
+export interface ReviewPlan {
+  status: 'approved' | 'rejected' | 'revision_requested'
+  comments: string | null
+  reviewerId: string | null
+}
+
+export interface TransitionPlan {
+  to: ContentState
+  updates: Record<string, unknown>
+  review: ReviewPlan | null
+  actor: ContentActor
+  revision?: {
+    title: string
+    body: string
+    editor_id: string | null
+    change_summary: string
+  }
+  /** Approving an article with no linked blog_posts row asks for one to be made. */
+  ensureBlogPost?: boolean
+  blogPostId?: string | null
+  /** True when APPROVED hopped through SCHEDULED to reach PUBLISHED. */
+  viaSchedule?: boolean
+}
+
+export interface TransitionInput {
+  action: string
+  article: RawRow | null
+  reviewerId?: string | null
+  comments?: string
+  title?: string
+  body?: string
+  scheduledAt?: string
+  now: string
+  blogPostId?: string | null
+}
+
+export type DraftParseResult =
+  | { ok: true; draft: GeneratedDraft }
+  | { ok: false; error: string }
+
+export const PROMPT_VERSION: string
+export const DEFAULT_PROVIDER: string
+export const DEFAULT_MODEL: string
+export const STALE_JOB_SECONDS: number
+
+export const LIMITS: {
+  title: number
+  slug: number
+  excerpt: number
+  metaTitle: number
+  metaDescription: number
+  body: number
+  brandVoice: number
+  sources: number
+  keywords: number
+  errorText: number
+}
+
+export const CONTENT_STATES: readonly string[]
+export const HUMAN_ACTIONS: readonly string[]
+export const AUTOMATION_ACTIONS: readonly string[]
+export const ACTIONS: readonly string[]
+
+export class ContentTransitionError extends Error {
+  constructor(message: string)
+  name: string
+}
+
+/** The actor comes from the action, never from the request body. */
+export function actorForAction(action: string): ContentActor
+export function requiresHumanApproval(to: string): boolean
+export function canTransition(
+  from: string,
+  to: string,
+  actor: ContentActor,
+  context?: TransitionContext,
+): boolean
+export function assertTransition(
+  from: string,
+  to: string,
+  actor: ContentActor,
+  context?: TransitionContext,
+): void
+
+export function text(value: unknown, max?: number): string
+export function jsonList(value: unknown): string[]
+export function jsonObject(value: unknown): Record<string, any>
+export function toJsonText(value: unknown): string
+export function booleanFlag(value: unknown): boolean
+
+export function slugify(value: unknown): string
+export function uniqueSlug(base: string, salt?: string): string
+
+export function hostOf(url: string): string
+export function normalizeDomain(value: unknown): string
+export function isApprovedUrl(url: unknown, domains?: readonly string[]): boolean
+export function safeUrl(value: unknown): string | null
+
+export function settingsRow(row: RawRow | null | undefined): SettingsRow | null
+export function topicRow(row: RawRow | null | undefined): TopicRow | null
+export function articleRow(row: RawRow | null | undefined): ArticleRow | null
+export function jobRow(row: RawRow | null | undefined): JobRow | null
+
+export function oldestQueuedJob(): SqlQuery
+export function claimJobQuery(id: string, now: string, maxAttempts?: number): SqlQuery
+export function reapStaleJobsQuery(now: string, olderThanIso: string, seconds?: number): SqlQuery
+export function isStale(claimedAtIso: string | null | undefined, nowMs: number, seconds?: number): boolean
+export function jobIdempotencyKey(topicId: string, promptVersion?: string): string
+
+export function weeklyPlan(input: {
+  weeklyTarget?: number
+  generatedThisWeek?: number
+  eligibleTopics?: number
+}): { toQueue: number; skipped: string | null }
+
+export function buildGenerationPayload(input?: {
+  topic?: TopicRow | RawRow | null
+  settings?: SettingsRow | RawRow | null
+  sources?: readonly Array<Record<string, any>>
+  promptVersion?: string
+  model?: string
+}): GenerationPayload
+
+export function parseDraft(rawContent: unknown): DraftParseResult
+
+export function validateDraft(input?: {
+  draft?: GeneratedDraft | RawRow | null
+  settings?: SettingsRow | RawRow | null
+  sources?: readonly Array<Record<string, any>>
+  language?: string
+}): ValidationResult
+
+export function automationPathAfterDraft(validationPassed: boolean): string[]
+
+/** Decide the full effect of an action without touching the database. */
+export function planTransition(input: TransitionInput): TransitionPlan
+export function publishTargetStatus(from: string): ContentState
+
+export function tokenMatches(candidate: unknown, expected: unknown): Promise<boolean>
+export function bearerToken(headerValue: string | null | undefined): string

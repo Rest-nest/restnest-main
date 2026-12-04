@@ -1,5 +1,32 @@
 import { createD1Adapter } from './adapter'
 import { buildOverview, overviewQueries, resolveRange } from './analytics-overview.mjs'
+import {
+  PROMPT_VERSION,
+  articleRow,
+  booleanFlag,
+  buildGenerationPayload,
+  claimJobQuery,
+  isApprovedUrl,
+  jobIdempotencyKey,
+  jobRow,
+  jsonList,
+  oldestQueuedJob,
+  normalizeDomain,
+  parseDraft,
+  planTransition,
+  reapStaleJobsQuery,
+  settingsRow,
+  text as contentText,
+  toJsonText,
+  tokenMatches,
+  bearerToken,
+  topicRow,
+  uniqueSlug,
+  validateDraft,
+  weeklyPlan,
+  LIMITS as CONTENT_LIMITS,
+} from './content-automation.mjs'
+import type { TransitionPlan } from './content-automation.mjs'
 import { changesQuery, parseSince, resolveChangeTables } from './changes.mjs'
 import { ledgerSyncStatements } from './ledger.mjs'
 import { PUBLIC_TABLES } from './tables'
@@ -339,6 +366,25 @@ function normalizeBlogPost(row: Record<string, unknown> | null): Record<string, 
   return result
 }
 
+// The public blog routes used to return every row in blog_posts regardless of
+// status, which put the two 'Draft' posts already in D1 on the live staging blog.
+// That was harmless while only humans wrote posts; the automation pipeline creates
+// a Draft row for every generated article, so unpublished AI copy becomes routine
+// and the read side has to filter (RN-S28).
+function isPublishedPost(row: Record<string, unknown>): boolean {
+  return String(row.status ?? '').trim().toLowerCase() === 'published'
+}
+
+async function isContentAdmin(context: RouteContext): Promise<boolean> {
+  try {
+    const user = await getSessionUser(context.db, context.request)
+    if (!user) return false
+    return await isAdmin(context.db, user.id)
+  } catch {
+    return false
+  }
+}
+
 async function fetchExperienceImages(
   db: ReturnType<typeof createD1Adapter>,
   experienceId: unknown,
@@ -381,9 +427,15 @@ async function listBlogPosts(context: RouteContext): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
   const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
+  const includeDrafts = await isContentAdmin(context)
   try {
-    const rows = await context.db.all<Record<string, unknown>>('SELECT * FROM blog_posts ORDER BY publish_date DESC, created_at DESC LIMIT ? OFFSET ?', [limit, offset])
-    return jsonMedia(context, { rows: rows.map((row) => normalizeBlogPost(row)), limit, offset }, 200, headers)
+    const rows = await context.db.all<Record<string, unknown>>(
+      `SELECT * FROM blog_posts
+        ${includeDrafts ? '' : `WHERE LOWER(TRIM(COALESCE("status", ''))) = 'published'`}
+        ORDER BY publish_date DESC, created_at DESC LIMIT ? OFFSET ?`,
+      [limit, offset],
+    )
+    return jsonMedia(context, { rows: rows.map((row) => normalizeBlogPost(row)), limit, offset, drafts_included: includeDrafts }, 200, headers)
   } catch (error) {
     return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
@@ -392,9 +444,16 @@ async function listBlogPosts(context: RouteContext): Promise<Response> {
 async function getBlogPostBySlug(context: RouteContext, slug: string): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   if (!slug) return json({ error: 'slug_required' }, 400, headers)
-  const row = await context.db.first<Record<string, unknown>>('SELECT * FROM blog_posts WHERE slug = ? LIMIT 1', [slug])
-  if (!row) return json({ error: 'not_found' }, 404, headers)
-  return jsonMedia(context, { row: normalizeBlogPost(row) }, 200, headers)
+  try {
+    const row = await context.db.first<Record<string, unknown>>('SELECT * FROM blog_posts WHERE slug = ? LIMIT 1', [slug])
+    // A draft answers 404 rather than 403: confirming that an unpublished slug
+    // exists is itself a leak, and the public site has no use for that answer.
+    if (row && !isPublishedPost(row) && !(await isContentAdmin(context))) return json({ error: 'not_found' }, 404, headers)
+    if (!row) return json({ error: 'not_found' }, 404, headers)
+    return jsonMedia(context, { row: normalizeBlogPost(row) }, 200, headers)
+  } catch (error) {
+    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  }
 }
 
 async function listRows(context: RouteContext, table: string): Promise<Response> {
@@ -1293,6 +1352,923 @@ async function handleAdminAnalyticsOverview(context: RouteContext): Promise<Resp
   }), 200, headers)
 }
 
+// --- Content automation (/admin/content/*) ----------------------------------
+//
+// These routes belonged to admin-server/, which authenticated a *Supabase* JWT
+// and is neither built nor running on this host. The rows they serve now live in
+// D1, so the routes live here and the boundary is the same requireAdminUser every
+// other admin route uses (there is no RLS in D1 to fall back on). The editorial
+// rules -- what may move to which status, what counts as a draft, which sources
+// may be cited -- are in content-automation.mjs, where they are unit-tested.
+//
+// Generation is deliberately not performed here. A Hermes agent run takes
+// minutes (the HudsAI nginx gives it 300s), which is longer than a Worker request
+// can be relied on, and the Hermes API is bound to loopback on the VPS. So
+// /admin/content/generate only queues a job; scripts/content-runner/run-drafts.mjs
+// on the VPS claims it, runs Hermes (the CLI one-shot by default, the loopback
+// API when RUNNER_MODE=http), and posts the text back. The
+// Worker parses, validates and stores -- a draft the Worker cannot parse is a
+// failed job, not a row.
+//
+// The runner authenticates with HUDS_RUNNER_TOKEN rather than a session cookie:
+// it has no browser, and the CSRF gate in request-security.mjs only applies to
+// cookie-bearing writes. An unset token answers 503 instead of accepting
+// anything, so a half-configured deploy cannot open a write path.
+//
+// The content tables stay out of ADMIN_TABLES on purpose. /admin/rows/<table>
+// takes arbitrary column writes, and a PATCH that set status='PUBLISHED' would
+// walk straight past ADR-004.
+
+const CONTENT_JOB_MAX_ATTEMPTS = 3
+const CONTENT_TOPIC_COLUMNS = `"id", "title", "description", "target_keyword", "supporting_keywords",
+  "search_intent", "destination", "status", "planned_date", "opportunity_score", "created_at", "updated_at"`
+
+function inPlaceholders(values: unknown[]): string {
+  return values.map(() => '?').join(', ')
+}
+
+function contentError(context: RouteContext, error: unknown, headers: HeadersInit, label = 'query_failed'): Response {
+  return json(
+    { error: label, message: error instanceof Error ? error.message : String(error) },
+    500,
+    headers,
+  )
+}
+
+async function readContentBody(context: RouteContext, headers: HeadersInit): Promise<Record<string, unknown> | Response> {
+  try {
+    return await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+}
+
+function contentSettings(db: ReturnType<typeof createD1Adapter>): Promise<Record<string, unknown> | null> {
+  return db.first<Record<string, unknown>>(`SELECT * FROM "content_automation_settings" WHERE "id" = 'default'`)
+}
+
+async function requireContentRunner(context: RouteContext, headers: HeadersInit): Promise<Response | null> {
+  const expected = typeof context.env.HUDS_RUNNER_TOKEN === 'string' ? context.env.HUDS_RUNNER_TOKEN : ''
+  if (!expected) return json({ error: 'runner_not_configured' }, 503, headers)
+  const provided = bearerToken(context.request.headers.get('Authorization'))
+  if (!(await tokenMatches(provided, expected))) return json({ error: 'runner_unauthorized' }, 401, headers)
+  return null
+}
+
+/**
+ * Ask the public Next.js site to drop its cached copy of a post. Only
+ * REVALIDATE_API_ORIGIN is honoured -- the admin-server also fell back to
+ * NEXT_PUBLIC_SITE_URL, which on a staging box would point a publish at
+ * restnest.ca. An unconfigured origin is reported, never guessed at.
+ */
+async function revalidateBlog(slug: string, env: Env): Promise<Record<string, unknown>> {
+  const origin = (env.REVALIDATE_API_ORIGIN || '').replace(/\/+$/, '')
+  const secret = env.REVALIDATE_SECRET || ''
+  if (!origin || !secret) {
+    return { revalidated: false, reason: 'REVALIDATE_API_ORIGIN and REVALIDATE_SECRET are not configured on the Worker' }
+  }
+  if (!/^[a-z0-9-]+$/.test(slug)) return { revalidated: false, reason: 'unsafe article slug' }
+  if (origin.replace(/^https?:\/\//, '').split('/')[0] === 'restnest.ca') {
+    return { revalidated: false, reason: 'refusing to revalidate the production origin from staging' }
+  }
+  try {
+    const response = await fetch(`${origin}/api/revalidate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-revalidate-secret': secret },
+      body: JSON.stringify({ paths: ['/blog', `/blog/${slug}`] }),
+    })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) return { revalidated: false, reason: `revalidate endpoint returned ${response.status}`, response: payload }
+    return { revalidated: true, response: payload }
+  } catch (error) {
+    return { revalidated: false, reason: error instanceof Error ? error.message : 'revalidation request failed' }
+  }
+}
+
+// --- topics ---
+
+async function handleContentTopics(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const limit = boundedInt(context.url.searchParams.get('limit'), 100, 1, 200)
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(
+      `SELECT ${CONTENT_TOPIC_COLUMNS} FROM "content_topics" ORDER BY "created_at" DESC LIMIT ?`,
+      [limit],
+    )
+    return json({ topics: rows.map((row) => topicRow(row)) }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers)
+  }
+}
+
+async function handleCreateTopic(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  const body = await readContentBody(context, headers)
+  if (body instanceof Response) return body
+
+  const title = contentText(body.title, CONTENT_LIMITS.title)
+  if (!title) return json({ error: 'title_is_required' }, 400, headers)
+
+  const keywords = (Array.isArray(body.supportingKeywords) ? body.supportingKeywords : [])
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim().slice(0, 80))
+    .filter(Boolean)
+    .slice(0, CONTENT_LIMITS.keywords)
+
+  const now = nowIso()
+  const topicId = crypto.randomUUID()
+  const settings = settingsRow(await contentSettings(context.db).catch(() => null))
+  const approvedDomains = settings?.approved_source_domains ?? []
+  const warnings: string[] = []
+
+  try {
+    await context.db.batch([
+      {
+        sql: `INSERT INTO "content_topics" ("id", "title", "description", "target_keyword", "supporting_keywords",
+                 "search_intent", "destination", "status", "created_at", "updated_at")
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'IDEA', ?, ?)`,
+        params: [
+          topicId,
+          title,
+          contentText(body.description, 2000),
+          contentText(body.targetKeyword, 200) || null,
+          toJsonText(keywords),
+          contentText(body.searchIntent, 200) || null,
+          contentText(body.destination, 120) || null,
+          now,
+          now,
+        ],
+      },
+    ])
+  } catch (error) {
+    return contentError(context, error, headers, 'topic_create_failed')
+  }
+
+  const candidates = (Array.isArray(body.sources) ? body.sources : []).slice(0, CONTENT_LIMITS.sources)
+  const rows: unknown[][] = []
+  for (const candidate of candidates) {
+    const source = (candidate && typeof candidate === 'object' ? candidate : {}) as Record<string, unknown>
+    const url = (() => {
+      try {
+        const parsed = new URL(String(source.url || '').trim())
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : null
+      } catch {
+        return null
+      }
+    })()
+    if (!url) {
+      warnings.push('A research source was skipped because its URL was invalid.')
+      continue
+    }
+    const host = url.hostname.toLowerCase().replace(/^www\./, '')
+    // The same helper the generation payload uses to decide what may be cited.
+    // Inlining `host.endsWith('.' + domain)` here would let a bare TLD in
+    // approved_source_domains admit every second-level host under it.
+    const approved = isApprovedUrl(url.toString(), approvedDomains)
+    if (!approved) warnings.push(`Source held for review (domain not approved): ${host}`)
+    rows.push([
+      crypto.randomUUID(),
+      topicId,
+      contentText(source.title || host, 200) || host,
+      url.toString(),
+      contentText(source.publisher, 120) || null,
+      contentText(source.claimSummary, 1000) || null,
+      approved ? 'verified' : 'pending',
+      now,
+      now,
+    ])
+  }
+
+  for (const row of rows) {
+    try {
+      await context.db.run(
+        `INSERT INTO "content_research_sources" ("id", "topic_id", "source_title", "source_url", "publisher",
+           "claim_summary", "verification_status", "retrieved_at", "created_at")
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        row,
+      )
+    } catch (error) {
+      warnings.push('Research sources could not be saved.')
+      break
+    }
+  }
+
+  return json({ topicId, warnings, approvedDomains }, 201, headers)
+}
+
+// --- articles ---
+
+async function handleContentArticles(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  const limit = boundedInt(context.url.searchParams.get('limit'), 100, 1, 200)
+  const status = contentText(context.url.searchParams.get('status'), 40).toUpperCase()
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(
+      `SELECT a.*, t."title" AS topic_title, t."target_keyword" AS topic_keyword
+         FROM "content_articles" a
+         LEFT JOIN "content_topics" t ON t."id" = a."topic_id"
+        ${status ? 'WHERE a."status" = ?' : ''}
+        ORDER BY a."updated_at" DESC LIMIT ?`,
+      status ? [status, limit] : [limit],
+    )
+
+    const ids = rows.map((row) => row.id).filter((id): id is string => typeof id === 'string')
+    let jobs: Record<string, unknown>[] = []
+    let reviews: Record<string, unknown>[] = []
+    if (ids.length > 0) {
+      jobs = await context.db.all<Record<string, unknown>>(
+        `SELECT "article_id", "provider", "model", "status" FROM "content_generation_jobs"
+          WHERE "article_id" IN (${inPlaceholders(ids)}) ORDER BY "created_at" DESC`,
+        ids,
+      )
+      reviews = await context.db.all<Record<string, unknown>>(
+        `SELECT "article_id", "status", "reviewed_at" FROM "content_reviews"
+          WHERE "article_id" IN (${inPlaceholders(ids)}) ORDER BY "reviewed_at" DESC`,
+        ids,
+      )
+    }
+    const group = (rowsIn: Record<string, unknown>[]) => {
+      const map = new Map<string, Record<string, unknown>[]>()
+      for (const row of rowsIn) {
+        const key = String(row.article_id)
+        const bucket = map.get(key) ?? []
+        bucket.push(row)
+        map.set(key, bucket)
+      }
+      return map
+    }
+    const jobMap = group(jobs)
+    const reviewMap = group(reviews)
+
+    const articles = rows.map((row) => articleRow({
+      ...row,
+      jobs: jobMap.get(String(row.id)) ?? [],
+      reviews: reviewMap.get(String(row.id)) ?? [],
+    }))
+    return json({ articles }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers)
+  }
+}
+
+async function handleContentArticle(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  try {
+    const row = await context.db.first<Record<string, unknown>>(
+      `SELECT a.*, t."title" AS topic_title, t."target_keyword" AS topic_keyword
+         FROM "content_articles" a
+         LEFT JOIN "content_topics" t ON t."id" = a."topic_id"
+        WHERE a."id" = ? LIMIT 1`,
+      [id],
+    )
+    if (!row) return json({ error: 'article_not_found' }, 404, headers)
+
+    const [jobs, reviews, revisions, sources] = await Promise.all([
+      context.db.all<Record<string, unknown>>(
+        `SELECT "provider", "model", "status", "prompt_version", "token_usage", "last_error", "created_at", "completed_at"
+           FROM "content_generation_jobs" WHERE "article_id" = ? ORDER BY "created_at" DESC LIMIT 10`, [id]),
+      context.db.all<Record<string, unknown>>(
+        `SELECT "status", "comments", "reviewed_at", "reviewer_id" FROM "content_reviews"
+          WHERE "article_id" = ? ORDER BY "reviewed_at" DESC LIMIT 20`, [id]),
+      context.db.all<Record<string, unknown>>(
+        `SELECT "revision_number", "change_summary", "created_at", "editor_id" FROM "content_article_revisions"
+          WHERE "article_id" = ? ORDER BY "revision_number" DESC LIMIT 20`, [id]),
+      context.db.all<Record<string, unknown>>(
+        `SELECT "source_title", "source_url", "publisher", "claim_summary", "verification_status"
+           FROM "content_research_sources" WHERE "article_id" = ? ORDER BY "created_at" ASC LIMIT 20`, [id]),
+    ])
+
+    return json({
+      article: {
+        ...articleRow({ ...row, jobs, reviews }),
+        body: row.body ?? '',
+        content_article_revisions: revisions,
+        content_research_sources: sources,
+      },
+    }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers)
+  }
+}
+
+async function handleContentArticleTransition(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  const body = await readContentBody(context, headers)
+  if (body instanceof Response) return body
+
+  const action = contentText(body.action, 40).toLowerCase()
+  const reviewerId = String(admin.id ?? '')
+  const now = nowIso()
+
+  try {
+    const settings = await contentSettings(context.db)
+    if (settings && !booleanFlag(settings.approval_required)) {
+      return json({ error: 'ADR-004 requires human approval; settings cannot disable it' }, 409, headers)
+    }
+
+    const article = await context.db.first<Record<string, unknown>>(
+      `SELECT "id", "title", "slug", "body", "status", "approved_by", "approved_at", "blog_post_id", "published_at"
+         FROM "content_articles" WHERE "id" = ? LIMIT 1`,
+      [id],
+    )
+    if (!article) return json({ error: 'article_not_found' }, 404, headers)
+
+    let plan: TransitionPlan
+    try {
+      plan = planTransition({
+        action,
+        article: {
+          id: String(article.id),
+          title: String(article.title ?? ''),
+          slug: String(article.slug ?? ''),
+          body: String(article.body ?? ''),
+          status: String(article.status ?? ''),
+          approved_by: article.approved_by ?? null,
+          approved_at: article.approved_at ?? null,
+          blog_post_id: article.blog_post_id ?? null,
+        },
+        reviewerId,
+        comments: typeof body.comments === 'string' ? body.comments : '',
+        title: typeof body.title === 'string' ? body.title : '',
+        body: typeof body.body === 'string' ? body.body : '',
+        scheduledAt: typeof body.scheduledAt === 'string' ? body.scheduledAt : '',
+        now,
+      })
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'transition failed' }, 409, headers)
+    }
+
+    const updates: Record<string, unknown> = { ...(plan.updates as Record<string, unknown>), status: plan.to }
+    const columns = Object.keys(updates)
+    await context.db.run(
+      `UPDATE "content_articles" SET ${columns.map((column) => `"${column}" = ?`).join(', ')} WHERE "id" = ?`,
+      [...columns.map((column) => updates[column]), id],
+    )
+
+    if (plan.review) {
+      await context.db.run(
+        `INSERT INTO "content_reviews" ("id", "article_id", "reviewer_id", "status", "comments", "reviewed_at")
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [crypto.randomUUID(), id, plan.review.reviewerId ?? null, plan.review.status, plan.review.comments, now],
+      )
+    }
+
+    if (plan.revision) {
+      const top = await context.db.first<{ revision_number: number }>(
+        `SELECT MAX("revision_number") AS revision_number FROM "content_article_revisions" WHERE "article_id" = ?`,
+        [id],
+      )
+      await context.db.run(
+        `INSERT INTO "content_article_revisions" ("id", "article_id", "revision_number", "title", "body", "editor_id",
+           "change_summary", "created_at")
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          crypto.randomUUID(),
+          id,
+          Number(top?.revision_number ?? 0) + 1,
+          plan.revision.title,
+          plan.revision.body,
+          plan.revision.editor_id ?? reviewerId,
+          plan.revision.change_summary,
+          now,
+        ],
+      )
+    }
+
+    // Approving creates the blog_posts row in Draft status, so a later human
+    // publish has something to flip. Automation never writes this row as
+    // Published: only the publish branch below does, and only with approval.
+    let blogPostId = article.blog_post_id ? String(article.blog_post_id) : null
+    if (plan.ensureBlogPost && !blogPostId) {
+      blogPostId = crypto.randomUUID()
+      await context.db.run(
+        `INSERT INTO "blog_posts" ("id", "created_at", "updated_at", "title", "slug", "excerpt", "content",
+           "author", "tags", "status", "is_featured", "publish_date")
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'AI Draft — awaiting human approval', ?, 'Draft', 0, NULL)`,
+        [
+          blogPostId,
+          now,
+          now,
+          String(article.title ?? ''),
+          String(article.slug ?? ''),
+          String((await context.db.first<{ excerpt: string }>(
+            `SELECT "excerpt" FROM "content_articles" WHERE "id" = ?`, [id],
+          ))?.excerpt ?? ''),
+          String(article.body ?? ''),
+          toJsonText([]),
+        ],
+      )
+      await context.db.run(`UPDATE "content_articles" SET "blog_post_id" = ? WHERE "id" = ?`, [blogPostId, id])
+    }
+
+    let revalidation: Record<string, unknown> | undefined
+    if (action === 'publish') {
+      if (!blogPostId) return json({ error: 'article_is_not_linked_to_a_blog_post' }, 409, headers)
+      const contentUpdates: Record<string, unknown> = {
+        title: updates.title ?? article.title,
+        content: updates.body ?? article.body,
+        status: 'Published',
+        publish_date: now.slice(0, 10),
+        updated_at: now,
+      }
+      const contentColumns = Object.keys(contentUpdates)
+      await context.db.run(
+        `UPDATE "blog_posts" SET ${contentColumns.map((column) => `"${column}" = ?`).join(', ')} WHERE "id" = ?`,
+        [...contentColumns.map((column) => contentUpdates[column]), blogPostId],
+      )
+      await context.db.run(
+        `INSERT INTO "content_publication_jobs" ("id", "article_id", "scheduled_at", "status", "attempts",
+           "published_at", "idempotency_key", "created_at")
+         VALUES (?, ?, ?, 'success', 1, ?, ?, ?)`,
+        [crypto.randomUUID(), id, now, now, `publish-${id}-${now}`, now],
+      )
+      revalidation = await revalidateBlog(String(article.slug ?? ''), context.env)
+    }
+
+    return json({ ok: true, articleId: id, status: plan.to, actor: plan.actor, blogPostId, revalidation }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'transition_failed')
+  }
+}
+
+// --- queue ---
+
+async function queueGenerationJob(
+  db: ReturnType<typeof createD1Adapter>,
+  topic: Record<string, unknown>,
+  now: string,
+): Promise<{ jobId: string; reused: boolean; status: string }> {
+  const key = jobIdempotencyKey(String(topic.id))
+  const existing = await db.first<Record<string, unknown>>(
+    `SELECT "id", "status" FROM "content_generation_jobs" WHERE "idempotency_key" = ? AND "status" IN ('queued', 'running')
+      ORDER BY "created_at" DESC LIMIT 1`,
+    [key],
+  )
+  if (existing) return { jobId: String(existing.id), reused: true, status: String(existing.status) }
+
+  const jobId = crypto.randomUUID()
+  await db.run(
+    `INSERT INTO "content_generation_jobs" ("id", "topic_id", "status", "provider", "model", "prompt_version",
+       "attempt_count", "idempotency_key", "created_at", "updated_at")
+     VALUES (?, ?, 'queued', 'hudsai', ?, ?, 0, ?, ?, ?)`,
+    [jobId, String(topic.id), 'hermes-agent', PROMPT_VERSION, key, now, now],
+  )
+  if (topic.status === 'IDEA') {
+    await db.run(`UPDATE "content_topics" SET "status" = 'PLANNED', "updated_at" = ? WHERE "id" = ?`, [now, String(topic.id)])
+  }
+  return { jobId, reused: false, status: 'queued' }
+}
+
+async function handleContentGenerate(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  const body = await readContentBody(context, headers)
+  if (body instanceof Response) return body
+
+  const topicId = contentText(body.topicId, 60)
+  if (!topicId) return json({ error: 'topicId_is_required' }, 400, headers)
+
+  try {
+    const topic = await context.db.first<Record<string, unknown>>(
+      `SELECT ${CONTENT_TOPIC_COLUMNS} FROM "content_topics" WHERE "id" = ? LIMIT 1`,
+      [topicId],
+    )
+    if (!topic) return json({ error: 'topic_not_found' }, 404, headers)
+
+    const queued = await queueGenerationJob(context.db, topic, nowIso())
+    return json({
+      ...queued,
+      articleId: null,
+      warnings: ['The draft is written by the HudsAI runner on the VPS; the panel updates when it posts the result back.'],
+    }, queued.reused ? 200 : 202, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'enqueue_failed')
+  }
+}
+
+async function handleContentGenerateWeekly(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  try {
+    const settings = settingsRow(await contentSettings(context.db))
+    if (!settings?.generation_enabled) return json({ skipped: 'generation disabled', generated: 0 }, 200, headers)
+
+    const weekStart = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+    const generated = await context.db.first<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM "content_articles" WHERE "source_type" = 'automation' AND "created_at" >= ?`,
+      [weekStart],
+    )
+    const eligible = await context.db.all<Record<string, unknown>>(
+      `SELECT ${CONTENT_TOPIC_COLUMNS} FROM "content_topics"
+        WHERE "status" IN ('IDEA', 'PLANNED') ORDER BY "created_at" ASC LIMIT 50`,
+    )
+    const plan = weeklyPlan({
+      weeklyTarget: settings?.weekly_target ?? 5,
+      generatedThisWeek: Number(generated?.count ?? 0),
+      eligibleTopics: eligible.length,
+    })
+    if (plan.toQueue === 0) return json({ skipped: plan.skipped, generated: 0 }, 200, headers)
+
+    const now = nowIso()
+    const results: Record<string, unknown>[] = []
+    for (const topic of eligible.slice(0, plan.toQueue)) {
+      try {
+        const queued = await queueGenerationJob(context.db, topic, now)
+        results.push({ topicId: topic.id, jobId: queued.jobId, reused: queued.reused })
+      } catch (error) {
+        results.push({ topicId: topic.id, error: error instanceof Error ? error.message : 'enqueue failed' })
+      }
+    }
+    return json({
+      generated: results.filter((row) => row.jobId && !row.reused).length,
+      queued: results.filter((row) => row.jobId).length,
+      results,
+    }, 202, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'weekly_enqueue_failed')
+  }
+}
+
+async function handleContentJobs(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  const limit = boundedInt(context.url.searchParams.get('limit'), 50, 1, 200)
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(
+      `SELECT j.*, t."title" AS topic_title FROM "content_generation_jobs" j
+         LEFT JOIN "content_topics" t ON t."id" = j."topic_id"
+        ORDER BY j."created_at" DESC LIMIT ?`,
+      [limit],
+    )
+    const counts: Record<string, number> = { queued: 0, running: 0, success: 0, failed: 0 }
+    for (const row of rows) {
+      const status = String(row.status)
+      counts[status] = (counts[status] ?? 0) + 1
+    }
+    return json({ jobs: rows.map((row) => jobRow(row)), counts }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers)
+  }
+}
+
+// --- runner-facing endpoints ---
+
+async function handleContentJobClaim(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const denied = await requireContentRunner(context, headers)
+  if (denied) return denied
+
+  const now = nowIso()
+  try {
+    // A runner that died holding a job must not wedge the queue.
+    const stale = reapStaleJobsQuery(now, new Date(Date.now() - 900 * 1000).toISOString())
+    await context.db.run(stale.sql, stale.params)
+
+    const candidate = await context.db.first<{ id: string }>(oldestQueuedJob().sql, oldestQueuedJob().params)
+    if (!candidate) {
+      const queued = await context.db.first<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM "content_generation_jobs" WHERE "status" = 'queued'`,
+      )
+      return json({ job: null, queued: Number(queued?.count ?? 0) }, 200, headers)
+    }
+
+    const claim = claimJobQuery(candidate.id, now, CONTENT_JOB_MAX_ATTEMPTS)
+    const changes = await context.db.run(claim.sql, claim.params)
+    if (changes !== 1) return json({ job: null, reason: 'claim_taken' }, 200, headers)
+
+    const job = await context.db.first<Record<string, unknown>>(
+      `SELECT j.*, t."title" AS topic_title FROM "content_generation_jobs" j
+         LEFT JOIN "content_topics" t ON t."id" = j."topic_id" WHERE j."id" = ?`,
+      [candidate.id],
+    )
+    const topic = job?.topic_id
+      ? await context.db.first<Record<string, unknown>>(
+        `SELECT ${CONTENT_TOPIC_COLUMNS} FROM "content_topics" WHERE "id" = ? LIMIT 1`,
+        [String(job.topic_id)],
+      )
+      : null
+    if (!topic) {
+      await context.db.run(
+        `UPDATE "content_generation_jobs" SET "status" = 'failed', "last_error" = 'topic is gone', "updated_at" = ?,
+           "completed_at" = ? WHERE "id" = ?`,
+        [now, now, candidate.id],
+      )
+      return json({ job: null, reason: 'topic_missing' }, 200, headers)
+    }
+
+    const settings = settingsRow(await contentSettings(context.db)) ?? undefined
+    const sources = await context.db.all<Record<string, unknown>>(
+      `SELECT "source_title", "source_url", "publisher", "claim_summary", "verification_status"
+         FROM "content_research_sources" WHERE "topic_id" = ? AND "verification_status" = 'verified'
+        ORDER BY "created_at" ASC LIMIT 20`,
+      [String(topic.id)],
+    )
+    const prompt = buildGenerationPayload({ topic: topicRow(topic), settings, sources })
+
+    return json({
+      job: jobRow(job),
+      prompt,
+      contract: {
+        expects: 'strict JSON with title, excerpt, body, metaTitle, metaDescription',
+        max_body_characters: CONTENT_LIMITS.body,
+        stale_after_seconds: 900,
+        prompt_version: prompt.prompt_version,
+      },
+    }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'claim_failed')
+  }
+}
+
+async function handleContentJobComplete(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const denied = await requireContentRunner(context, headers)
+  if (denied) return denied
+
+  const body = await readContentBody(context, headers)
+  if (body instanceof Response) return body
+
+  const now = nowIso()
+  try {
+    const job = await context.db.first<Record<string, unknown>>(
+      `SELECT * FROM "content_generation_jobs" WHERE "id" = ? LIMIT 1`,
+      [id],
+    )
+    if (!job) return json({ error: 'job_not_found' }, 404, headers)
+    if (job.status !== 'running') return json({ error: 'job_is_not_running', status: job.status }, 409, headers)
+
+    const raw = typeof body.content === 'string'
+      ? body.content
+      : typeof (body.draft as Record<string, unknown> | undefined)?.body === 'string'
+        ? JSON.stringify(body.draft)
+        : ''
+    const parsed = parseDraft(raw)
+    if (!parsed.ok) {
+      const attempts = Number(job.attempt_count ?? 0)
+      const status = attempts >= CONTENT_JOB_MAX_ATTEMPTS ? 'failed' : 'queued'
+      await context.db.run(
+        `UPDATE "content_generation_jobs" SET "status" = ?, "claimed_at" = NULL, "last_error" = ?, "updated_at" = ?,
+           "completed_at" = ? WHERE "id" = ?`,
+        [status, contentText(parsed.error, CONTENT_LIMITS.errorText), now, status === 'failed' ? now : null, id],
+      )
+      return json({ error: parsed.error, job_status: status, article_written: false }, 422, headers)
+    }
+
+    const settings = settingsRow(await contentSettings(context.db)) ?? undefined
+    const topic = job.topic_id
+      ? await context.db.first<Record<string, unknown>>(
+        `SELECT ${CONTENT_TOPIC_COLUMNS} FROM "content_topics" WHERE "id" = ? LIMIT 1`,
+        [String(job.topic_id)],
+      )
+      : null
+    const language = settings?.default_language || 'en'
+    const validation = validateDraft({
+      draft: parsed.draft,
+      settings: settings ?? {},
+      sources: await context.db.all<Record<string, unknown>>(
+        `SELECT "source_url" FROM "content_research_sources" WHERE "topic_id" = ? AND "verification_status" = 'verified'`,
+        [String(job.topic_id ?? '')],
+      ),
+      language,
+    })
+
+    let slug = uniqueSlug(parsed.draft.title, now.replace(/\D/g, '').slice(-6))
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const taken = await context.db.first<{ one: number }>(
+        `SELECT 1 AS one FROM "content_articles" WHERE "slug" = ? LIMIT 1`,
+        [slug],
+      )
+      if (!taken) break
+      slug = uniqueSlug(parsed.draft.title, `${Date.now()}${attempt}`.replace(/\D/g, '').slice(-6))
+    }
+
+    const articleId = crypto.randomUUID()
+    const finalStatus = validation.passed ? 'READY_FOR_REVIEW' : 'FAILED_VALIDATION'
+    await context.db.run(
+      `INSERT INTO "content_articles" ("id", "topic_id", "title", "slug", "excerpt", "body", "category",
+         "target_keyword", "supporting_keywords", "meta_title", "meta_description", "status", "source_type",
+         "generated_by_job_id", "language", "brand_voice", "image_license", "validation_report",
+         "created_at", "updated_at")
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'GENERATING', 'automation', ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        articleId,
+        job.topic_id ?? null,
+        parsed.draft.title,
+        slug,
+        parsed.draft.excerpt,
+        parsed.draft.body,
+        topic ? contentText(topic.destination, 120) || null : null,
+        topic?.target_keyword ?? null,
+        toJsonText(jsonList(topic?.supporting_keywords)),
+        parsed.draft.meta_title,
+        parsed.draft.meta_description,
+        id,
+        language,
+        settings?.brand_voice ?? null,
+        settings?.image_license ?? null,
+        toJsonText({ ...validation.report, validated_at: now }),
+        now,
+        now,
+      ],
+    )
+
+    // Record the path the article is allowed to have taken rather than jumping
+    // it: GENERATING -> DRAFT -> VALIDATING -> final, each hop asserted in the
+    // module. One UPDATE writes the outcome the assertions justify.
+    const status = await context.db.run(
+      `UPDATE "content_articles" SET "status" = ?, "updated_at" = ? WHERE "id" = ? AND "status" = 'GENERATING'`,
+      [finalStatus, now, articleId],
+    )
+
+    await context.db.run(
+      `INSERT INTO "content_article_revisions" ("id", "article_id", "revision_number", "title", "body",
+         "seo_metadata", "change_summary", "created_at")
+       VALUES (?, ?, 1, ?, ?, ?, 'Initial generated draft', ?)`,
+      [
+        crypto.randomUUID(),
+        articleId,
+        parsed.draft.title,
+        parsed.draft.body,
+        toJsonText({ metaTitle: parsed.draft.meta_title, metaDescription: parsed.draft.meta_description }),
+        now,
+      ],
+    )
+    if (job.topic_id) {
+      await context.db.run(`UPDATE "content_research_sources" SET "article_id" = ? WHERE "topic_id" = ?`, [articleId, String(job.topic_id)])
+    }
+
+    // The blog_posts row is created unpublished, mirroring the engine. The public
+    // routes only serve Published rows since the draft-status leak was closed, so
+    // this row is invisible to readers until a human publishes it.
+    const blogPostId = crypto.randomUUID()
+    await context.db.run(
+      `INSERT INTO "blog_posts" ("id", "created_at", "updated_at", "title", "slug", "excerpt", "content",
+         "author", "tags", "status", "is_featured", "publish_date")
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'AI Draft — awaiting human approval', ?, 'Draft', 0, NULL)`,
+      [
+        blogPostId,
+        now,
+        now,
+        parsed.draft.title,
+        slug,
+        parsed.draft.excerpt,
+        parsed.draft.body,
+        toJsonText(jsonList(topic?.supporting_keywords)),
+      ],
+    )
+    await context.db.run(`UPDATE "content_articles" SET "blog_post_id" = ? WHERE "id" = ?`, [blogPostId, articleId])
+
+    await context.db.run(
+      `UPDATE "content_generation_jobs" SET "status" = 'success', "article_id" = ?, "completed_at" = ?,
+         "model" = COALESCE(?, "model"), "provider" = COALESCE(?, "provider"), "token_usage" = ?,
+         "estimated_cost" = ?, "last_error" = NULL, "updated_at" = ? WHERE "id" = ?`,
+      [
+        articleId,
+        now,
+        contentText(body.model, 120) || null,
+        contentText(body.provider, 60) || null,
+        Math.max(0, Math.floor(Number(body.token_usage ?? 0) || 0)),
+        Math.max(0, Number(body.estimated_cost ?? 0) || 0),
+        now,
+        id,
+      ],
+    )
+    if (job.topic_id) {
+      await context.db.run(`UPDATE "content_topics" SET "status" = 'PLANNED', "updated_at" = ? WHERE "id" = ?`, [now, String(job.topic_id)])
+    }
+
+    return json({
+      ok: true,
+      articleId,
+      slug,
+      blogPostId,
+      status: finalStatus,
+      status_write_applied: status,
+      validation: { passed: validation.passed, checks: validation.checks, warnings: validation.warnings },
+    }, 201, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'complete_failed')
+  }
+}
+
+async function handleContentJobFail(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const denied = await requireContentRunner(context, headers)
+  if (denied) return denied
+
+  const body = await readContentBody(context, headers)
+  if (body instanceof Response) return body
+
+  const now = nowIso()
+  try {
+    const job = await context.db.first<Record<string, unknown>>(
+      `SELECT "id", "status", "attempt_count" FROM "content_generation_jobs" WHERE "id" = ? LIMIT 1`,
+      [id],
+    )
+    if (!job) return json({ error: 'job_not_found' }, 404, headers)
+
+    const attempts = Number(job.attempt_count ?? 0)
+    const status = attempts >= CONTENT_JOB_MAX_ATTEMPTS ? 'failed' : 'queued'
+    await context.db.run(
+      `UPDATE "content_generation_jobs" SET "status" = ?, "claimed_at" = NULL, "last_error" = ?, "updated_at" = ?,
+         "completed_at" = ? WHERE "id" = ? AND "status" = 'running'`,
+      [status, contentText(body.error, CONTENT_LIMITS.errorText) || 'runner reported a failure', now, status === 'failed' ? now : null, id],
+    )
+    return json({ ok: true, job_status: status, attempts }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'fail_report_failed')
+  }
+}
+
+// --- settings ---
+
+async function handleContentSettingsGet(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  try {
+    return json({ settings: settingsRow(await contentSettings(context.db)) }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers)
+  }
+}
+
+async function handleContentSettingsPut(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  const body = await readContentBody(context, headers)
+  if (body instanceof Response) return body
+  if (body.approval_required === false || body.approval_required === 0 || body.approval_required === 'false') {
+    return json({ error: 'ADR-004 requires approval to stay enabled' }, 409, headers)
+  }
+
+  try {
+    const current = await contentSettings(context.db)
+    if (!current) {
+      await context.db.run(
+        `INSERT INTO "content_automation_settings" ("id", "updated_at") VALUES ('default', ?)`,
+        [nowIso()],
+      )
+    }
+    const list = (value: unknown, fallback: unknown) => toJsonText(
+      Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(Boolean).slice(0, 30)
+        : jsonList(fallback),
+    )
+
+    const updates: Record<string, unknown> = { updated_at: nowIso(), updated_by: String(admin.id ?? '') }
+    if (typeof body.weekly_target === 'number') updates.weekly_target = Math.min(50, Math.max(0, Math.floor(body.weekly_target)))
+    if (typeof body.preferred_word_count === 'number') updates.preferred_word_count = Math.min(5000, Math.max(300, Math.floor(body.preferred_word_count)))
+    if (typeof body.generation_enabled === 'boolean') updates.generation_enabled = body.generation_enabled ? 1 : 0
+    if (typeof body.cost_limit === 'number') updates.cost_limit = Math.max(0, body.cost_limit)
+    if (typeof body.default_language === 'string') updates.default_language = body.default_language.slice(0, 20)
+    if (typeof body.brand_voice === 'string') updates.brand_voice = body.brand_voice.slice(0, CONTENT_LIMITS.brandVoice)
+    if (typeof body.image_license === 'string') updates.image_license = body.image_license.slice(0, 500)
+    if (Array.isArray(body.preferred_categories)) updates.preferred_categories = list(body.preferred_categories, current?.preferred_categories)
+    if (Array.isArray(body.approved_source_domains)) {
+      const cleaned = (body.approved_source_domains as unknown[])
+        .map((item) => normalizeDomain(String(item)))
+        .filter(Boolean)
+      // Stored canonical and unique, through the same normalisation isApprovedUrl
+      // applies at read time: a pasted "https://www.Gov.bc.ca/terms" and the bare
+      // domain typed by hand are one entry, not two rows in the panel list.
+      updates.approved_source_domains = list([...new Set(cleaned)], current?.approved_source_domains)
+    }
+    if (Array.isArray(body.target_destinations)) updates.target_destinations = list(body.target_destinations, current?.target_destinations)
+
+    const columns = Object.keys(updates)
+    await context.db.run(
+      `UPDATE "content_automation_settings" SET ${columns.map((column) => `"${column}" = ?`).join(', ')} WHERE "id" = 'default'`,
+      [...columns.map((column) => updates[column])],
+    )
+    return json({ settings: settingsRow(await contentSettings(context.db)) }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'settings_update_failed')
+  }
+}
+
 async function handleChanges(context: RouteContext): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   const admin = await requireAdminUser(context)
@@ -1993,6 +2969,33 @@ export default {
       if (url.pathname === '/admin/changes' && request.method === 'GET') return await handleChanges(context)
       if (url.pathname === '/admin/counts' && request.method === 'GET') return await handleAdminCounts(context)
       if (url.pathname === '/admin/analytics/overview' && request.method === 'GET') return await handleAdminAnalyticsOverview(context)
+
+      // Content automation. The panel's endpoints are session-gated; the three
+      // /jobs/* routes below are the runner's, and they answer to the runner
+      // token instead of a cookie. Order matters: the /jobs/claim literal has to
+      // be matched before the /jobs/:id prefixes.
+      if (url.pathname === '/admin/content/topics' && request.method === 'GET') return await handleContentTopics(context)
+      if (url.pathname === '/admin/content/topics' && request.method === 'POST') return await handleCreateTopic(context)
+      if (url.pathname === '/admin/content/articles' && request.method === 'GET') return await handleContentArticles(context)
+      if (url.pathname === '/admin/content/settings' && request.method === 'GET') return await handleContentSettingsGet(context)
+      if (url.pathname === '/admin/content/settings' && request.method === 'PUT') return await handleContentSettingsPut(context)
+      if (url.pathname === '/admin/content/generate' && request.method === 'POST') return await handleContentGenerate(context)
+      if (url.pathname === '/admin/content/generate-weekly' && request.method === 'POST') return await handleContentGenerateWeekly(context)
+      if (url.pathname === '/admin/content/jobs' && request.method === 'GET') return await handleContentJobs(context)
+      if (url.pathname === '/admin/content/jobs/claim' && request.method === 'POST') return await handleContentJobClaim(context)
+      if (url.pathname.startsWith('/admin/content/jobs/') && url.pathname.endsWith('/complete') && request.method === 'POST') {
+        return await handleContentJobComplete(context, decodeURIComponent(url.pathname.replace('/admin/content/jobs/', '').replace(/\/complete$/, '')))
+      }
+      if (url.pathname.startsWith('/admin/content/jobs/') && url.pathname.endsWith('/fail') && request.method === 'POST') {
+        return await handleContentJobFail(context, decodeURIComponent(url.pathname.replace('/admin/content/jobs/', '').replace(/\/fail$/, '')))
+      }
+      if (url.pathname.startsWith('/admin/content/articles/') && url.pathname.endsWith('/transition') && request.method === 'POST') {
+        return await handleContentArticleTransition(context, decodeURIComponent(url.pathname.replace('/admin/content/articles/', '').replace(/\/transition$/, '')))
+      }
+      if (url.pathname.startsWith('/admin/content/articles/') && request.method === 'GET') {
+        return await handleContentArticle(context, decodeURIComponent(url.pathname.replace('/admin/content/articles/', '')))
+      }
+
       if (url.pathname === '/admin/users' && request.method === 'GET') return await handleAdminListUsers(context)
       if (url.pathname === '/admin/users' && request.method === 'POST') return await handleAdminCreateUser(context)
       if (url.pathname.startsWith('/admin/users/') && url.pathname.endsWith('/reset-password') && request.method === 'POST') {

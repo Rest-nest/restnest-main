@@ -1,0 +1,515 @@
+#!/usr/bin/env bash
+# End-to-end probe for the content-automation surface on a LOCAL miniflare sim
+# (never --remote). It applies worker/migrations/0008 to the local D1 copy,
+# creates disposable qa-* identities and qa-prefixed content rows, walks a draft
+# through the whole editorial path the panel offers, then deletes everything it
+# inserted and stops the sim it started.
+#
+# Usage: bash scripts/qa-content-check.sh
+#   QA_PORT=8791 (default) — the script starts its own Worker sim.
+#   QA_BASE=http://127.0.0.1:8787 bash scripts/qa-content-check.sh
+#     reuses an already-running sim; it must have been started with
+#     --var HUDS_RUNNER_TOKEN:$RUNNER_TOKEN or the runner checks are skipped.
+#
+# Why a sim and not the deployed Worker: the queue's write side (claim, complete,
+# fail) needs HUDS_RUNNER_TOKEN, and these assertions need rows the staging
+# database does not have. Production is never contacted by this script.
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../worker" || exit 1
+
+PORT="${QA_PORT:-8791}"
+BASE="${QA_BASE:-http://127.0.0.1:$PORT}"
+TOKEN="${RUNNER_TOKEN:-qa-local-runner-token}"
+ORIGIN='https://staging.restnest.ca'   # allowlisted in worker/wrangler.toml
+FOREIGN='https://attacker.example'
+ADMIN=qa-content-admin@restnest.local
+USER=qa-content-user@restnest.local
+PASS='Qa-local-only-1234!'
+JAR=$(mktemp)
+LOG=$(mktemp)
+# The local D1/R2 state is copied rather than used in place: the qa rows and the
+# migration then never touch the developer's own simulation, and a second
+# miniflare instance cannot fight over the same SQLite files.
+WORK=$(mktemp -d)
+STATE_DIR="$WORK/state"
+SIM_PID=''
+CODE=''
+BODY=''
+FAILED=0
+
+cleanup() {
+  # `npx wrangler dev` is a wrapper: killing it leaves workerd holding the port,
+  # and the next run then tests a sim whose database directory is already gone.
+  # setsid below makes the whole tree one process group, so it dies together.
+  if [[ -n "$SIM_PID" ]]; then
+    kill -TERM -- "-$SIM_PID" >/dev/null 2>&1 || kill -TERM "$SIM_PID" >/dev/null 2>&1
+    for _ in 1 2 3 4 5; do
+      kill -0 "$SIM_PID" >/dev/null 2>&1 || break
+      sleep 1
+    done
+    kill -KILL -- "-$SIM_PID" >/dev/null 2>&1
+  fi
+  pkill -KILL -f "persist-to ${WORK}" >/dev/null 2>&1
+  [[ -n "${LOG:-}" && -s "$LOG" && "${QA_KEEP_LOG:-0}" == 1 ]] && { echo '--- sim log ---'; tail -20 "$LOG"; }
+  rm -f "$JAR" "$LOG"
+  [[ -n "${WORK:-}" && -d "$WORK" ]] && rm -rf "$WORK"
+}
+trap cleanup EXIT INT TERM
+
+check() { # <label> <expected> <actual>
+  if [[ "$2" == "$3" ]]; then printf '  [ok  ] %-52s %s\n' "$1" "$3"
+  else printf '  [FAIL] %-52s got %s want %s\n' "$1" "$3" "$2"; FAILED=$((FAILED + 1)); fi
+}
+
+d1() { # <sql>
+  local out
+  if ! out=$(npx wrangler d1 execute restnest-staging --local --persist-to "$STATE_DIR" --command "$1" 2>&1); then
+    printf '  [FAIL] d1 rejected: %s\n%s\n' "${1:0:70}" "$(printf '%s\n' "$out" | tail -4)"
+    FAILED=$((FAILED + 1))
+  fi
+}
+
+scalar() { # <sql> -> first column of the first row
+  npx wrangler d1 execute restnest-staging --local --persist-to "$STATE_DIR" --json --command "$1" 2>/dev/null \
+    | python3 -c 'import json,sys
+s=sys.stdin.read()
+try:
+    rows=json.loads(s[s.find("["):])[0]["results"]
+    print(list(rows[0].values())[0] if rows else "n/a")
+except Exception:
+    print("n/a")'
+}
+
+pick() { # <expression over d, with %s placeholders> [values...] -> value from the JSON on stdin
+  python3 -c 'import json, sys
+expr = sys.argv[1] % tuple(sys.argv[2:]) if len(sys.argv) > 2 else sys.argv[1]
+try:
+    d = json.loads(sys.stdin.read())
+    print(eval(expr))
+except Exception:
+    print("n/a")' "$@"
+}
+
+req() { # <method> <path> <body|""> [extra curl args...] -> CODE, BODY as the admin
+  local method="$1" path="$2" body="$3"; shift 3
+  local args=(-s -m 25 -w $'\n%{http_code}' -X "$method" -b "$JAR" -c "$JAR" -H "Origin: $ORIGIN"
+    -H 'Content-Type: application/json')
+  [[ -n "$body" ]] && args+=(-d "$body")
+  local out
+  out=$(curl "${args[@]}" "$@" "$BASE$path")
+  CODE="${out##*$'\n'}"
+  BODY="${out%$'\n'*}"
+}
+
+anon() { # <method> <path> <body|""> -> CODE, BODY with no cookie at all
+  local method="$1" path="$2" body="$3"
+  local args=(-s -m 25 -w $'\n%{http_code}' -X "$method" -H 'Content-Type: application/json')
+  [[ -n "$body" ]] && args+=(-d "$body")
+  local out
+  out=$(curl "${args[@]}" "$BASE$path")
+  CODE="${out##*$'\n'}"
+  BODY="${out%$'\n'*}"
+}
+
+run_api() { # <method> <path> <token> <json|""> -> CODE, BODY for a runner (Bearer) call
+  local args=(-s -m 25 -w $'\n%{http_code}' -X "$1" -H "Authorization: Bearer $3")
+  [[ -n "$4" ]] && args+=(-H 'Content-Type: application/json' -d "$4")
+  local out
+  out=$(curl "${args[@]}" "$BASE$2")
+  CODE="${out##*$'\n'}"
+  BODY="${out%$'\n'*}"
+}
+
+code() { req "$1" "$2" "$3" "${@:4}"; printf '%s' "$CODE"; }
+
+echo "==> copy the local sim state and apply the content migration to it"
+[[ -d .wrangler/state ]] || {
+  echo '  [FAIL] no .wrangler/state to copy; run `npx wrangler d1 execute restnest-staging --local --command "SELECT 1"` once'
+  exit 1
+}
+cp -a .wrangler/state "$STATE_DIR" || { echo '  [FAIL] could not copy the local state'; exit 1; }
+npx wrangler d1 execute restnest-staging --local --persist-to "$STATE_DIR" \
+  --file=migrations/0008_content_automation.sql >/dev/null 2>&1 \
+  || { echo '  [FAIL] the copied database refused migration 0008'; exit 1; }
+check 'content tables present locally' 9 \
+  "$(scalar "SELECT count(*) FROM sqlite_master WHERE type='table' AND name LIKE 'content_%'")"
+# The status CHECK, exercised against the real database rather than the migration
+# text: the failed insert leaves no row behind, so there is nothing to clean up.
+if npx wrangler d1 execute restnest-staging --local --persist-to "$STATE_DIR" --command \
+  "INSERT INTO content_articles (id, title, slug, status, created_at, updated_at)
+   VALUES ('qa-check', 'qa check', 'qa-check', 'NOT_A_STATE', '2026-12-04T00:00:00.000Z', '2026-12-04T00:00:00.000Z');" \
+  >/dev/null 2>&1; then
+  echo '  [FAIL] storage accepted an article status the machine does not know'
+  FAILED=$((FAILED + 1))
+else
+  echo '  [ok  ] the status CHECK refused it'
+fi
+
+echo "==> start the Worker sim on $BASE"
+if [[ -z "${QA_BASE:-}" ]]; then
+  # A sim left behind by an earlier run answers on the port with a database
+  # directory that no longer exists, which reads as a wall of 401s. Refuse it.
+  if [[ "$(curl -s -m 3 -o /dev/null -w '%{http_code}' "$BASE/health")" == 200 ]]; then
+    echo "  [FAIL] a Worker is already answering on $BASE"
+    echo "         kill it, or use QA_PORT=<free port> / QA_BASE=<that sim>"
+    exit 1
+  fi
+  setsid npx wrangler dev --local --port "$PORT" --ip 127.0.0.1 --persist-to "$STATE_DIR" \
+    --var "HUDS_RUNNER_TOKEN:$TOKEN" >"$LOG" 2>&1 &
+  SIM_PID=$!
+else
+  echo '  reusing an existing sim; it must carry HUDS_RUNNER_TOKEN'
+fi
+for _ in $(seq 1 90); do
+  [[ "$(curl -s -m 3 -o /dev/null -w '%{http_code}' "$BASE/health")" == 200 ]] && break
+  sleep 1
+done
+check 'health' 200 "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$BASE/health")"
+
+# Everything below depends on this, and a sim started without the var would turn
+# into twenty confusing failures instead of one actionable one.
+# First empty any queue left in the copy: the oldest job wins a claim, and a job
+# from an earlier run would answer here instead of the qa one. Nothing is lost —
+# this database is a throwaway copy of the developer's local state.
+d1 "UPDATE content_generation_jobs SET status='failed', last_error='released by qa-content-check', updated_at='2026-12-04T00:00:00.000Z' WHERE status IN ('queued','running');"
+run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
+if [[ "$CODE" == 503 ]]; then
+  printf '  [FAIL] runner_not_configured — start the sim with\n'
+  printf '         npx wrangler dev --local --port %s --var HUDS_RUNNER_TOKEN:%s\n' "$PORT" "$TOKEN"
+  exit 1
+elif [[ "$CODE" == 401 ]]; then
+  printf '  [FAIL] the sim has a different HUDS_RUNNER_TOKEN than RUNNER_TOKEN=%s\n' "$TOKEN"
+  exit 1
+elif [[ "$CODE" != 200 ]]; then
+  echo "  [FAIL] the runner claim answered $CODE instead of 200; the sim is not usable"
+  exit 1
+fi
+echo '  [ok  ] the runner token is accepted'
+
+echo "==> seed qa identities"
+d1 "DELETE FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE email IN ('$ADMIN','$USER'));"
+d1 "DELETE FROM user_credentials WHERE user_id IN (SELECT id FROM users WHERE email IN ('$ADMIN','$USER'));"
+d1 "DELETE FROM admin_user_roles WHERE user_id IN (SELECT id FROM users WHERE email IN ('$ADMIN','$USER'));"
+d1 "DELETE FROM users WHERE email IN ('$ADMIN','$USER');"
+d1 "DELETE FROM rate_limits WHERE key LIKE 'login:%';"
+read -r ADMIN_ID USER_ID <<<"$(node -e 'const c=require("crypto");console.log(c.randomUUID(),c.randomUUID())')"
+HASH=$(node --input-type=module -e '
+import { hashPassword } from "./src/auth-utils.mjs";
+process.stdout.write(await hashPassword(process.argv[1]));
+' "$PASS")
+NOW=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+d1 "INSERT OR REPLACE INTO users (id, email, role, created_at, updated_at) VALUES ('$ADMIN_ID','$ADMIN','user','$NOW','$NOW');"
+d1 "INSERT OR REPLACE INTO users (id, email, role, created_at, updated_at) VALUES ('$USER_ID','$USER','user','$NOW','$NOW');"
+d1 "INSERT OR REPLACE INTO user_credentials (user_id, password_hash, password_updated_at, created_at, updated_at) VALUES ('$ADMIN_ID','$HASH','$NOW','$NOW','$NOW');"
+d1 "INSERT OR REPLACE INTO user_credentials (user_id, password_hash, password_updated_at, created_at, updated_at) VALUES ('$USER_ID','$HASH','$NOW','$NOW','$NOW');"
+d1 "INSERT OR REPLACE INTO admin_user_roles (user_id, email, role, updated_at) VALUES ('$ADMIN_ID','$ADMIN','super_admin','$NOW');"
+
+echo "==> anonymous, cross-origin and Bearer-only callers"
+check 'topics without a session'      401 "$(code GET /admin/content/topics '')"
+check 'articles without a session'    401 "$(code GET /admin/content/articles '')"
+check 'settings without a session'    401 "$(code GET /admin/content/settings '')"
+check 'generate without a session'    401 "$(code POST /admin/content/generate '{}')"
+check 'transition without a session'  401 "$(code POST /admin/content/articles/x/transition '{"action":"approve"}')"
+check 'claim with the wrong token'    401 "$(run_api POST /admin/content/jobs/claim nope '{}'; printf '%s' "$CODE")"
+run_api POST /admin/content/articles/00000000-0000-0000-0000-000000000000/transition "$TOKEN" '{"action":"approve"}'
+# ADR-004, mechanically: the runner credential is not an admin identity, so the
+# process that writes drafts cannot approve or publish them.
+check 'a runner cannot approve'       401 "$CODE"
+check 'a runner cannot read the queue' 401 "$(run_api GET /admin/content/jobs nope ''; printf '%s' "$CODE")"
+
+req POST /auth/login "{\"email\":\"$ADMIN\",\"password\":\"$PASS\"}"
+# If this fails, every authenticated check below fails with it, so it is worth
+# naming: no cookie in the jar means curl never received one.
+check 'login minted a session cookie'   1 "$(grep -c restnest_session "$JAR")"
+check 'qa admin session is valid'     200 "$(code GET /auth/me '')"
+# RN-S1 extended to the new write surface, and it needs a real cookie to mean
+# anything: a forged page can only attack a visitor the Worker has signed in.
+CROSS=$(curl -s -m 25 -o /dev/null -w '%{http_code}' -X POST -H "Origin: $FOREIGN" -b "$JAR" \
+  -H 'Content-Type: application/json' -d '{}' "$BASE/admin/content/jobs/claim")
+check 'cross-origin claim is refused' 403 "$CROSS"
+CROSS2=$(curl -s -m 25 -o /dev/null -w '%{http_code}' -X POST -H "Origin: $FOREIGN" -b "$JAR" \
+  -H 'Content-Type: application/json' -d '{"action":"approve"}' \
+  "$BASE/admin/content/articles/00000000-0000-0000-0000-000000000000/transition")
+check 'a forged page cannot approve'  403 "$CROSS2"
+
+echo "==> settings honour ADR-004 and clamp what the panel sends"
+req PUT /admin/content/settings '{"approval_required":false}'
+check 'approval cannot be switched off'   409 "$CODE"
+check 'and it says why'      'ADR-004 requires approval to stay enabled' "$(printf '%s' "$BODY" | pick 'd["error"]')"
+req PUT /admin/content/settings '{"weekly_target":3,"preferred_word_count":999999,"generation_enabled":false,"brand_voice":"qa brand voice","approved_source_domains":["https://www.Gov.bc.ca/terms","gov.bc.ca","","  "]}'
+check 'settings write accepted'           200 "$CODE"
+check 'word target clamped'              5000 "$(printf '%s' "$BODY" | pick 'd["settings"]["preferred_word_count"]')"
+check 'domain normalised'         'gov.bc.ca' "$(printf '%s' "$BODY" | pick 'd["settings"]["approved_source_domains"][0]')"
+check 'duplicates and blanks folded'        1 "$(printf '%s' "$BODY" | pick 'len(d["settings"]["approved_source_domains"])')"
+check 'approval still reported true'     True "$(printf '%s' "$BODY" | pick 'd["settings"]["approval_required"]')"
+# 400 words from here on, so the qa drafts are short and the length floor is
+# still real (>= 200 words) instead of the 2500 a clamped 5000 would demand.
+req PUT /admin/content/settings '{"preferred_word_count":400}'
+check 'the drafts can be sized'         200 "$CODE"
+req GET /admin/content/settings ''
+check 'generation stays disabled'      False "$(printf '%s' "$BODY" | pick 'd["settings"]["generation_enabled"]')"
+check 'weekly target persisted'           3 "$(printf '%s' "$BODY" | pick 'd["settings"]["weekly_target"]')"
+
+echo "==> create a topic and hold unapproved sources"
+req POST /admin/content/topics '{
+  "title": "qa Where to stay in Kelowna for lake views",
+  "description": "A guide to lakefront properties.",
+  "targetKeyword": "kelowna lakefront rental",
+  "supportingKeywords": ["kelowna", "lakefront", 42],
+  "searchIntent": "commercial",
+  "destination": "Kelowna",
+  "sources": [
+    {"title": "BC short-term rentals", "url": "https://www.gov.bc.ca/short-term-rents", "publisher": "BC", "claimSummary": "Rules"},
+    {"title": "Blog spam", "url": "https://random-forum.test/thread"},
+    {"title": "Broken", "url": "ht!tp://nope"}
+  ]}'
+check 'topic created'                     201 "$CODE"
+TOPIC_ID=$(printf '%s' "$BODY" | pick 'd["topicId"]')
+check 'approved domain echoed'      'gov.bc.ca' "$(printf '%s' "$BODY" | pick 'd["approvedDomains"][0]')"
+check 'two sources warned'                2 "$(printf '%s' "$BODY" | pick 'len(d["warnings"])')"
+check 'unapproved source held'         True "$(printf '%s' "$BODY" | pick '"held for review" in d["warnings"][0].lower()')"
+req GET /admin/content/topics ''
+check 'qa topic listed'                True "$(printf '%s' "$BODY" | pick 'any(t["id"]=="%s" for t in d["topics"])' "$TOPIC_ID")"
+check 'topic starts as an idea'         IDEA "$(printf '%s' "$BODY" | pick '[t["status"] for t in d["topics"] if t["id"]=="%s"][0]' "$TOPIC_ID")"
+check 'non-string keyword dropped'  lakefront "$(printf '%s' "$BODY" | pick '[t["supporting_keywords"] for t in d["topics"] if t["id"]=="%s"][0][1]' "$TOPIC_ID")"
+check 'verified source kept'              1 "$(scalar "SELECT count(*) FROM content_research_sources WHERE topic_id='$TOPIC_ID' AND verification_status='verified'")"
+check 'unverified source held'            1 "$(scalar "SELECT count(*) FROM content_research_sources WHERE topic_id='$TOPIC_ID' AND verification_status='pending'")"
+req POST /admin/content/topics '{"description":"no title"}'
+check 'a titleless topic is refused'    400 "$CODE"
+
+echo "==> generate queues a job instead of running one"
+req POST /admin/content/generate "{\"topicId\":\"$TOPIC_ID\"}"
+check 'generate accepted'               202 "$CODE"
+JOB_ID=$(printf '%s' "$BODY" | pick 'd["jobId"]')
+check 'no article yet'                 None "$(printf '%s' "$BODY" | pick 'd["articleId"]')"
+check 'the panel is told who writes it' True "$(printf '%s' "$BODY" | pick '"runner" in d["warnings"][0]')"
+req POST /admin/content/generate "{\"topicId\":\"$TOPIC_ID\"}"
+check 'a second press reuses the job'   200 "$CODE"
+check 'reused flag'                    True "$(printf '%s' "$BODY" | pick 'd["reused"]')"
+check 'same job id'               "$JOB_ID" "$(printf '%s' "$BODY" | pick 'd["jobId"]')"
+req GET /admin/content/jobs ''
+check 'queued job is visible'           1 "$(printf '%s' "$BODY" | pick 'len([j for j in d["jobs"] if j["id"]=="%s" and j["status"]=="queued"])' "$JOB_ID")"
+check 'counts are reported'            True "$(printf '%s' "$BODY" | pick 'd["counts"]["queued"] >= 1')"
+check 'the queue moved the topic'    PLANNED "$(scalar "SELECT status FROM content_topics WHERE id='$TOPIC_ID'")"
+check 'one queued job only'             1 "$(scalar "SELECT count(*) FROM content_generation_jobs WHERE topic_id='$TOPIC_ID' AND status='queued'")"
+req POST /admin/content/generate '{"topicId":"does-not-exist"}'
+check 'an unknown topic is refused'     404 "$CODE"
+
+echo "==> the runner claims the job and gets the prompt"
+run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
+check 'claim succeeded'                 200 "$CODE"
+check 'claimed job is ours'        "$JOB_ID" "$(printf '%s' "$BODY" | pick 'd["job"]["id"]')"
+check 'job is now running'         running "$(printf '%s' "$BODY" | pick 'd["job"]["status"]')"
+check 'first attempt counted'             1 "$(printf '%s' "$BODY" | pick 'd["job"]["attempt_count"]')"
+check 'only approved sources ship'        1 "$(printf '%s' "$BODY" | pick 'len(d["prompt"]["approvedSources"])')"
+# heldSources is a presentation list built from the sources handed to the
+# handler, and the claim query only selects verification_status='verified',
+# so a pending source is absent from the payload entirely rather than listed
+# as held. Being held is asserted on the row itself above.
+check 'unverified sources never reach the runner' 0 "$(printf '%s' "$BODY" | pick 'len(d["prompt"]["heldSources"])')"
+check 'prompt states the JSON contract' True "$(printf '%s' "$BODY" | pick '"Return strict JSON only" in d["prompt"]["messages"][0]["content"]')"
+check 'no-invention rule is stated'    True "$(printf '%s' "$BODY" | pick '"Never invent property details" in d["prompt"]["messages"][0]["content"]')"
+check 'brand voice reaches the model'  True "$(printf '%s' "$BODY" | pick '"qa brand voice" in d["prompt"]["messages"][0]["content"]')"
+check 'brief carries the topic title'  True "$(printf '%s' "$BODY" | pick '"Kelowna" in d["prompt"]["messages"][1]["content"]')"
+check 'approved URL reaches the model' True "$(printf '%s' "$BODY" | pick '"gov.bc.ca" in d["prompt"]["messages"][1]["content"]')"
+check 'held URL does not'              True "$(printf '%s' "$BODY" | pick '"random-forum.test" not in json.dumps(d["prompt"]["messages"][1]["content"])')"
+check 'prompt version is stamped' 2026-12-04 "$(printf '%s' "$BODY" | pick 'd["prompt"]["prompt_version"]')"
+check 'stale window is published'         900 "$(printf '%s' "$BODY" | pick 'd["contract"]["stale_after_seconds"]')"
+run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
+check 'a second claim takes nothing'    None "$(printf '%s' "$BODY" | pick 'd["job"]')"
+
+echo "==> an unparseable draft re-queues instead of writing a row"
+run_api POST "/admin/content/jobs/$JOB_ID/complete" "$TOKEN" \
+  '{"content":"Here is your article, written in prose with no JSON at all."}'
+check 'unparseable draft refused'       422 "$CODE"
+check 'job goes back to the queue'    queued "$(printf '%s' "$BODY" | pick 'd["job_status"]')"
+check 'no article written'             False "$(printf '%s' "$BODY" | pick 'd["article_written"]')"
+check 'no orphan article row'             0 "$(scalar "SELECT count(*) FROM content_articles WHERE topic_id='$TOPIC_ID'")"
+run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
+check 'the re-queued job comes back' "$JOB_ID" "$(printf '%s' "$BODY" | pick 'd["job"]["id"]')"
+check 'second attempt counted'            2 "$(printf '%s' "$BODY" | pick 'd["job"]["attempt_count"]')"
+run_api POST "/admin/content/jobs/$JOB_ID/complete" "$TOKEN" '{}'
+check 'an empty report re-queues too'   422 "$CODE"
+check 'the error names the content' True "$(printf '%s' "$BODY" | pick '"no content" in d["error"]')"
+
+echo "==> a valid draft becomes an article, unpublished"
+run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
+check 'third attempt counted'             3 "$(printf '%s' "$BODY" | pick 'd["job"]["attempt_count"]')"
+DRAFT=$(node -e '
+const sentence = "Kelowna sits on Okanagan Lake, and the short-term rental rules that decide whether a host may take a booking are set by the province rather than by the city, so a guest comparing listings should read the registration number on the page before paying a deposit. ";
+const body = "## Booking a lakefront stay\n\n" + sentence.repeat(9) + "\n\nSee the province for the current rules: https://www.gov.bc.ca/short-term-rents\n";
+process.stdout.write(JSON.stringify({ content: JSON.stringify({
+  title: "qa Where to stay in Kelowna for lake views",
+  excerpt: "A practical guide to lakefront rentals, written for guests who compare listings carefully.",
+  body,
+  metaTitle: "qa Lakefront stays in Kelowna",
+  metaDescription: "How to choose a registered lakefront rental in Kelowna.",
+}), provider: "qa-runner", model: "hermes-agent", token_usage: 1234, estimated_cost: 0.02 }));
+')
+run_api POST "/admin/content/jobs/$JOB_ID/complete" "$TOKEN" "$DRAFT"
+check 'valid draft accepted'            201 "$CODE"
+ARTICLE_ID=$(printf '%s' "$BODY" | pick 'd["articleId"]')
+SLUG=$(printf '%s' "$BODY" | pick 'd["slug"]')
+check 'validation passed'              True "$(printf '%s' "$BODY" | pick 'd["validation"]["passed"]')"
+check 'article is ready for review' READY_FOR_REVIEW "$(printf '%s' "$BODY" | pick 'd["status"]')"
+check 'a blog_posts row was created'   True "$(printf '%s' "$BODY" | pick 'bool(d["blogPostId"])')"
+check 'status write applied'              1 "$(printf '%s' "$BODY" | pick 'd["status_write_applied"]')"
+check 'numeric figures become warnings' True "$(printf '%s' "$BODY" | pick 'isinstance(d["validation"]["warnings"], list)')"
+check 'job recorded usage'             1234 "$(scalar "SELECT token_usage FROM content_generation_jobs WHERE id='$JOB_ID'")"
+check 'job records the provider'  qa-runner "$(scalar "SELECT provider FROM content_generation_jobs WHERE id='$JOB_ID'")"
+check 'job is a success'             success "$(scalar "SELECT status FROM content_generation_jobs WHERE id='$JOB_ID'")"
+check 'draft is labelled automation' automation "$(scalar "SELECT source_type FROM content_articles WHERE id='$ARTICLE_ID'")"
+check 'revision 1 stored'                 1 "$(scalar "SELECT count(*) FROM content_article_revisions WHERE article_id='$ARTICLE_ID'")"
+req GET "/admin/content/articles/$ARTICLE_ID" ''
+check 'detail reads back'         READY_FOR_REVIEW "$(printf '%s' "$BODY" | pick 'd["article"]["status"]')"
+check 'detail carries the body'        True "$(printf '%s' "$BODY" | pick 'len(d["article"]["body"]) > 500')"
+check 'no review yet'                     0 "$(printf '%s' "$BODY" | pick 'len(d["article"]["content_reviews"])')"
+req GET /admin/content/articles ''
+check 'list links the topic'           True "$(printf '%s' "$BODY" | pick 'any(a["id"]=="%s" and a["content_topics"] and "Kelowna" in a["content_topics"]["title"] for a in d["articles"])' "$ARTICLE_ID")"
+check 'list carries the job status'  success "$(printf '%s' "$BODY" | pick '[a["content_generation_jobs"][0]["status"] for a in d["articles"] if a["id"]=="%s"][0]' "$ARTICLE_ID")"
+req GET '/admin/content/articles?status=READY_FOR_REVIEW' ''
+check 'status filter includes the row' True "$(printf '%s' "$BODY" | pick 'any(a["id"]=="%s" for a in d["articles"])' "$ARTICLE_ID")"
+req GET '/admin/content/articles?status=PUBLISHED' ''
+check 'status filter excludes others'  True "$(printf '%s' "$BODY" | pick 'not any(a["id"]=="%s" for a in d["articles"])' "$ARTICLE_ID")"
+
+echo "==> the public site cannot see an unapproved draft (RN-S28)"
+anon GET "/api/blog-posts?limit=200" ''
+check 'drafts withheld from anonymous'  False "$(printf '%s' "$BODY" | pick 'd["drafts_included"]')"
+check 'draft slug is absent'            False "$(printf '%s' "$BODY" | pick 'any(p["slug"]=="%s" for p in d["rows"])' "$SLUG")"
+anon GET "/api/blog-posts/$SLUG" ''
+check 'draft slug is 404 anonymously'     404 "$CODE"
+check 'an admin may see drafts'         True "$(curl -s -m 25 -b "$JAR" -H "Origin: $ORIGIN" "$BASE/api/blog-posts?limit=200" | pick 'd["drafts_included"]')"
+check 'blog_posts row stays Draft'     Draft "$(scalar "SELECT status FROM blog_posts WHERE slug='$SLUG'")"
+
+echo "==> the editorial path a human walks"
+req POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"submit","actor":"human"}'
+check 'automation actions are refused'    409 "$CODE"
+req POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"publish"}'
+check 'publish before approval'           409 "$CODE"
+req POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"approve","comments":"qa review"}'
+check 'human approve succeeds'            200 "$CODE"
+check 'status is APPROVED'           APPROVED "$(printf '%s' "$BODY" | pick 'd["status"]')"
+check 'actor is human, not the body'      human "$(printf '%s' "$BODY" | pick 'd["actor"]')"
+check 'approval attributed'         "$ADMIN_ID" "$(scalar "SELECT approved_by FROM content_articles WHERE id='$ARTICLE_ID'")"
+check 'approval timestamped'           1 "$(scalar "SELECT CASE WHEN approved_at IS NULL THEN 0 ELSE 1 END FROM content_articles WHERE id='$ARTICLE_ID'")"
+check 'review row written'                1 "$(scalar "SELECT count(*) FROM content_reviews WHERE article_id='$ARTICLE_ID' AND status='approved'")"
+req POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"approve"}'
+check 'a second approve is refused'       409 "$CODE"
+req POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"publish"}'
+check 'publish after approval'            200 "$CODE"
+check 'status is PUBLISHED'         PUBLISHED "$(printf '%s' "$BODY" | pick 'd["status"]')"
+check 'blog post is Published'       Published "$(scalar "SELECT status FROM blog_posts WHERE slug='$SLUG'")"
+check 'publication job recorded'      success "$(scalar "SELECT status FROM content_publication_jobs WHERE article_id='$ARTICLE_ID'")"
+check 'revalidation is reported'         True "$(printf '%s' "$BODY" | pick '"revalidation" in d')"
+# The Worker refuses to guess an origin: an unconfigured or production revalidate
+# target is reported, never contacted.
+check 'revalidation outcome is an object' True "$(printf '%s' "$BODY" | pick 'isinstance(d.get("revalidation"), dict)')"
+check 'published_at is set'              1 "$(scalar "SELECT CASE WHEN published_at IS NULL THEN 0 ELSE 1 END FROM content_articles WHERE id='$ARTICLE_ID'")"
+anon GET '/api/blog-posts?limit=200' ''
+check 'the post is now public'           True "$(printf '%s' "$BODY" | pick 'any(p["slug"]=="%s" for p in d["rows"])' "$SLUG")"
+check 'a published row is not re-publishable' 409 "$(code POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"publish"}')"
+
+echo "==> a draft that fails validation can be fixed by hand (RN-S29)"
+TOPIC2=$(req POST /admin/content/topics '{"title":"qa A lakefront guide with a stray citation","description":"second"}'; printf '%s' "$BODY" | pick 'd["topicId"]')
+req POST /admin/content/generate "{\"topicId\":\"$TOPIC2\"}"
+run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
+JOB2=$(printf '%s' "$BODY" | pick 'd["job"]["id"]')
+check 'the second job is claimable' "$JOB2" "$(printf '%s' "$BODY" | pick 'd["job"]["id"]')"
+BAD_DRAFT=$(node -e '
+const sentence = "Okanagan Lake listings are regulated by the province, and a guest should confirm the registration number on the listing before transferring any deposit. ";
+process.stdout.write(JSON.stringify({ content: JSON.stringify({
+  title: "qa A lakefront guide with a stray citation",
+  excerpt: "Same draft, one link outside the approved list.",
+  body: "## Section\n\n" + sentence.repeat(14) + "\n\nRumours say more at https://rumour.test/inside\n",
+}) }));
+')
+run_api POST "/admin/content/jobs/$JOB2/complete" "$TOKEN" "$BAD_DRAFT"
+check 'a drafted article still stores'    201 "$CODE"
+ARTICLE2=$(printf '%s' "$BODY" | pick 'd["articleId"]')
+check 'validation refused the link'     False "$(printf '%s' "$BODY" | pick 'd["validation"]["passed"]')"
+check 'status is FAILED_VALIDATION' FAILED_VALIDATION "$(printf '%s' "$BODY" | pick 'd["status"]')"
+check 'the failing check is named'       True "$(printf '%s' "$BODY" | pick 'any(c["name"]=="external_links_approved" and not c["passed"] for c in d["validation"]["checks"])')"
+check 'length is not also blamed'        True "$(printf '%s' "$BODY" | pick 'not any(c["name"]=="body_length_within_tolerance" and not c["passed"] for c in d["validation"]["checks"])')"
+check 'the rejected draft is kept'       1 "$(scalar "SELECT 1 FROM content_articles WHERE id='$ARTICLE2'")"
+req POST "/admin/content/articles/$ARTICLE2/transition" '{"action":"request_revision","comments":"drop the bad link"}'
+check 'request_revision is refused here'  409 "$CODE"
+req POST "/admin/content/articles/$ARTICLE2/transition" "{\"action\":\"revise\",\"title\":\"qa A lakefront guide, corrected\",\"body\":\"## Section\n\nCorrected copy that cites https://www.gov.bc.ca/short-term-rents and nothing else. \",\"comments\":\"tightened\"}"
+check 'revise works from FAILED_VALIDATION' 200 "$CODE"
+check 'revise lands on DRAFT'             DRAFT "$(printf '%s' "$BODY" | pick 'd["status"]')"
+check 'the edit is stored' 'qa A lakefront guide, corrected' "$(scalar "SELECT title FROM content_articles WHERE id='$ARTICLE2'")"
+check 'an editor revision is recorded'      2 "$(scalar "SELECT count(*) FROM content_article_revisions WHERE article_id='$ARTICLE2'")"
+# The harness resets the status the way a fresh validation pass would, so the
+# REVISION_REQUESTED branch is exercised without another model run.
+d1 "UPDATE content_articles SET status='READY_FOR_REVIEW' WHERE id='$ARTICLE2';"
+req POST "/admin/content/articles/$ARTICLE2/transition" '{"action":"request_revision","comments":"needs a price check"}'
+check 'request_revision accepted'         200 "$CODE"
+check 'lands on REVISION_REQUESTED' REVISION_REQUESTED "$(printf '%s' "$BODY" | pick 'd["status"]')"
+req POST "/admin/content/articles/$ARTICLE2/transition" '{"action":"revise","title":"qa Corrected again","body":"## Section\n\nBody copy that cites only https://www.gov.bc.ca/short-term-rents.\n"}'
+check 'revise works from REVISION_REQUESTED' 200 "$CODE"
+check 'and returns it to DRAFT'           DRAFT "$(printf '%s' "$BODY" | pick 'd["status"]')"
+d1 "UPDATE content_articles SET status='READY_FOR_REVIEW' WHERE id='$ARTICLE2';"
+req POST "/admin/content/articles/$ARTICLE2/transition" '{"action":"reject","comments":"Off-brand"}'
+check 'reject accepted'                   200 "$CODE"
+check 'lands on REJECTED'             REJECTED "$(printf '%s' "$BODY" | pick 'd["status"]')"
+check 'the reason is stored'              1 "$(scalar "SELECT count(*) FROM content_reviews WHERE article_id='$ARTICLE2' AND status='rejected' AND comments='Off-brand'")"
+check 'publish from REJECTED is refused'  409 "$(code POST "/admin/content/articles/$ARTICLE2/transition" '{"action":"publish"}')"
+check 'approve on a REJECTED row is too'  409 "$(code POST "/admin/content/articles/$ARTICLE2/transition" '{"action":"approve"}')"
+check 'an unknown article 404s'           404 "$(code POST /admin/content/articles/00000000-0000-0000-0000-000000000000/transition '{"action":"approve"}')"
+check 'an unknown action 409s'            409 "$(code POST "/admin/content/articles/$ARTICLE2/transition" '{"action":"dance"}')"
+
+echo "==> the weekly sizing gate"
+req POST /admin/content/generate-weekly '{}'
+check 'weekly respects generation_enabled' 'generation disabled' "$(printf '%s' "$BODY" | pick 'd["skipped"]')"
+req PUT /admin/content/settings '{"generation_enabled":true,"weekly_target":0}'
+req POST /admin/content/generate-weekly '{}'
+check 'a zero weekly target queues nothing' 0 "$(printf '%s' "$BODY" | pick 'd["generated"]')"
+check 'and says why'          'weekly target met' "$(printf '%s' "$BODY" | pick 'd["skipped"]')"
+req PUT /admin/content/settings '{"generation_enabled":false,"weekly_target":3}'
+
+echo "==> content tables stay off the generic row surface"
+for table in content_articles content_topics content_generation_jobs content_automation_settings content_reviews; do
+  check "GET /admin/rows/$table" table_not_allowed \
+    "$(curl -s -m 25 -b "$JAR" -H "Origin: $ORIGIN" "$BASE/admin/rows/$table" | pick 'd.get("error")')"
+done
+check 'blog_posts stays an admin table'   200 "$(code GET /admin/rows/blog_posts '')"
+
+echo "==> a plain user session is refused"
+rm -f "$JAR"; JAR=$(mktemp)
+req POST /auth/login "{\"email\":\"$USER\",\"password\":\"$PASS\"}"
+check 'plain user has no topics'          403 "$(code GET /admin/content/topics '')"
+check 'nor settings'                      403 "$(code GET /admin/content/settings '')"
+check 'nor a transition'                  403 "$(code POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"approve"}')"
+
+echo "==> cleanup"
+rm -f "$JAR"
+d1 "DELETE FROM content_generation_jobs WHERE topic_id IN (SELECT id FROM content_topics WHERE title LIKE 'qa %');"
+d1 "DELETE FROM content_research_sources WHERE topic_id IN (SELECT id FROM content_topics WHERE title LIKE 'qa %');"
+d1 "DELETE FROM content_reviews WHERE article_id IN (SELECT id FROM content_articles WHERE title LIKE 'qa %');"
+d1 "DELETE FROM content_article_revisions WHERE article_id IN (SELECT id FROM content_articles WHERE title LIKE 'qa %');"
+d1 "DELETE FROM content_publication_jobs WHERE article_id IN (SELECT id FROM content_articles WHERE title LIKE 'qa %');"
+d1 "DELETE FROM content_media WHERE article_id IN (SELECT id FROM content_articles WHERE title LIKE 'qa %');"
+d1 "DELETE FROM blog_posts WHERE title LIKE 'qa %';"
+d1 "DELETE FROM content_articles WHERE title LIKE 'qa %';"
+d1 "DELETE FROM content_topics WHERE title LIKE 'qa %';"
+d1 "DELETE FROM auth_sessions WHERE user_id IN ('$ADMIN_ID','$USER_ID');"
+d1 "DELETE FROM user_credentials WHERE user_id IN ('$ADMIN_ID','$USER_ID');"
+d1 "DELETE FROM admin_user_roles WHERE user_id IN ('$ADMIN_ID','$USER_ID');"
+d1 "DELETE FROM users WHERE email IN ('$ADMIN','$USER');"
+d1 "DELETE FROM rate_limits WHERE key LIKE 'login:%';"
+check 'qa topics are gone'              0 "$(scalar "SELECT count(*) FROM content_topics WHERE title LIKE 'qa %'")"
+check 'qa articles are gone'            0 "$(scalar "SELECT count(*) FROM content_articles WHERE title LIKE 'qa %'")"
+check 'qa blog posts are gone'          0 "$(scalar "SELECT count(*) FROM blog_posts WHERE title LIKE 'qa %'")"
+check 'no jobs outlive their topic'     0 "$(scalar "SELECT count(*) FROM content_generation_jobs WHERE topic_id NOT IN (SELECT id FROM content_topics)")"
+check 'settings survived the run'       3 "$(scalar "SELECT weekly_target FROM content_automation_settings WHERE id='default'")"
+
+echo
+if [[ "$FAILED" == 0 ]]; then
+  echo 'content automation checks passed'
+else
+  echo "$FAILED check(s) failed"
+  if [[ -n "$SIM_PID" && -s "$LOG" ]]; then
+    echo '--- sim log (tail) ---'
+    tail -25 "$LOG"
+  fi
+  exit 1
+fi

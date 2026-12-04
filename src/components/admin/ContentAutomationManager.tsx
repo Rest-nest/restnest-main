@@ -116,6 +116,11 @@ export function ContentAutomationManager() {
     preferred_categories: settingsDraft?.preferred_categories ?? asList(automation.settings?.preferred_categories),
   });
 
+  // The queue is the only place a job is visible, and jobs are the gap between an
+  // admin pressing "Generate draft" and the runner writing the draft back.
+  const pendingJobs = automation.jobs.filter((job) => job.status === 'queued' || job.status === 'running');
+  const lastFailedJob = automation.jobs.find((job) => job.status === 'failed');
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-4">
@@ -174,6 +179,28 @@ export function ContentAutomationManager() {
         <div className="flex items-center justify-center py-10 text-gray-500">
           <Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading content automation…
         </div>
+      )}
+
+      {tab === 'queue' && pendingJobs.length > 0 && (
+        <Card className="border-sky-200 bg-sky-50">
+          <CardContent className="pt-6 flex gap-3">
+            <Clock className="h-5 w-5 text-sky-700 shrink-0 mt-0.5" />
+            <div className="text-sm text-sky-900 space-y-1">
+              <p className="font-semibold">
+                {pendingJobs.length} generation job{pendingJobs.length === 1 ? '' : 's'} waiting on the HudsAI runner
+              </p>
+              <p className="text-xs text-sky-800">
+                Nothing is written until the runner returns a draft. An unclaimed claim goes back to the queue after
+                15 minutes, and a job is abandoned after three attempts.
+              </p>
+              {lastFailedJob?.last_error && (
+                <p className="text-xs text-red-700">
+                  Last failure ({lastFailedJob.topic_title || lastFailedJob.id}): {lastFailedJob.last_error}
+                </p>
+              )}
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {tab === 'queue' && !automation.loading && (

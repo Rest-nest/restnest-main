@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { buildGenerationPayload } from '../../worker/src/content-automation.mjs'
+import {
+  ConfigError,
+  DEFAULT_API_ORIGIN,
+  backoffMs,
+  buildHermesInvocation,
+  childEnv,
+  contentFromResponse,
+  flattenMessages,
+  formatLine,
+  hostOf,
+  isHttpRetryable,
+  parseArgs,
+  readConfig,
+  redact,
+  usageFromReport,
+} from './runner-core.mjs'
+
+const baseEnv = {
+  RUNNER_TOKEN: 'a-runner-token-of-some-length',
+  RUNNER_WORK_DIR: '/tmp/restnest-runner-test',
+}
+
+function config(overrides = {}) {
+  return readConfig({ ...baseEnv, ...overrides })
+}
+
+// --- configuration ---------------------------------------------------------
+
+test('a missing runner token stops the runner before it reaches the network', () => {
+  assert.throws(() => readConfig({ RUNNER_TOKEN: '' }), /RUNNER_TOKEN is not set/)
+  assert.throws(() => readConfig({}), ConfigError)
+})
+
+test('production needs an explicit opt-in', () => {
+  assert.throws(
+    () => config({ RUNNER_API_ORIGIN: 'https://restnest.ca' }),
+    /points at production .* written approval/,
+  )
+  assert.throws(() => config({ RUNNER_API_ORIGIN: 'https://www.restnest.ca' }), /production/)
+  assert.equal(config({ RUNNER_API_ORIGIN: 'https://restnest.ca', RUNNER_ALLOW_PRODUCTION_ORIGIN: '1' }).production, true)
+  assert.equal(config().apiOrigin, DEFAULT_API_ORIGIN)
+  assert.equal(config().production, false, 'staging is the default and is not production')
+})
+
+test('an origin that is not http(s), or has no host, is refused', () => {
+  assert.throws(() => config({ RUNNER_API_ORIGIN: 'restnest.ca' }), /not an http\(s\) origin/)
+  // "https://" survives as "https:" once trailing slashes are trimmed, which is the
+  // same failure: it is not an origin the runner can post to.
+  assert.throws(() => config({ RUNNER_API_ORIGIN: 'https://' }), /not an http\(s\) origin/)
+  assert.throws(() => config({ RUNNER_API_ORIGIN: 'http://@' }), /no host/)
+  assert.equal(hostOf('https://staging.restnest.ca/x'), 'staging.restnest.ca')
+  assert.equal(hostOf('not a url'), '')
+})
+
+test('http mode needs the Hermes key, cli mode does not', () => {
+  assert.throws(() => config({ RUNNER_MODE: 'http' }), /RUNNER_MODE=http needs RUNNER_HERMES_KEY/)
+  assert.equal(config({ RUNNER_MODE: 'http', RUNNER_HERMES_KEY: 'hermes-key' }).http.key, 'hermes-key')
+  assert.equal(config({ RUNNER_MODE: 'cli' }).mode, 'cli')
+  assert.throws(() => config({ RUNNER_MODE: 'websocket' }), /must be 'cli' or 'http'/)
+})
+
+test('numeric settings are clamped rather than trusted', () => {
+  assert.equal(config({ RUNNER_POLL_SECONDS: '0' }).pollSeconds, 2)
+  assert.equal(config({ RUNNER_POLL_SECONDS: '999999' }).pollSeconds, 900)
+  assert.equal(config({ RUNNER_POLL_SECONDS: 'soon' }).pollSeconds, 20)
+  assert.equal(config({ RUNNER_HERMES_TIMEOUT_MS: '1' }).timeoutMs, 15_000)
+  assert.equal(config({ RUNNER_HERMES_TIMEOUT_MS: String(10 ** 12) }).timeoutMs, 1_800_000)
+})
+
+test('arguments are narrow and --max-jobs is bounded', () => {
+  assert.deepEqual(parseArgs(['--once']), { once: true, selfTest: false, help: false, maxJobs: null })
+  assert.equal(parseArgs(['--max-jobs', '3']).maxJobs, 3)
+  assert.equal(parseArgs(['--max-jobs=2']).maxJobs, 2)
+  assert.equal(parseArgs(['--self-test']).selfTest, true)
+  assert.throws(() => parseArgs(['--max-jobs', '9']), /between 1 and 5/)
+  assert.throws(() => parseArgs(['--max-jobs', 'abc']), /between 1 and 5/)
+  assert.throws(() => parseArgs(['--force']), /Unknown argument/)
+})
+
+// --- the Hermes interface --------------------------------------------------
+
+const messages = [
+  { role: 'system', content: 'You are writing a RestNest blog draft in en.' },
+  { role: 'user', content: '{"title":"Lake views","approved_sources":[]}' },
+  { role: 'system', content: '   ' },
+]
+
+test('the prompt reaches Hermes whole, with the brief marked', () => {
+  const prompt = flattenMessages(messages)
+  assert.match(prompt, /^You are writing a RestNest blog draft in en\./)
+  assert.match(prompt, /## Brief\n\{"title":"Lake views/)
+  assert.equal(prompt.includes('   \n'), false, 'blank messages are dropped')
+  assert.equal(flattenMessages(undefined), '')
+  assert.equal(flattenMessages([]), '')
+})
+
+test('the cli invocation is one-shot, hermetic, and usage-accounted', () => {
+  const built = buildHermesInvocation({
+    config: config(),
+    prompt: 'write it',
+    jobId: 'job/9',
+    attempt: 2,
+  })
+  assert.equal(built.bin, '/home/hermes/.local/bin/hermes')
+  assert.equal(built.args[0], '--ignore-rules', "the box's AGENTS.md and memory stay out of the article")
+  assert.equal(built.args.includes('--accept-hooks'), false)
+  assert.equal(built.usageFile, '/tmp/restnest-runner-test/usage/job9-attempt-2.json')
+  assert.deepEqual(built.args, [
+    '--ignore-rules',
+    '--in', '/tmp/restnest-runner-test',
+    '--usage-file', built.usageFile,
+    '-z', 'write it',
+  ])
+})
+
+test('cli flags the operator opted into are passed, the rest are not', () => {
+  const built = buildHermesInvocation({
+    config: config({
+      RUNNER_HERMES_IGNORE_RULES: '0',
+      RUNNER_HERMES_ACCEPT_HOOKS: '1',
+      RUNNER_HERMES_TOOLSETS: 'web',
+      RUNNER_HERMES_MODEL: 'anthropic/claude-sonnet-4.6',
+    }),
+    prompt: 'p',
+    jobId: 'j1',
+  })
+  assert.equal(built.args.includes('--ignore-rules'), false)
+  assert.deepEqual(built.args.slice(0, 6), ['--accept-hooks', '--toolsets', 'web', '--model', 'anthropic/claude-sonnet-4.6', '--in'])
+})
+
+test('a completion is read from either API shape, and never invented', () => {
+  assert.equal(contentFromResponse({ choices: [{ message: { content: 'draft text' } }] }), 'draft text')
+  assert.equal(contentFromResponse({ choices: [{ text: 'legacy text' }] }), 'legacy text')
+  assert.equal(contentFromResponse({ choices: [{ message: { content: [{ text: 'a' }, { text: 'b' }] } }] }), 'a\nb')
+  assert.equal(contentFromResponse({ output_text: 'responses api' }), 'responses api')
+  assert.equal(contentFromResponse({ content: 'plain' }), 'plain')
+  assert.equal(contentFromResponse({}), '')
+  assert.equal(contentFromResponse(null), '')
+  assert.equal(contentFromResponse({ choices: [{ message: { content: '' } }] }), '')
+})
+
+test('usage tolerates whatever Hermes reported and degrades to zero', () => {
+  assert.deepEqual(usageFromReport({ total_tokens: 4210, cost_usd: 0.031, model: 'hermes-agent' }), {
+    token_usage: 4210,
+    estimated_cost: 0.031,
+    model: 'hermes-agent',
+  })
+  assert.deepEqual(usageFromReport({ tokens: { input: 100, output: 40 } }), { token_usage: 140, estimated_cost: 0, model: null })
+  assert.deepEqual(usageFromReport(null), { token_usage: 0, estimated_cost: 0, model: null })
+  assert.deepEqual(usageFromReport({ total_tokens: -5, cost_usd: 'x' }), { token_usage: 0, estimated_cost: 0, model: null })
+  assert.equal(usageFromReport({ model: 'm'.repeat(400) }).model.length, 120)
+})
+
+// --- logging and retry -----------------------------------------------------
+
+test('secrets never reach the journal, even inside an upstream error body', () => {
+  const token = 'super-secret-runner-token'
+  assert.equal(redact(`Authorization: Bearer ${token} failed`, [token]), 'Authorization: Bearer [redacted] failed')
+  assert.equal(redact('short' , ['ab']), 'short', 'a 2-char secret is not worth masking')
+  assert.equal(redact(undefined, [token]), '')
+  assert.equal(redact('nothing to hide', [undefined, '']), 'nothing to hide')
+})
+
+test('journal lines are key="value" and skip empty fields', () => {
+  const line = formatLine('info', 'claimed', { job: 'j1', attempt: 2, topic: 'Lake views', nothing: null })
+  assert.match(line, /^\d{4}-\d{2}-\d{2}T[\d:.]+Z info claimed job=j1 attempt=2 topic="Lake views"$/)
+})
+
+test('retry spacing doubles and stops at the ceiling', () => {
+  assert.equal(backoffMs(1), 1000)
+  assert.equal(backoffMs(2), 2000)
+  assert.equal(backoffMs(3), 4000)
+  assert.equal(backoffMs(6), 30_000, 'capped at the default ceiling')
+  assert.equal(backoffMs(6, 1000, 60_000), 32_000)
+  assert.equal(backoffMs(0), 1000)
+  assert.equal(backoffMs('x'), 1000)
+})
+
+test('the Hermes child never inherits the queue credential', () => {
+  const env = childEnv({
+    PATH: '/usr/bin:/bin',
+    HOME: '/home/hermes',
+    RUNNER_TOKEN: 'a-runner-token-of-some-length',
+    RUNNER_HERMES_KEY: 'a-hermes-api-key',
+    RUNNER_MODE: 'cli',
+  })
+  assert.equal(env.RUNNER_TOKEN, undefined)
+  assert.equal(env.RUNNER_HERMES_KEY, undefined)
+  assert.equal(env.PATH, '/usr/bin:/bin', 'the agent still needs a working environment')
+  assert.equal(env.RUNNER_MODE, 'cli')
+  assert.deepEqual(Object.keys(childEnv({})), [])
+})
+
+test('the Worker claim payload is something the runner can actually send', () => {
+  // The contract between the two halves: content-automation.mjs builds the brief,
+  // the runner flattens it into one -z argument. If the Worker stops sending
+  // system+user messages, this fails here rather than on a live queue.
+  const payload = buildGenerationPayload({
+    topic: { id: 'topic-9', title: 'Lakefront stays in Kelowna', target_keyword: 'kelowna', supporting_keywords: '["lakefront"]' },
+    settings: { approved_source_domains: ['gov.bc.ca'], preferred_word_count: 900, brand_voice: 'Warm and precise.' },
+    sources: [{ source_title: 'BC rules', source_url: 'https://www.gov.bc.ca/short-term-rents' }],
+  })
+  const prompt = flattenMessages(payload.messages)
+  assert.match(prompt, /Return strict JSON only/)
+  assert.match(prompt, /## Brief/)
+  assert.match(prompt, /Lakefront stays in Kelowna/)
+  assert.match(prompt, /gov\.bc\.ca/, 'the approved source travels with the brief')
+  assert.ok(prompt.length > 400, `prompt was only ${prompt.length} characters`)
+  assert.equal(payload.idempotency_key, 'generate-topic-9-' + payload.prompt_version)
+})
+
+test('only the statuses worth a retry are retried', () => {
+  assert.deepEqual([408, 429, 500, 502, 503, 504].filter(isHttpRetryable), [408, 429, 500, 502, 503, 504])
+  assert.deepEqual([400, 401, 403, 404, 409, 422].filter(isHttpRetryable), [])
+})

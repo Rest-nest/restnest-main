@@ -1,0 +1,270 @@
+// Pure parts of the content runner (scripts/content-runner/run-drafts.mjs).
+//
+// Everything that decides *what the runner does* lives here so it is covered by
+// node --test without touching D1, Hermes, or the queue:
+//
+//   node --test scripts/content-runner/runner-core.test.mjs
+//
+// The runner holds two secrets -- the Worker runner token and, in http mode, the
+// Hermes API key. Both arrive through the environment from a root-owned
+// EnvironmentFile that the operator types in once (install-runner.sh). Nothing
+// here reads a credential file, and nothing logs a credential: redact() runs over
+// every message that could carry stderr or an upstream body.
+
+/** The only origin the runner talks to unless an operator overrides it. */
+export const DEFAULT_API_ORIGIN = 'https://staging.restnest.ca'
+
+/**
+ * Production guard. restnest.ca and staging.restnest.ca are different D1 bases,
+ * but a copied env file would point a runner at live content, and a runner writes
+ * blog_posts rows. Production needs a deliberate, explicit opt-in.
+ */
+export const PRODUCTION_HOSTS = ['restnest.ca', 'www.restnest.ca']
+
+export class ConfigError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = 'ConfigError'
+  }
+}
+
+export const USAGE = `restnest content runner
+
+  run-drafts.mjs [--once] [--max-jobs N] [--self-test] [--help]
+
+  --once       claim at most one job cycle, then exit (useful under a timer)
+  --max-jobs   jobs to process per tick (1-5, default 1)
+  --self-test  validate config, Hermes and Worker reachability without claiming
+  --help       print this text
+
+Environment (see install-runner.sh, which prompts for the secrets):
+  RUNNER_TOKEN                 bearer token matching the Worker's HUDS_RUNNER_TOKEN
+  RUNNER_MODE                  'cli' (default) or 'http'
+  RUNNER_API_ORIGIN            default ${DEFAULT_API_ORIGIN}
+  RUNNER_HERMES_BIN            default /home/hermes/.local/bin/hermes
+  RUNNER_HERMES_URL            http mode only, default http://127.0.0.1:57427/api/v1/chat/completions
+  RUNNER_HERMES_KEY            http mode only
+  RUNNER_POLL_SECONDS          idle wait between claims (default 20)
+  RUNNER_ALLOW_PRODUCTION_ORIGIN  must be '1' to point at restnest.ca
+`
+
+export function parseArgs(argv = []) {
+  const out = { once: false, selfTest: false, help: false, maxJobs: null }
+  let index = 0
+  while (index < argv.length) {
+    const arg = argv[index]
+    if (arg === '--once') out.once = true
+    else if (arg === '--self-test') out.selfTest = true
+    else if (arg === '--help' || arg === '-h') out.help = true
+    else if (arg === '--max-jobs') {
+      out.maxJobs = Number(argv[index + 1])
+      index += 1
+    } else if (arg.startsWith('--max-jobs=')) {
+      out.maxJobs = Number(arg.slice('--max-jobs='.length))
+    } else {
+      throw new ConfigError(`Unknown argument: ${arg}`)
+    }
+    index += 1
+  }
+  if (out.maxJobs !== null && (!Number.isFinite(out.maxJobs) || out.maxJobs < 1 || out.maxJobs > 5)) {
+    throw new ConfigError('--max-jobs must be between 1 and 5')
+  }
+  return out
+}
+
+function clampNumber(value, fallback, min, max) {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return fallback
+  return Math.min(max, Math.max(min, Math.floor(parsed)))
+}
+
+export function hostOf(origin) {
+  try {
+    return new URL(origin).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Everything the loop needs, validated once at startup so a misconfiguration
+ * fails loudly in the journal instead of after the first claim.
+ */
+export function readConfig(env = process.env) {
+  const apiOrigin = String(env.RUNNER_API_ORIGIN || DEFAULT_API_ORIGIN).replace(/\/+$/, '')
+  if (!/^https?:\/\//.test(apiOrigin)) throw new ConfigError(`RUNNER_API_ORIGIN is not an http(s) origin: ${apiOrigin}`)
+
+  const host = hostOf(apiOrigin)
+  if (!host) throw new ConfigError(`RUNNER_API_ORIGIN has no host: ${apiOrigin}`)
+  const production = PRODUCTION_HOSTS.includes(host)
+  if (production && env.RUNNER_ALLOW_PRODUCTION_ORIGIN !== '1') {
+    throw new ConfigError(
+      `RUNNER_API_ORIGIN points at production (${host}). A runner writes blog_posts rows, so production needs `
+      + 'RUNNER_ALLOW_PRODUCTION_ORIGIN=1 and written approval.',
+    )
+  }
+
+  const token = String(env.RUNNER_TOKEN || '').trim()
+  if (!token) throw new ConfigError('RUNNER_TOKEN is not set (it must equal the Worker secret HUDS_RUNNER_TOKEN)')
+
+  const mode = String(env.RUNNER_MODE || 'cli').trim().toLowerCase()
+  if (mode !== 'cli' && mode !== 'http') throw new ConfigError(`RUNNER_MODE must be 'cli' or 'http', got "${mode}"`)
+
+  const workDir = String(env.RUNNER_WORK_DIR || '/var/lib/restnest-content-runner')
+
+  const config = {
+    apiOrigin,
+    host,
+    production,
+    token,
+    mode,
+    pollSeconds: clampNumber(env.RUNNER_POLL_SECONDS, 20, 2, 900),
+    maxJobs: clampNumber(env.RUNNER_MAX_JOBS, 1, 1, 5),
+    timeoutMs: clampNumber(env.RUNNER_HERMES_TIMEOUT_MS, 420_000, 15_000, 1_800_000),
+    reportTimeoutMs: clampNumber(env.RUNNER_REPORT_TIMEOUT_MS, 30_000, 5_000, 120_000),
+    workDir,
+    usageDir: `${workDir.replace(/\/+$/, '')}/usage`,
+    cli: {
+      bin: String(env.RUNNER_HERMES_BIN || '/home/hermes/.local/bin/hermes'),
+      ignoreRules: env.RUNNER_HERMES_IGNORE_RULES !== '0',
+      toolsets: String(env.RUNNER_HERMES_TOOLSETS || '').trim(),
+      acceptHooks: env.RUNNER_HERMES_ACCEPT_HOOKS === '1',
+      model: String(env.RUNNER_HERMES_MODEL || '').trim(),
+    },
+    http: {
+      url: String(env.RUNNER_HERMES_URL || 'http://127.0.0.1:57427/api/v1/chat/completions'),
+      key: String(env.RUNNER_HERMES_KEY || '').trim(),
+      model: String(env.RUNNER_HERMES_MODEL || 'hermes-agent').trim(),
+      sessionPrefix: String(env.RUNNER_HERMES_SESSION_PREFIX || 'restnest-content'),
+    },
+  }
+
+  if (mode === 'http' && !config.http.key) {
+    throw new ConfigError('RUNNER_MODE=http needs RUNNER_HERMES_KEY (the Hermes API server key)')
+  }
+  return config
+}
+
+/**
+ * The Worker's system+user pair flattened into the single string `hermes -z`
+ * expects. Kept verbatim -- the prompt is versioned in content-automation.mjs and
+ * covered by worker/scripts/content-automation.test.mjs, so the runner must not
+ * paraphrase it.
+ */
+export function flattenMessages(messages = []) {
+  return messages
+    .filter((message) => message && typeof message.content === 'string' && message.content.trim() !== '')
+    .map((message) => (message.role === 'system' ? message.content.trim() : `## Brief\n${message.content.trim()}`))
+    .join('\n\n')
+}
+
+/**
+ * `hermes -z` is the documented scripting interface: one prompt, and stdout is
+ * only the final response text. --ignore-rules keeps this box's AGENTS.md, memory
+ * and skills out of a customer-facing article; --in puts any incidental file
+ * writes in a scratch directory the runner owns.
+ */
+export function buildHermesInvocation({ config, prompt, jobId, attempt = 1 }) {
+  const args = []
+  if (config.cli.ignoreRules) args.push('--ignore-rules')
+  if (config.cli.acceptHooks) args.push('--accept-hooks')
+  if (config.cli.toolsets) args.push('--toolsets', config.cli.toolsets)
+  if (config.cli.model) args.push('--model', config.cli.model)
+  args.push('--in', config.workDir, '--usage-file', usageFilePath(config, jobId, attempt))
+  args.push('-z', prompt)
+  return { bin: config.cli.bin, args, usageFile: usageFilePath(config, jobId, attempt) }
+}
+
+export function usageFilePath(config, jobId, attempt = 1) {
+  return `${config.usageDir}/${String(jobId).replace(/[^A-Za-z0-9_-]/g, '')}-attempt-${attempt}.json`
+}
+
+/**
+ * Read the OpenAI-shaped answer the Hermes API server returns, tolerating the
+ * Responses-style `output_text` and a content array of parts. Returns '' rather
+ * than guessing: an empty answer fails the job, and the Worker puts the reason on
+ * the queue row for a human to read.
+ */
+export function contentFromResponse(payload) {
+  if (!payload || typeof payload !== 'object') return ''
+  const choice = Array.isArray(payload.choices) ? payload.choices[0] : null
+  const message = choice?.message ?? choice
+  const content = message?.content ?? (typeof choice?.text === 'string' ? choice.text : undefined)
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part === 'string' ? part : part?.text ?? ''))
+      .filter(Boolean)
+      .join('\n')
+  }
+  if (typeof payload.output_text === 'string') return payload.output_text
+  if (typeof payload.content === 'string') return payload.content
+  return ''
+}
+
+/** Hermes' --usage-file keys are not a published contract, so read the common shapes. */
+export function usageFromReport(report) {
+  if (!report || typeof report !== 'object') return { token_usage: 0, estimated_cost: 0, model: null }
+  const tokens = report.tokens ?? report.usage ?? {}
+  const tokenUsage = Number(
+    report.total_tokens ?? report.token_count ?? tokens.total ?? tokens.total_tokens
+    ?? ((Number(tokens.input) || 0) + (Number(tokens.output) || 0)) ?? 0,
+  )
+  const cost = Number(report.cost_usd ?? report.estimated_cost ?? report.cost ?? report.total_cost ?? 0)
+  return {
+    token_usage: Number.isFinite(tokenUsage) && tokenUsage > 0 ? Math.floor(tokenUsage) : 0,
+    estimated_cost: Number.isFinite(cost) && cost > 0 ? cost : 0,
+    model: typeof report.model === 'string' ? report.model.slice(0, 120) : null,
+  }
+}
+
+/**
+ * Environment keys that are credentials rather than configuration.
+ */
+export const SECRET_ENV_KEYS = ['RUNNER_TOKEN', 'RUNNER_HERMES_KEY']
+
+/**
+ * The Hermes child must not inherit the queue's write credential. An agent with
+ * tool access has no reason to hold a token that can post drafts, and a prompt
+ * injection in a research source should not be able to reach it.
+ */
+export function childEnv(env = process.env) {
+  const out = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (SECRET_ENV_KEYS.includes(key)) continue
+    out[key] = value
+  }
+  return out
+}
+
+/** Retry spacing for the Worker round trips, not for the model. */
+export function backoffMs(attempt, base = 1000, ceiling = 30_000) {
+  const exp = Math.max(0, Math.floor(Number(attempt) || 1) - 1)
+  return Math.min(ceiling, base * 2 ** Math.min(exp, 14))
+}
+
+/**
+ * Secrets must not escape through a stack trace, an upstream error body, or
+ * Hermes' stderr echoing the command line. Applied to every logged string.
+ */
+export function redact(value, secrets = []) {
+  let out = String(value ?? '')
+  for (const secret of secrets) {
+    const clean = String(secret ?? '')
+    if (clean.length < 4) continue
+    out = out.split(clean).join('[redacted]')
+  }
+  return out
+}
+
+/** Fields are printed as key="value" so the journal stays grep-able. */
+export function formatLine(level, event, fields = {}) {
+  const parts = Object.entries(fields)
+    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .map(([key, value]) => `${key}=${typeof value === 'string' && /[\s"]/.test(value) ? `"${value.replace(/"/g, "'")}"` : String(value)}`)
+  return [new Date().toISOString(), level, event, ...parts].filter(Boolean).join(' ')
+}
+
+export function isHttpRetryable(status) {
+  return status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504
+}

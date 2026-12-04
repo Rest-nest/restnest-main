@@ -1,0 +1,438 @@
+#!/usr/bin/env node
+// Claims content_generation_jobs from the RestNest Worker, runs the brief through
+// Hermes on this box, and posts the draft back. The Worker decides what is legal;
+// this process only moves text (see worker/src/content-automation.mjs).
+//
+//   node scripts/content-runner/run-drafts.mjs --self-test   # validate, claim nothing
+//   node scripts/content-runner/run-drafts.mjs --once        # one cycle, for a timer
+//   node scripts/content-runner/run-drafts.mjs               # loop under systemd
+//
+// Install with scripts/content-runner/install-runner.sh, which prompts for the
+// secrets and writes them to a root-owned EnvironmentFile. This script never
+// opens a credential file and never logs one.
+
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import process from 'node:process'
+import {
+  ConfigError,
+  USAGE,
+  buildHermesInvocation,
+  childEnv,
+  contentFromResponse,
+  flattenMessages,
+  formatLine,
+  isHttpRetryable,
+  parseArgs,
+  readConfig,
+  redact,
+  usageFromReport,
+} from './runner-core.mjs'
+
+const secrets = []
+
+function log(level, event, fields = {}) {
+  const line = redact(formatLine(level, event, fields), secrets)
+  if (level === 'error') console.error(line)
+  else console.log(line)
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+// --- Worker round trips ----------------------------------------------------
+
+async function workerRequest(config, path, body, { timeoutMs } = {}) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs ?? config.reportTimeoutMs)
+  try {
+    const response = await fetch(`${config.apiOrigin}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Accept: 'application/json',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        Authorization: `Bearer ${config.token}`,
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    })
+    const payload = await response.json().catch(() => ({}))
+    return { status: response.status, ok: response.ok, payload }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function claimJob(config) {
+  const result = await workerRequest(config, '/admin/content/jobs/claim', {})
+  // 503 means the Worker has no HUDS_RUNNER_TOKEN yet, 401 means the wrong one.
+  // Both are configuration, not a queue problem, so they surface as their own text.
+  if (result.status === 503) throw new Error('worker refused: runner token is not configured on the Worker')
+  if (result.status === 401) throw new Error('worker refused: runner token does not match HUDS_RUNNER_TOKEN')
+  if (!result.ok) throw new Error(`claim failed with ${result.status}`)
+  if (!result.payload.job) {
+    return { job: null, reason: String(result.payload.reason ?? (Number(result.payload.queued ?? 0) > 0 ? 'claim_taken' : 'queue_empty')) }
+  }
+  return { job: result.payload.job, prompt: result.payload.prompt ?? {}, contract: result.payload.contract ?? {} }
+}
+
+/**
+ * Reporting is the step that must not be lost quietly: if it fails, the Worker's
+ * stale-claim reaper returns the job to the queue, so the outcome is a retry and
+ * not a lost draft. The journal line says exactly that so it reads as expected.
+ */
+async function report(config, path, body, label) {
+  let lastError = ''
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const result = await workerRequest(config, path, body, { timeoutMs: config.reportTimeoutMs })
+      if (result.ok) return result.payload
+      lastError = `status ${result.status} ${redact(JSON.stringify(result.payload).slice(0, 200), secrets)}`
+      if (result.status === 409) break
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error)
+    }
+    await sleep(1000 * attempt)
+  }
+  log('error', `${label}_report_failed`, { path, error: lastError, note: 'the claim expires and the job is re-queued' })
+  return null
+}
+
+// --- Hermes ----------------------------------------------------------------
+
+function readUsageReport(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    // Written "even when the run fails", so absence only means the process died
+    // before Hermes could account for it. The job record then carries zero cost.
+    return null
+  }
+}
+
+function runHermesCli(config, { prompt, jobId, attempt }) {
+  const { bin, args, usageFile } = buildHermesInvocation({ config, prompt, jobId, attempt })
+  mkdirSync(dirname(usageFile), { recursive: true })
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { cwd: config.workDir, env: childEnv(), stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+
+    const finish = (error, value) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (error) reject(error)
+      else resolve(value)
+    }
+
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      finish(new Error(`hermes produced no answer within ${Math.round(config.timeoutMs / 1000)}s`))
+    }, config.timeoutMs)
+
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString() })
+    child.stderr.on('data', (chunk) => { stderr = (stderr + chunk.toString()).slice(-4000) })
+    child.on('error', (error) => finish(new Error(`could not start ${bin}: ${error.message}`)))
+    child.on('close', (code, signal) => {
+      const report = usageFromReport(readUsageReport(usageFile))
+      rmSync(usageFile, { force: true })
+      const text = stdout.trim()
+      if (!text) {
+        const detail = redact(stderr, [...secrets, config.token]).slice(-400) || 'no output'
+        finish(new Error(`hermes exited ${signal ?? code ?? 'unknown'} without a draft: ${detail}`))
+        return
+      }
+      finish(null, {
+        text,
+        usage: { ...report, model: report.model ?? null },
+        warning: code !== 0 ? `hermes exited ${signal ?? code} after writing a draft` : null,
+      })
+    })
+  })
+}
+
+async function runHermesHttp(config, { prompt, jobId, attempt }) {
+  const payload = config.promptPayload
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), config.timeoutMs)
+  try {
+    const response = await fetch(config.http.url, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.http.key}`,
+        'Idempotency-Key': String(payload?.idempotency_key ?? `${jobId}-${attempt}`),
+        'X-Hermes-Session-Key': `${config.http.sessionPrefix}-${jobId}-attempt-${attempt}`,
+      },
+      body: JSON.stringify({
+        model: payload?.model || config.http.model,
+        messages: payload?.messages ?? [],
+        temperature: payload?.temperature,
+        max_tokens: payload?.max_tokens,
+        stream: false,
+      }),
+      signal: controller.signal,
+    })
+    const json = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      const error = new Error(`hermes api returned ${response.status}: ${redact(JSON.stringify(json).slice(0, 240), secrets) || 'no body'}`)
+      error.retryable = isHttpRetryable(response.status)
+      throw error
+    }
+    const text = contentFromResponse(json).trim()
+    if (!text) throw new Error('hermes api returned no message content')
+    const usage = json.usage ?? {}
+    return {
+      text,
+      usage: {
+        token_usage: Number(usage.total_tokens ?? usage.prompt_tokens ?? 0) || 0,
+        estimated_cost: 0,
+        model: json.model ?? config.http.model,
+      },
+      warning: null,
+    }
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error(`hermes api did not answer within ${Math.round(config.timeoutMs / 1000)}s`)
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// --- one queue cycle -------------------------------------------------------
+
+async function processJob(config, claim) {
+  const job = claim.job
+  const attempt = Number(job.attempt_count ?? 1)
+  const prompt = flattenMessages(claim.prompt?.messages)
+  if (!prompt) {
+    await report(config, `/admin/content/jobs/${job.id}/fail`, { error: 'runner received no prompt from the Worker' }, 'fail')
+    log('warn', 'no_prompt', { job: job.id })
+    return
+  }
+
+  log('info', 'generating', {
+    job: job.id,
+    topic: job.topic_title ?? job.topic_id ?? '-',
+    attempt,
+    mode: config.mode,
+    brief_chars: prompt.length,
+    held_sources: Array.isArray(claim.prompt?.heldSources) ? claim.prompt.heldSources.length : 0,
+  })
+
+  try {
+    const result = config.mode === 'http'
+      ? await runHermesHttp({ ...config, promptPayload: claim.prompt }, { prompt, jobId: job.id, attempt })
+      : await runHermesCli(config, { prompt, jobId: job.id, attempt })
+
+    if (result.warning) log('warn', 'hermes_warning', { job: job.id, warning: redact(result.warning, secrets) })
+
+    const payload = await report(config, `/admin/content/jobs/${job.id}/complete`, {
+      content: result.text,
+      provider: config.mode === 'http' ? 'hermes-api' : 'hermes-cli',
+      model: result.usage.model ?? null,
+      token_usage: result.usage.token_usage,
+      estimated_cost: result.usage.estimated_cost,
+    }, 'complete')
+
+    log(payload?.ok ? 'info' : 'error', 'draft_returned', {
+      job: job.id,
+      article: payload?.articleId ?? '-',
+      status: payload?.status ?? 'not_recorded',
+      draft_chars: result.text.length,
+      tokens: result.usage.token_usage,
+      cost: result.usage.estimated_cost,
+    })
+  } catch (error) {
+    const reason = redact(error instanceof Error ? error.message : String(error), [...secrets, config.token, config.http.key])
+    log('warn', 'generation_failed', { job: job.id, attempt, error: reason.slice(0, 400) })
+    await report(config, `/admin/content/jobs/${job.id}/fail`, { error: reason.slice(0, 500) }, 'fail')
+  }
+}
+
+async function tick(config) {
+  const claim = await claimJob(config)
+  if (!claim.job) return claim
+  await processJob(config, claim)
+  return { job: null, reason: 'processed' }
+}
+
+// --- self test -------------------------------------------------------------
+
+async function selfTest(config) {
+  const results = []
+  const check = async (label, fn) => {
+    try {
+      const detail = await fn()
+      results.push({ ok: true, label, detail })
+    } catch (error) {
+      results.push({ ok: false, label, detail: redact(error instanceof Error ? error.message : String(error), secrets) })
+    }
+  }
+
+  await check('worker health', async () => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 15_000)
+    try {
+      const response = await fetch(`${config.apiOrigin}/health`, { signal: controller.signal })
+      if (!response.ok) throw new Error(`GET /health returned ${response.status}`)
+      return `${config.apiOrigin} -> ${response.status}`
+    } finally {
+      clearTimeout(timer)
+    }
+  })
+
+  await check('runner token accepted', async () => {
+    // An unauthorised token is rejected before the queue is touched, so this
+    // proves the secret without claiming anybody's job.
+    const response = await fetch(`${config.apiOrigin}/admin/content/jobs`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${config.token}` },
+    })
+    if (response.status === 401 || response.status === 403) throw new Error(`the Worker rejected this token (${response.status})`)
+    if (response.status === 404) return 'jobs route not deployed yet'
+    return `token reaches the admin gate (${response.status})`
+  })
+
+  await check('work directory', () => {
+    mkdirSync(config.usageDir, { recursive: true })
+    const probe = `${config.usageDir}/.write-probe`
+    writeFileSync(probe, 'ok', { mode: 0o600 })
+    rmSync(probe, { force: true })
+    return config.usageDir
+  })
+
+  if (config.mode === 'cli') {
+    await check('hermes binary', () => new Promise((resolve, reject) => {
+      if (!existsSync(config.cli.bin)) reject(new Error(`${config.cli.bin} is not readable by ${process.getuid?.() ?? 'this user'}`))
+      else {
+        const child = spawn(config.cli.bin, ['--version'], { env: childEnv(), stdio: ['ignore', 'pipe', 'pipe'] })
+        let out = ''
+        const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('hermes --version timed out')) }, 30_000)
+        child.stdout.on('data', (chunk) => { out += chunk.toString() })
+        child.on('error', (error) => { clearTimeout(timer); reject(new Error(error.message)) })
+        child.on('close', (code) => {
+          clearTimeout(timer)
+          if (code === 0) resolve(out.trim() || 'version reported')
+          else reject(new Error(`hermes --version exited ${code}`))
+        })
+      }
+    }))
+  } else {
+    await check('hermes api reachability', async () => {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 15_000)
+      try {
+        const response = await fetch(config.http.url, { method: 'HEAD', signal: controller.signal }).catch(() => null)
+        if (!response) throw new Error(`${config.http.url} did not answer`)
+        // 401 here is the good answer: the port is Hermes and the key is checked
+        // by the first real run rather than by a probe that would spend a completion.
+        return `${config.http.url} -> ${response.status}`
+      } finally {
+        clearTimeout(timer)
+      }
+    })
+  }
+
+  let failed = 0
+  for (const result of results) {
+    if (!result.ok) failed += 1
+    log(result.ok ? 'info' : 'error', 'self_test', { check: result.label, result: result.ok ? 'ok' : 'failed', detail: result.detail })
+  }
+  log(failed ? 'error' : 'info', 'self_test_summary', {
+    mode: config.mode,
+    origin: config.apiOrigin,
+    production: config.production,
+    checks: results.length,
+    failures: failed,
+  })
+  return failed === 0
+}
+
+// --- entry point -----------------------------------------------------------
+
+async function main() {
+  let config
+  let args
+  try {
+    args = parseArgs(process.argv.slice(2))
+    config = readConfig()
+    secrets.push(config.token)
+    if (config.http.key) secrets.push(config.http.key)
+    mkdirSync(config.usageDir, { recursive: true })
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      console.error(`config: ${error.message}`)
+      console.error(args?.help ? '' : USAGE)
+      process.exit(2)
+      return
+    }
+    throw error
+  }
+
+  if (args.help) {
+    console.log(USAGE)
+    return
+  }
+
+  log('info', 'runner_start', {
+    mode: config.mode,
+    origin: config.apiOrigin,
+    production: config.production ? 'YES' : 'no',
+    poll_seconds: config.pollSeconds,
+    max_jobs: args.maxJobs ?? config.maxJobs,
+    hermes: config.mode === 'cli' ? config.cli.bin : config.http.url,
+  })
+
+  if (args.selfTest) {
+    const passed = await selfTest(config)
+    process.exit(passed ? 0 : 1)
+    return
+  }
+
+  let stopping = false
+  const stop = (signal) => {
+    if (stopping) return
+    stopping = true
+    log('info', 'runner_stopping', { signal })
+  }
+  process.on('SIGTERM', () => stop('SIGTERM'))
+  process.on('SIGINT', () => stop('SIGINT'))
+
+  let consecutiveFailures = 0
+  while (!stopping) {
+    const perTick = args.maxJobs ?? config.maxJobs
+    let processed = 0
+    for (let index = 0; index < perTick && !stopping; index += 1) {
+      try {
+        const outcome = await tick(config)
+        if (outcome.reason === 'processed') processed += 1
+        consecutiveFailures = 0
+        if (!outcome.job) break
+      } catch (error) {
+        consecutiveFailures += 1
+        const waitSeconds = Math.min(300, config.pollSeconds * 2 ** Math.min(consecutiveFailures, 5))
+        log('error', 'tick_failed', {
+          error: redact(error instanceof Error ? error.message : String(error), secrets),
+          retry_in_seconds: waitSeconds,
+        })
+        await sleep(waitSeconds * 1000)
+        break
+      }
+    }
+    if (args.once) break
+    if (processed === 0 && !stopping) await sleep(config.pollSeconds * 1000)
+  }
+
+  log('info', 'runner_stopped', {})
+}
+
+main().catch((error) => {
+  log('error', 'runner_crashed', { error: redact(error instanceof Error ? error.stack ?? error.message : String(error), secrets) })
+  process.exit(1)
+})

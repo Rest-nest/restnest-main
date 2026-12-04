@@ -57,6 +57,13 @@ interface Env {
   GUEST_PORTAL_ORIGIN?: string
   PUBLIC_ADMIN_ORIGIN?: string
   RESET_FROM_EMAIL?: string
+  // Content automation: the HudsAI runner on the VPS authenticates with this
+  // rather than a session cookie, and an unset token refuses runner calls with
+  // 503 instead of accepting them. Revalidation only runs when both of the
+  // REVALIDATE_* values are configured; the Worker never guesses an origin.
+  HUDS_RUNNER_TOKEN?: string
+  REVALIDATE_API_ORIGIN?: string
+  REVALIDATE_SECRET?: string
   GUEST_PORTAL_HISTORY_ENABLED?: string
   GUEST_PORTAL_SETTINGS_ENABLED?: string
   GUEST_PORTAL_LOCAL_TEST_INQUIRY_ID?: string
