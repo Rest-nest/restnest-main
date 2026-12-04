@@ -25,6 +25,7 @@ import {
   verifyPassword,
 } from './auth'
 import { cookieSitePolicy, csrfViolation } from './request-security.mjs'
+import { parseJsonColumns, parseJsonRows } from './row-codec.mjs'
 
 interface RouteContext {
   request: Request
@@ -265,13 +266,9 @@ async function handleMe(context: RouteContext): Promise<Response> {
 
 function normalizeProperty(row: Record<string, unknown> | null): Record<string, unknown> | null {
   if (!row) return null
-  const result = { ...row }
-  for (const field of ['location', 'amenities', 'owner_documents', 'image_category_config', 'where_youll_sleep']) {
-    const value = result[field]
-    if (typeof value === 'string') {
-      try { result[field] = JSON.parse(value) } catch { /* keep original string */ }
-    }
-  }
+  // Structured columns (location object, document and sleep lists) are decoded by
+  // row-codec, which /admin/rows/properties now uses too; booleans stay here.
+  const result = parseJsonColumns('properties', row)
   if (typeof result.is_featured === 'number') result.is_featured = Boolean(result.is_featured)
   if (typeof result.hidden === 'number') result.hidden = Boolean(result.hidden)
   if (typeof result.is_extraordinary === 'number') result.is_extraordinary = Boolean(result.is_extraordinary)
@@ -327,20 +324,15 @@ async function getPropertyDetail(context: RouteContext, slug: string): Promise<R
 
 function normalizeExperience(row: Record<string, unknown> | null): Record<string, unknown> | null {
   if (!row) return null
-  const result = { ...row }
-  if (typeof result.inclusions === 'string') {
-    try { result.inclusions = JSON.parse(result.inclusions) } catch { /* keep original */ }
-  }
+  // inclusions is JSON text in D1; row-codec owns that contract for both surfaces.
+  const result = parseJsonColumns('experiences', row)
   if (typeof result.is_featured === 'number') result.is_featured = Boolean(result.is_featured)
   return result
 }
 
 function normalizeBlogPost(row: Record<string, unknown> | null): Record<string, unknown> | null {
   if (!row) return null
-  const result = { ...row }
-  if (typeof result.tags === 'string') {
-    try { result.tags = JSON.parse(result.tags) } catch { /* keep original */ }
-  }
+  const result = parseJsonColumns('blog_posts', row)
   if (typeof result.is_featured === 'number') result.is_featured = Boolean(result.is_featured)
   if (result.published_at === undefined && result.publish_date !== undefined) result.published_at = result.publish_date
   return result
@@ -1116,7 +1108,9 @@ async function handleAdminRows(context: RouteContext, table: string): Promise<Re
       [limit, offset],
     )
     const total = await context.db.first<{ count: number }>(`SELECT COUNT(*) AS count FROM "${table}"`)
-    return json({ table, rows, total: total?.count ?? 0, limit, offset }, 200, headers)
+    // List columns arrive as JSON text from D1; the SPA expects the same shape
+    // the public API gives it.
+    return json({ table, rows: parseJsonRows(table, rows), total: total?.count ?? 0, limit, offset }, 200, headers)
   } catch (error) {
     return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
@@ -1154,7 +1148,7 @@ async function handleAdminCreateRow(context: RouteContext, table: string): Promi
     const row = byName.has('id')
       ? await context.db.first<Record<string, unknown>>(`SELECT * FROM "${table}" WHERE id = ?`, [id])
       : null
-    return json({ ok: true, id, row }, 201, headers)
+    return json({ ok: true, id, row: parseJsonColumns(table, row) }, 201, headers)
   } catch (error) {
     return json({ error: 'write_failed', message: error instanceof Error ? error.message : String(error) }, 400, headers)
   }
@@ -1186,7 +1180,7 @@ async function handleAdminUpdateRow(context: RouteContext, table: string, id: st
       [...names.map((name) => updates[name]), id],
     )
     const row = await context.db.first<Record<string, unknown>>(`SELECT * FROM "${table}" WHERE id = ?`, [id])
-    return json({ ok: true, id, row }, 200, headers)
+    return json({ ok: true, id, row: parseJsonColumns(table, row) }, 200, headers)
   } catch (error) {
     return json({ error: 'write_failed', message: error instanceof Error ? error.message : String(error) }, 400, headers)
   }

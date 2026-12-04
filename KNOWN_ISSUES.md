@@ -2,7 +2,7 @@
 
 This document records items that require repository or provider verification. It must be updated during the audit.
 
-**Last updated:** 2026-12-01
+**Last updated:** 2026-12-04
 
 ## Repository and application
 
@@ -37,6 +37,8 @@ This document records items that require repository or provider verification. It
 - [x] Staging D1 database `restnest-staging` created and loaded: 38/38 row counts matched, 17,633 rows, foreign-key check clean, exported snapshot integrity check `ok`.
 - [ ] D1 application integration is incomplete: Supabase Auth, Storage, Realtime, RLS, RPC, functions, triggers and `jsonb` behavior still need approved replacements.
 - [ ] Storage object bytes were excluded from the export; 29 source references to the `stoarge` bucket remain intentional until an approved alias/migration exists.
+- [x] D1's missing array/object types are handled in one place: `worker/src/row-codec.mjs` maps which columns hold JSON text and decodes them on read (`/admin/rows/:table`, the create/PATCH echoes and the public normalizers), while `fetchAdminRows({ jsonFields })` + `parseJsonArray()` give the admin SPA the same guarantee. This closed the `blog_posts.tags.map` crash that blanked the Blog manager; `properties.location` is decoded as an object, verified against the snapshot shapes (42/42 rows are JSON objects).
+- [ ] The codec is **opt-in per column**: a new JSON column is a string until it is added to `JSON_COLUMNS`, and the Worker half is not live until `scripts/deploy-worker.sh` runs. Prefer normalizing the storage layout (child tables) over widening the map when a column grows real query needs.
 
 ## Integrations
 
@@ -47,6 +49,12 @@ This document records items that require repository or provider verification. It
 
 ## Analytics
 
+- [ ] **The staging Analytics panel cannot show data — four independent blockers, verified 2026-12-04.** Raw traffic exists (`page_views` = 11,935 rows in staging D1, from the public `/api/tables`), but nothing reaches the panel:
+  1. **Wrong origin.** `useFirstPartyAnalytics` fetches `/api/admin/analytics/overview`, and nginx proxies `/api/` on `staging.restnest.ca` to the Worker, which implements no `/api/admin/*` route → 404 `{"error":"not_found"}`.
+  2. **No session step.** `automationFetch` first fetches `/api/admin/session`; `restnest-nextjs/src/app/api/admin/` contains only `analytics/{overview,refresh,sync}` and `hostaway/{homes,listings,etransfer}`, and the Worker has no such route — nothing in the tree serves it, so the hook throws `Admin session failed` before the data call.
+  3. **Supabase-only server code.** Those Next routes authenticate with `requireAdmin()` → `client.auth.getUser(token)` on a service-role client (`restnest-nextjs/src/lib/server/admin.ts:21`), i.e. they need `NEXT_PUBLIC_SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`; on the preview origin the same path answers 503 `{"error":"Server database is not configured"}` (probed at `https://staging.restnest.ca:8443`). They cannot run against D1 as written.
+  4. **The roll-up was never computed.** `overview` reads `analytics_daily_aggregates`, which is not among the 37 staging D1 tables; D1 has `daily_page_stats` (migration `0001_initial.sql`) with **0** rows, and the Worker only INSERTs into `page_views` (index.ts:1795) — no aggregation job exists.
+  Remediation in one step: add `GET /admin/analytics/overview` to the Worker computing totals from `page_views` directly (explicit handler with `requireAdminUser`, since `page_views`/`daily_page_stats` stay out of `ADMIN_TABLES`) and point the hook at `/admin/…` instead of `/api/admin/…`.
 - [ ] Analytics migrations are not applied to a live database; endpoint behaviour is verified only by unit tests and builds.
 - [ ] Consent banner and API are implemented; purge functions exist but are not scheduled. Legal requirements and the retention window remain unconfirmed.
 - [x] The hardcoded Meta Pixel ID was removed from both public sites; legacy tracking is disabled until it is replaced by the consent-gated Next.js implementation.
@@ -58,6 +66,7 @@ This document records items that require repository or provider verification. It
 
 ## AI content
 
+- [ ] **Blog automation is unreachable on staging for three stacked reasons, not one.** (1) Every automation call goes through `automationFetch`, which in D1 mode first fetches `/api/admin/session` — 404 `{"error":"not_found"}` on `staging.restnest.ca` and 404 (Next not-found HTML) on the `:8443` preview, and **nothing serves it**: the SPA has 9 callers, `restnest-nextjs/src/app/api/admin/` has no `session` route, and the Worker has no `/api/admin/*` route at all. It then sends `Authorization: Bearer <token>`, and the only token the D1 flow could produce is a Worker session cookie — the engine accepts nothing else. (2) `VITE_AUTOMATION_API_ORIGIN` has no deliberate default and is not baked into the staging admin build, so even past the session step it throws `AutomationApiError` 503. (3) The engine that owns `/api/admin/content/{topics,articles,generate,generate-weekly,settings}` is `admin-server/`, which is neither built nor running — no systemd unit, nothing listening besides nginx (80/443/8443) and `next-server` (127.0.0.1:3001) — and its own `requireAdmin()` (`admin-server/src/admin.ts:21`) needs `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` and validates a **Supabase** JWT, so a D1 login cannot authenticate to it as written. Its tables are missing too: `content_topics` and `content_research_sources` are absent from the 37 tables `/api/tables` lists. Wiring order matters: port the engine's auth to the Worker session, or move the routes into the Worker under `/admin/content/*`. The panel would then still only show mock drafts, because generation is the labelled deterministic mock with `generation_enabled` default `false` (ADR-004 forbids automatic publication).
 - [ ] Target languages, brand voice, approved sources and image licensing are placeholders; scheduled generation is disabled by default.
 - [ ] No live AI credentials: drafts come from a labelled deterministic mock and cannot be published without human approval.
 - [ ] Automatic topic discovery and reviewer notifications are not implemented.
@@ -85,7 +94,8 @@ See `docs/security/SECURITY_REVIEW_2026-12.md` for evidence, file:line reference
 - [ ] **RN-S14.** `.gitignore:14` `.env` does not match `.env.production`, which is tracked (currently only `VITE_ENV`).
 - [ ] **RN-S16.** `/api/properties/:id/access` issues an `access_token` that no route validates; password-protected properties are not actually gated.
 - [ ] **RN-S22 / RN-S23 / RN-S24.** `/.htaccess` is served publicly (200, 3,992 bytes) with security headers nginx never applies; no CSP/XFO/XCTO/Referrer-Policy/Permissions-Policy/HSTS on any server block; origin answers on the bare IP (`:80`, `:8443`) bypassing Cloudflare, with `server_tokens` and `x-powered-by` disclosure.
-- [ ] **RN-S15 / RN-S25 / RN-D3.** Legacy `restnest-react/` (156 tracked files) duplicates the admin app; ~45 unreachable `supabase.*` call sites remain compiled (one selects guest `wifi_password`/`emergency_contact`); `supabase.restnest.ca` is hardcoded in executing components and still an allowed image host.
+- [ ] **RN-S15 / RN-S25 / RN-D3.** Legacy `restnest-react/` (156 tracked files) duplicates the admin app; ~45 unreachable `supabase.*` call sites remain compiled (one selects guest `wifi_password`/`emergency_contact`); `supabase.restnest.ca` is hardcoded in executing components and still an allowed image host. `BlogManager`'s delete and `BlogForm`'s save left that group on 2026-12-04 — they called the `null` client and failed silently in Worker mode. `PhotoManager` (14 `from()` calls: 11 on `property_images`, 3 on `properties`) and `PropertyForm` (amenities/locations/property_amenities reads) are the confirmed remaining ones in a build without `VITE_SUPABASE_*`.
+- [ ] Dead `/api/admin/*` paths still sit in the SPA as fallbacks (`/api/admin/session`, `/api/admin/blog_posts`, `/api/admin/activities`, `/api/admin/seo_settings`, `/api/admin/properties`, `/api/admin/accounting/expenses`) and no deployed server serves any of them. They are unreachable while `VITE_RESTNEST_API_ORIGIN` is baked into the build, but they are the reason a broken panel reads as an auth failure rather than a missing endpoint. Delete them or move them behind the Worker client in `src/lib/restnest-admin.ts` when each manager is ported.
 - [ ] Add secret and repository-state scanning to CI, as `docs/security/SECURITY_AND_PRIVACY.md` §3 already requires.
 - [ ] Confirm whether retaining production personal data in staging is an accepted exception or requires a masked dataset.
 

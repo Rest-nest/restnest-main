@@ -27,7 +27,9 @@ export function useBlogPosts() {
       setError(null);
 
       if (restnestAdminEnabled()) {
-        const page = await fetchAdminRows<BlogPost>('blog_posts', { limit: 500 });
+        // tags is a JSON column in D1; ask for it as a list so the row cards and
+        // the tag editor can iterate it whatever the deployed bundle returns.
+        const page = await fetchAdminRows<BlogPost>('blog_posts', { limit: 500, jsonFields: ['tags'] });
         setPosts(page.rows);
         return;
       }

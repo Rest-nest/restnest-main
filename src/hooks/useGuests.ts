@@ -17,7 +17,13 @@ async function fetchAllGuests(): Promise<Guest[]> {
   const rows: Guest[] = [];
   const pageSize = 500;
   for (let offset = 0; offset <= 100000; offset += pageSize) {
-    const page = await fetchAdminRows<Guest>('guests', { limit: pageSize, offset });
+    // tags and desired_features are JSON columns in D1; GuestsManager,
+    // GuestDetails and GuestForm all iterate them as lists.
+    const page = await fetchAdminRows<Guest>('guests', {
+      limit: pageSize,
+      offset,
+      jsonFields: ['tags', 'desired_features'],
+    });
     rows.push(...page.rows);
     if (page.rows.length < pageSize) break;
   }

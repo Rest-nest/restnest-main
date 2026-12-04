@@ -103,9 +103,39 @@ export interface AdminRowsResult<T = any> {
   offset: number;
 }
 
-export function fetchAdminRows<T = any>(
+/**
+ * D1 has no array type, so list columns (blog_posts.tags, experiences.inclusions)
+ * are stored as JSON text. `worker/src/row-codec.mjs` parses them on read now, but
+ * a Worker bundle deployed before that returns the raw string, and `'[]'.map` is a
+ * TypeError that unmounts the whole admin tree. Callers that name their list
+ * columns get a value that is always safe to iterate, from either bundle.
+ *
+ * Anything unparseable becomes an empty list here: the server keeps the legacy
+ * text, the client only needs to render or edit a list.
+ */
+export function parseJsonArray(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== 'string') return [];
+  const trimmed = value.trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchAdminRows<T = any>(
   table: string,
-  options: { limit?: number; offset?: number; order?: string; direction?: 'asc' | 'desc' } = {},
+  options: {
+    limit?: number;
+    offset?: number;
+    order?: string;
+    direction?: 'asc' | 'desc';
+    /** Columns this table stores as a JSON array; normalized to real arrays. */
+    jsonFields?: string[];
+  } = {},
 ): Promise<AdminRowsResult<T>> {
   const params = new URLSearchParams();
   if (options.limit !== undefined) params.set('limit', String(options.limit));
@@ -113,7 +143,18 @@ export function fetchAdminRows<T = any>(
   if (options.order) params.set('order', options.order);
   if (options.direction) params.set('direction', options.direction);
   const query = params.toString();
-  return restnestFetch<AdminRowsResult<T>>(`/admin/rows/${encodeURIComponent(table)}${query ? `?${query}` : ''}`);
+  const page = await restnestFetch<AdminRowsResult<T>>(`/admin/rows/${encodeURIComponent(table)}${query ? `?${query}` : ''}`);
+  const fields = options.jsonFields ?? [];
+  if (fields.length && Array.isArray(page.rows)) {
+    page.rows = page.rows.map((row) => {
+      const next: Record<string, unknown> = { ...(row as Record<string, unknown>) };
+      for (const field of fields) {
+        if (field in next) next[field] = parseJsonArray(next[field]);
+      }
+      return next as T;
+    });
+  }
+  return page;
 }
 
 export function fetchAdminBookings(options: { limit?: number; offset?: number; status?: string; paymentStatus?: string; propertyId?: string } = {}) {

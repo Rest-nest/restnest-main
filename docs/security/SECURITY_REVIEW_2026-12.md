@@ -423,3 +423,14 @@ Still open in this item:
 - **`X-CSRF-Token` is still advertised and still never verified** (`index.ts:50`). Recommendation 3 applies only if cross-origin direct mode is kept; otherwise the header should be deleted from `Access-Control-Allow-Headers`. Leaving it is the exact pattern §3 calls "worse than no header".
 - The guest cookie (`restnest_guest_session`) is not covered by the gate — it is `SameSite=Strict` today and its routes are not privileged, so it was left out deliberately to keep this change to the admin path.
 - RN-S6 (allowlist contents) is now load-bearing in a new way: `csrfViolation` trusts the same set, so `restnestnew.clubemkt.digital` is not only allowed to read, it is allowed to write. Tightening it belongs to the next batch.
+
+### Not a finding, but it changed the picture in §8 — D1 JSON columns (2026-12-04)
+
+`Uncaught TypeError: l.tags.map is not a function` in the Blog manager came from the type system, not from the migration's auth or transport layers: D1 stores `blog_posts.tags` as JSON TEXT, the Worker serialises on write and returned the raw string on read, and a string inside `.map()` throws during render — which unmounts the entire admin tree, the same failure mode as the null-Supabase crash fixed in `6c4b8d8`.
+
+`worker/src/row-codec.mjs` now owns that conversion (one column map, decoded on admin list, create/PATCH echo and the three public normalizers), with `parseJsonArray`/`fetchAdminRows({ jsonFields })` mirroring it client-side so the crash clears with the SPA deploy alone. Two consequences for this register:
+
+- **§8's "residual Supabase surface" got smaller by two call sites that were never in the count.** `BlogManager.handleDelete` and `BlogForm.handleSave` called `supabase.from('blog_posts')` on a client that is `null` in the staging build, so they could never have worked; they are now `deleteAdminRow`/`createAdminRow`/`updateAdminRow`. `PhotoManager` (14 `from()` calls, 11 of them on `property_images`) and `PropertyForm` (amenity/location reads) are the confirmed remainder.
+- **A new class of silent breakage is recorded rather than assumed fixed.** Any column added later that holds JSON is a string until it is listed in `JSON_COLUMNS`; there is no schema-level guarantee. `KNOWN_ISSUES.md` §Database carries that as an open item.
+
+Verification for this item is behavioural, against the local miniflare simulation and the published bundle only — no remote D1 write, and the Worker half still waits on the same Cloudflare token as RN-S1. See `CHANGELOG.md` 2026-12-04.
