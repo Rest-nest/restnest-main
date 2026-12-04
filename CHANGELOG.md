@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-04 — Admin panel no longer crashes on a null Supabase client
+
+- Fixed the blank admin page. `Uncaught TypeError: Cannot read properties of null (reading 'channel')` came from `useAdminCounts` (mounted by `Sidebar.tsx:40` on every admin screen) calling `supabase.channel(...)` while the staging build bakes no `VITE_SUPABASE_*`, so the client in `src/lib/supabase.ts` is `null`.
+- Added `src/lib/restnest-realtime.ts` (`subscribeToChanges`): Worker mode polls `/admin/changes`, Supabase mode keeps `postgres_changes`, and a null client logs a warning instead of throwing inside an effect. `useAdminChanges` now delegates to it, so there is one subscription implementation rather than four near-copies (avoids re-creating the RN-D3 duplication).
+- `useAdminCounts` reads its totals from the existing `GET /admin/counts` Worker endpoint instead of four Supabase head counts. `useExperiences` and `ExperienceForm` route subscriptions through the bridge and guard their Supabase-only queries, so those screens degrade to an error state instead of unmounting the React tree.
+- Still open: the experiences read/write queries themselves target Supabase, so the Experiences manager lists nothing on staging until it moves to `/admin/rows/experiences` + `experience_images`.
+- Built with `tsc -b` + Vite, published to `/var/www/restnest-admin` (bundle `index-CIRdqlmk.js`). Verified the app boots with no console errors and that `/admin/counts` and `/admin/changes` return 401 without a session.
+
 ## 2026-12-03 — Staging security review
 
 - Added `docs/security/SECURITY_REVIEW_2026-12.md`: verified audit of the Worker (CORS, cookies, CSRF, auth, rate limits, public data exposure), the admin SPA and Next.js artifacts, nginx transport config, host file modes, git history and the residual Supabase surface. Findings are registered as RN-S1…RN-S27 plus RN-D1…RN-D3, each with `file:line` evidence and the live probe that confirmed it.

@@ -11,6 +11,7 @@ import { ArrowLeft, Upload, X, Plus, Minus } from 'lucide-react';
 import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
 import { supabase } from '@/lib/supabase';
+import { subscribeToChanges } from '@/lib/restnest-realtime';
 import { useToast } from '@/hooks/use-toast';
 import { ExperiencePhotoManager } from './ExperiencePhotoManager';
 
@@ -72,7 +73,7 @@ export function ExperienceForm({ experience, onClose }: ExperienceFormProps) {
   // Fetch photo count when experience ID is available
   React.useEffect(() => {
     const fetchPhotoCount = async () => {
-      if (!savedExperienceId) return;
+      if (!savedExperienceId || !supabase) return;
 
       const { data, error } = await supabase
         .from('experience_images')
@@ -84,22 +85,18 @@ export function ExperienceForm({ experience, onClose }: ExperienceFormProps) {
       }
     };
 
-    fetchPhotoCount();
+    void fetchPhotoCount();
 
-    // Subscribe to photo changes
-    const subscription = supabase
-      .channel('experience_images_form')
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'experience_images', filter: `experience_id=eq.${savedExperienceId}` },
-        () => {
-          fetchPhotoCount();
-        }
-      )
-      .subscribe();
+    // Polling has no per-row filter, so any image change refreshes the count.
+    const unsubscribe = subscribeToChanges({
+      channel: 'experience_images_form',
+      tables: ['experience_images'],
+      onChange: () => {
+        void fetchPhotoCount();
+      },
+    });
 
-    return () => {
-      subscription.unsubscribe();
-    };
+    return unsubscribe;
   }, [savedExperienceId]);
 
   const handleInputChange = (field: string, value: any) => {
