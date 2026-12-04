@@ -32,6 +32,10 @@ UNIT_NAME="restnest-content-runner"
 # Overridable so the script can be exercised against a scratch directory (the harness
 # in scripts/content-runner/) without touching a real systemd path.
 UNIT_FILE="${UNIT_FILE:-/etc/systemd/system/${UNIT_NAME}.service}"
+# Where systemd keeps transient units, i.e. the self test's own unit. Overridable for the
+# same reason as UNIT_FILE: scripts/content-runner/dry-run-installer.sh is the only place
+# the stale-fragment handling below can be exercised.
+RUN_SYSTEMD_DIR="${RUN_SYSTEMD_DIR:-/run/systemd/system}"
 SKIP_WORKER_SECRET="${1:-}"
 
 if [[ "$SKIP_WORKER_SECRET" == "-h" || "$SKIP_WORKER_SECRET" == "--help" ]]; then
@@ -343,10 +347,68 @@ fi
 # The transient unit carries the same sandbox directives as the real service. Testing
 # unsandboxed and then starting sandboxed is how an install passes a self test and
 # then dies on the first claim, so the probe has to run in the cage it will live in.
+#
+# The unit name carries this process's pid and the clock, and stale fragments are cleared
+# first, because a transient unit keeps its fragment in $RUN_SYSTEMD_DIR for as long as
+# systemd still holds it. With a fixed name a *second* install on the same box cannot even
+# start the test:
+#   Failed to start transient service unit: Unit restnest-content-runner-selftest.service
+#   was already loaded or has a fragment file.
+# and since a failed self test stops the installer before `systemctl restart`, that leaves
+# the runner installed and enabled but never running. Exactly how 2026-12-04 went wrong.
+purge_stale_selftest_units() {
+  local fragment unit_name removed=0
+  shopt -s nullglob
+  for fragment in "$RUN_SYSTEMD_DIR/${UNIT_NAME}-selftest.service" \
+                  "$RUN_SYSTEMD_DIR/${UNIT_NAME}-selftest-"*.service; do
+    # The first word is a literal path, so nullglob leaves it behind when nothing matches.
+    # Without this test the loop would count a fragment that never existed -- and, on a real
+    # box, hand `systemctl stop` a unit name it has no business touching.
+    if [[ ! -f "$fragment" ]]; then
+      continue
+    fi
+    unit_name="$(basename "$fragment")"
+    unit_name="${unit_name%.service}"
+    # Only names this script could have written: the legacy fixed name and the
+    # "<unit>-selftest-<pid>-<epoch>" shape. Anything else in that directory stays alone.
+    if [[ ! "$unit_name" =~ ^"${UNIT_NAME}"-selftest(-[0-9]+-[0-9]+)?$ ]]; then
+      continue
+    fi
+    # A live test belongs to a concurrent run; leaving it is cheaper than stopping it.
+    if systemctl is-active --quiet "$unit_name" 2>/dev/null; then
+      continue
+    fi
+    systemctl stop "$unit_name" >/dev/null 2>&1 || true
+    rm -f "$fragment"
+    systemctl reset-failed "$unit_name" >/dev/null 2>&1 || true
+    removed=$((removed + 1))
+  done
+  shopt -u nullglob
+  if [[ "$removed" -gt 0 ]]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    echo "==> cleared $removed stale self test unit(s) left by an earlier run"
+  fi
+}
+
+SELFTEST_UNIT="${UNIT_NAME}-selftest-$$-$(date +%s)"
+purge_stale_selftest_units
+
+# An interrupted run (Ctrl-C during --wait) leaves the unit loaded, so the trap removes
+# this run's own fragment whatever the self test decides.
+cleanup_selftest_unit() {
+  if [[ -z "${SELFTEST_UNIT:-}" || ! -e "$RUN_SYSTEMD_DIR/$SELFTEST_UNIT.service" ]]; then
+    return 0
+  fi
+  systemctl stop "$SELFTEST_UNIT" >/dev/null 2>&1 || true
+  rm -f "$RUN_SYSTEMD_DIR/$SELFTEST_UNIT.service"
+  systemctl reset-failed "$SELFTEST_UNIT" >/dev/null 2>&1 || true
+}
+trap cleanup_selftest_unit EXIT
+
 echo "==> self test (claims no job)"
 SELFTEST_ARGS=(
   --quiet --wait
-  --unit="${UNIT_NAME}-selftest"
+  --unit="$SELFTEST_UNIT"
   --property="EnvironmentFile=$ENV_FILE"
   --property="User=$RUNNER_USER"
   --property="Group=$RUNNER_USER"
@@ -365,7 +427,7 @@ systemd-run "${SELFTEST_ARGS[@]}" "$NODE_BIN" "$INSTALL_DIR/run-drafts.mjs" --se
 
 if [[ "$SELFTEST_STATUS" -ne 0 ]]; then
   echo "!! self test failed (exit $SELFTEST_STATUS); the unit is installed but not started" >&2
-  echo "   journalctl -u ${UNIT_NAME}-selftest -n 40 --no-pager" >&2
+  echo "   journalctl -u $SELFTEST_UNIT -n 40 --no-pager" >&2
   exit "$SELFTEST_STATUS"
 fi
 
