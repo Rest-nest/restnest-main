@@ -116,7 +116,7 @@ assert 'mode recorded'               'RUNNER_MODE=http' "$(grep '^RUNNER_MODE=' 
 assert 'token length'                '64' "$(sed -n 's/^RUNNER_TOKEN=//p' "$ENV_H" | tr -d '\n' | wc -c | tr -d ' ')"
 assert 'bearer generated on Enter'   '32' "$(sed -n 's/^RUNNER_HERMES_KEY=//p' "$ENV_H" | tr -d '\n' | wc -c | tr -d ' ')"
 assert_contains 'proxy URL'          'RUNNER_HERMES_URL=http://127.0.0.1:8645/v1/chat/completions' "$ENV_H"
-assert_contains 'model id'           'RUNNER_HERMES_MODEL=qwen/qwen4-35b-a3b' "$ENV_H"
+assert_contains 'model id'           'RUNNER_HERMES_MODEL=upstage/solar-mini-4-5:free' "$ENV_H"
 assert_contains 'staging origin'     'RUNNER_API_ORIGIN=https://staging.restnest.ca' "$ENV_H"
 assert_absent   'no CLI binary set'  'RUNNER_HERMES_BIN=' "$ENV_H"
 assert_contains 'home hidden'        'ProtectHome=true' "$UNIT_H"

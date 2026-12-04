@@ -175,7 +175,11 @@ HERMES_MODEL=""
 PROXY_UNIT=""
 if [[ "$RUNNER_MODE" == "http" ]]; then
   ask HERMES_URL "Hermes proxy completions URL" "http://127.0.0.1:8645/v1/chat/completions"
-  ask HERMES_MODEL "upstream model id (see: curl \$URL/../models)" "qwen/qwen4-35b-a3b"
+  # The default is a zero-priced catalogue id, measured 2026-12-04: a paid id answers
+  # 404 insufficient_credits_for_paid on this account's balance, and only two of the 416
+  # offered models cost nothing. --self-test re-reads the catalogue and says which case
+  # the chosen id is in, so a typo here is an install-time message and not three burns.
+  ask HERMES_MODEL "upstream model id (curl \$URL/../models lists them; a :free id needs no credits)" "upstage/solar-mini-4-5:free"
 
   if [[ -f "$ENV_FILE" ]]; then
     HERMES_KEY="$(sed -n 's/^RUNNER_HERMES_KEY=//p' "$ENV_FILE" | head -1)"

@@ -11,9 +11,12 @@
 >
 > The verification figures below are superseded too: `npm test` for the engine is now
 > `node --experimental-sqlite --test worker/scripts/*.test.mjs` → **88/88** (33 content cases), plus
-> `node --test scripts/content-runner/runner-core.test.mjs` → **20/20** and
+> `node --test scripts/content-runner/runner-core.test.mjs` → **23/23** and
 > `sudo bash scripts/content-runner/dry-run-installer.sh` → **31 checks** on the installer itself, and
 > `scripts/qa-content-check.sh` → **152 probes / 0 failures** against a copy of the local simulation.
+> The runner's model call has since been exercised against a live `hermes proxy` end to end (one draft:
+> 295 words, 763 tokens, cost 0, accepted by `parseDraft`/`validateDraft`); see `CHANGELOG.md`
+> 2026-12-04 and `docs/security/SECURITY_REVIEW_2026-12.md` §13 for what that run did and did not cover.
 > The `supabase/migrations/20261128000002_content_automation.sql` reference is historical — D1 has no
 > RLS, so nothing here enforces row-level policies on staging.
 >

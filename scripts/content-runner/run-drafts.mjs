@@ -21,8 +21,10 @@ import {
   buildHermesInvocation,
   childEnv,
   contentFromResponse,
+  describeEmptyResponse,
   flattenMessages,
   formatLine,
+  inspectModelCatalogue,
   isHttpRetryable,
   modelsUrlOf,
   parseArgs,
@@ -188,7 +190,7 @@ async function runHermesHttp(config, { prompt, jobId, attempt }) {
       throw error
     }
     const text = contentFromResponse(json).trim()
-    if (!text) throw new Error('hermes api returned no message content')
+    if (!text) throw new Error(`hermes api returned no message content (${describeEmptyResponse(json)})`)
     const usage = json.usage ?? {}
     return {
       text,
@@ -338,9 +340,21 @@ async function selfTest(config) {
       try {
         const response = await fetch(url, { headers: { Authorization: `Bearer ${config.http.key}` }, signal: controller.signal }).catch(() => null)
         if (!response) throw new Error(`${url} did not answer; start it with: hermes proxy start --host 127.0.0.1 --port 8645`)
-        const models = await response.json().then((body) => (Array.isArray(body?.data) ? body.data.length : Array.isArray(body?.models) ? body.models.length : 0)).catch(() => 0)
         if (response.status !== 200) return `${url} -> ${response.status} (something is listening; the key is checked by the first run)`
-        return `${url} -> ${response.status}, ${models} models offered`
+        const body = await response.json().catch(() => null)
+        const list = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : []
+        const probe = inspectModelCatalogue({ models: list, model: config.http.model })
+        // An empty or oddly shaped list proves reachability but says nothing about the
+        // id, so it must not read as "your model is missing".
+        if (list.length === 0) return `${url} -> 200, catalogue unreadable so "${probe.model}" was not confirmed`
+        if (!probe.present) {
+          const suggestion = probe.free.length > 0 ? ` free ids on offer: ${probe.free.join(', ')}` : ''
+          throw new Error(`${url} offered ${probe.offered} models and none is "${probe.model}";${suggestion}`)
+        }
+        if (probe.paid) {
+          return `${url} -> 200, ${probe.offered} models; "${probe.model}" is priced, so it needs Hermes credits (a zero-balance account answers 404 insufficient_credits_for_paid)`
+        }
+        return `${url} -> 200, ${probe.offered} models; "${probe.model}" is offered${probe.paid === false ? ' on the free path' : ''}`
       } finally {
         clearTimeout(timer)
       }

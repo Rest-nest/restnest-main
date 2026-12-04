@@ -10,9 +10,11 @@ import {
   buildHermesInvocation,
   childEnv,
   contentFromResponse,
+  describeEmptyResponse,
   flattenMessages,
   formatLine,
   hostOf,
+  inspectModelCatalogue,
   isHttpRetryable,
   modelsUrlOf,
   parseArgs,
@@ -255,4 +257,47 @@ test('the Worker claim payload is something the runner can actually send', () =>
 test('only the statuses worth a retry are retried', () => {
   assert.deepEqual([408, 429, 500, 502, 503, 504].filter(isHttpRetryable), [408, 429, 500, 502, 503, 504])
   assert.deepEqual([400, 401, 403, 404, 409, 422].filter(isHttpRetryable), [])
+})
+
+test('the default model is one this account can actually spend', () => {
+  // Measured 2026-12-04: the proxy answered 404 insufficient_credits_for_paid for
+  // qwen/qwen4-35b-a3b and 200 with usage.cost = 0 for the :free id, so the shipped
+  // default has to be the kind of id that works on a zero balance.
+  assert.equal(DEFAULT_HERMES_MODEL, 'upstage/solar-mini-4-5:free')
+  assert.match(DEFAULT_HERMES_MODEL, /:free$/)
+  assert.equal(config({}).http.model, DEFAULT_HERMES_MODEL)
+})
+
+test('the self test reads the model id and its price out of the catalogue it fetched', () => {
+  const models = [
+    { id: 'upstage/solar-mini-4-5:free', pricing: { prompt: '0', completion: '0.0000000000' } },
+    { id: 'stepfun/step-3.7-flash:free', pricing: { prompt: '0', completion: '0' } },
+    { id: 'qwen/qwen4-35b-a3b', pricing: { prompt: '0.0000000600', completion: '0.0000003600' } },
+    { id: 'mystery/model', pricing: { kudos: 1 } },
+  ]
+  assert.deepEqual(inspectModelCatalogue({ models, model: 'qwen/qwen4-35b-a3b' }), {
+    model: 'qwen/qwen4-35b-a3b', present: true, offered: 4, paid: true,
+    free: ['upstage/solar-mini-4-5:free', 'stepfun/step-3.7-flash:free'],
+  })
+  assert.equal(inspectModelCatalogue({ models, model: 'upstage/solar-mini-4-5:free' }).paid, false)
+  // Absent pricing stays unknown rather than being read as free.
+  assert.equal(inspectModelCatalogue({ models, model: 'mystery/model' }).paid, null)
+  const missing = inspectModelCatalogue({ models, model: 'anthropic/claude-fable-5.2:batch' })
+  assert.equal(missing.present, false)
+  assert.equal(missing.paid, null)
+  assert.deepEqual(missing.free.length, 2, 'the failure text names what is free')
+  assert.deepEqual(inspectModelCatalogue({ models: undefined, model: 'x' }), { model: 'x', present: false, offered: 0, paid: null, free: [] })
+})
+
+test('an answer with no text says which fix applies', () => {
+  // stepfun/step-3.7-flash:free measured exactly this shape at max_tokens 90:
+  // content null, the thinking in reasoning_content, finish_reason length.
+  assert.match(
+    describeEmptyResponse({ choices: [{ finish_reason: 'length', message: { content: null, reasoning_content: 'thinking at length' } }] }),
+    /spent the whole token budget reasoning/,
+  )
+  assert.match(describeEmptyResponse({ choices: [{ finish_reason: 'length', message: { content: null } }] }), /cut off at max_tokens/)
+  assert.match(describeEmptyResponse({ choices: [{ finish_reason: 'stop', message: { content: null, reasoning: 'only thinking' } }] }), /reasoning only/)
+  assert.match(describeEmptyResponse({}), /no content field/)
+  assert.equal(contentFromResponse({ choices: [{ message: { content: null, reasoning_content: 'thinking' } }] }), '')
 })

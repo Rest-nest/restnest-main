@@ -27,8 +27,9 @@ export const DEFAULT_API_ORIGIN = 'https://staging.restnest.ca'
  * only job is to exist in the Authorization header.
  *
  * Verified on the box 2026-12-04: /v1/models answered the upstream catalogue
- * (qwen/qwen4-35b-a3b, google/gemini-4-hydrogen, anthropic/claude-fable-5.2:batch,
- * ...) and the start banner printed "Use any bearer token in the client".
+ * (416 ids, `qwen/qwen4-35b-a3b`, `google/gemini-4-hydrogen`,
+ * `anthropic/claude-fable-5.2:batch`, ...) and the start banner printed
+ * "Use any bearer token in the client".
  */
 export const DEFAULT_HERMES_URL = 'http://127.0.0.1:8645/v1/chat/completions'
 
@@ -36,8 +37,17 @@ export const DEFAULT_HERMES_URL = 'http://127.0.0.1:8645/v1/chat/completions'
  * An upstream model id, not the Worker's `hermes-agent` label. buildGenerationPayload
  * puts DEFAULT_MODEL in the payload as a persona name (content-automation.mjs:27) and
  * no code path varies it, so the proxy would reject it; the runner's own setting wins.
+ *
+ * The default is a *free-path* id because that is the only kind this account can
+ * spend today. Measured 2026-12-04: `POST /v1/chat/completions` with the paid id
+ * `qwen/qwen4-35b-a3b` returned 404 `insufficient_credits_for_paid` -- "your account
+ * balance is too low to use paid models" -- while `upstage/solar-mini-4-5:free`
+ * answered 200 with `usage.cost = 0` and a draft that passed `parseDraft` and
+ * `validateDraft`. Of the 416 catalogue entries, exactly two had zero-priced
+ * prompt and completion. Paid ids are still fine here once credits are added;
+ * `selfTest` warns rather than fails when the chosen id is priced.
  */
-export const DEFAULT_HERMES_MODEL = 'qwen/qwen4-35b-a3b'
+export const DEFAULT_HERMES_MODEL = 'upstage/solar-mini-4-5:free'
 
 /**
  * Production guard. restnest.ca and staging.restnest.ca are different D1 bases,
@@ -233,6 +243,65 @@ export function modelsUrlOf(completionsUrl) {
   } catch {
     return ''
   }
+}
+
+/**
+ * What the self test can learn from a catalogue it has already fetched, at no
+ * extra cost: is the configured id actually offered, and does it cost money?
+ *
+ * The second question is not decoration. The proxy answers a priced id with
+ * `404 insufficient_credits_for_paid` when the account has no balance, and the
+ * runner's own retry budget then burns the job's three attempts on a message no
+ * one can act on. Finding out at install time, from the same response, is worth
+ * the comparison. `paid` is null when the catalogue carries no usable pricing,
+ * so an absent field never reads as "free".
+ */
+export function inspectModelCatalogue({ models, model }) {
+  const wanted = String(model ?? '').trim()
+  const entries = Array.isArray(models) ? models : []
+  const found = entries.find((entry) => String(entry?.id ?? '').trim() === wanted) ?? null
+  const price = (value) => {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  // undefined means the catalogue said nothing about price; 0 means it said free.
+  // Conflating them would let an entry with no pricing field claim the free path.
+  const cost = (entry) => {
+    const prompt = price(entry?.pricing?.prompt)
+    const completion = price(entry?.pricing?.completion)
+    if (prompt === null && completion === null) return undefined
+    return (prompt ?? 0) + (completion ?? 0)
+  }
+  const foundCost = found ? cost(found) : undefined
+  const paid = found && foundCost !== undefined ? foundCost > 0 : null
+  // Named in the failure text, because "model not offered" is only actionable if the
+  // operator can see what *is* free.
+  const free = entries.filter((entry) => cost(entry) === 0).map((entry) => String(entry.id)).slice(0, 5)
+  return { model: wanted, present: Boolean(found), offered: entries.length, paid, free }
+}
+
+/**
+ * Explain an answer that carried no text, because the two causes need opposite
+ * fixes and the panel only sees `last_error`.
+ *
+ * A reasoning model that spends the whole budget thinking returns
+ * `finish_reason: "length"` with `content: null` and the thinking in
+ * `reasoning_content` -- measured on `stepfun/step-3.7-flash:free` 2026-12-04.
+ * Raising max_tokens helps there; truncation of a real answer needs the same
+ * knob; anything else is a contract change on the provider side and should say
+ * so plainly.
+ */
+export function describeEmptyResponse(payload) {
+  const choice = Array.isArray(payload?.choices) ? payload.choices[0] : null
+  const message = choice?.message ?? choice
+  const reasoning = String(message?.reasoning_content ?? message?.reasoning ?? '').trim()
+  const finish = String(choice?.finish_reason ?? '')
+  if (finish === 'length' && reasoning) {
+    return 'the model spent the whole token budget reasoning and sent no final content; raise max_tokens or pick a model that does not reason'
+  }
+  if (finish === 'length') return 'the answer was cut off at max_tokens before any content arrived'
+  if (reasoning) return 'the model returned reasoning only; no content field arrived'
+  return 'the response carried no content field'
 }
 
 /**
