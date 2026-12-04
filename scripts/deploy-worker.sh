@@ -18,6 +18,18 @@ BASE="${STAGING_BASE:-https://staging.restnest.ca}"
 # Origin the deployed SPA actually sends, and which ALLOWED_ORIGINS lists
 # (worker/wrangler.toml). Overridable so the same probes run against a local sim.
 SAME_ORIGIN="${SAME_ORIGIN:-https://staging.restnest.ca}"
+# Origin whose /health is the Worker's own JSON. It cannot be $BASE: nginx has no
+# `location = /health`, so that path falls through to `location /` and answers the
+# SPA's index.html with a 200 -- a "health 200" probe on $BASE proves the host is up
+# and nothing about which bundle is deployed. A local sim serves both, so it falls
+# back to $BASE there.
+if [[ -n "${WORKER_ORIGIN:-}" ]]; then
+  :
+elif [[ "$BASE" == "https://staging.restnest.ca" ]]; then
+  WORKER_ORIGIN="https://restnest-staging-api.restnest.workers.dev"
+else
+  WORKER_ORIGIN="$BASE"
+fi
 FOREIGN_ORIGIN="https://attacker.example"   # never allowlisted; CSRF probe source
 BOGUS_COOKIE="restnest_session=$(printf '0%.0s' {1..64})"
 FAILED=0
@@ -73,10 +85,31 @@ probe() { # <label> <expected-code(s, |-separated)> <curl args...>
   [[ "$mark" == "ok  " ]] || FAILED=$((FAILED + 1))
 }
 
+# Status codes alone are not proof of *which* program answered: an SPA index and a
+# Worker JSON response are both 200. Anything that has to come from the Worker is
+# asserted on its body, from an origin that cannot fall through to a static root.
+probe_body() { # <label> <substring> <url>
+  local label="$1" want="$2" url="$3" attempt body mark
+  for attempt in 1 2; do
+    body=$(curl -s -m 20 "$url" || true)
+    [[ "$body" == *"$want"* ]] && break
+    [[ "$attempt" == 1 ]] && { printf '  [....] %-40s no %s yet, retrying\n' "$label" "$want"; sleep 15; }
+  done
+  mark="FAIL"
+  [[ "$body" == *"$want"* ]] && mark="ok  "
+  printf '  [%s] %-40s body %s %.60s\n' "$mark" "$label" "contains '$want'" "${body//$'\n'/ }"
+  [[ "$mark" == "ok  " ]] || FAILED=$((FAILED + 1))
+}
+
 [[ -z "${SKIP_DEPLOY:-}" ]] && { echo "==> wait for edge activation"; wait_for_bundle; }
 
 echo "==> verify at $BASE"
-probe 'health'                          200 "$BASE/health"
+# 200 on the SPA origin is nginx + the published bundle, nothing more; the Worker is
+# asserted on its own origin below, and every admin route below has to answer as the
+# Worker (401/403/503), which a static index cannot fake.
+probe 'origin serves the SPA'           200 "$BASE/"
+probe_body 'worker health names the service'  restnest-staging-api "$WORKER_ORIGIN/health"
+probe_body 'worker health names staging'     '"environment":"staging"' "$WORKER_ORIGIN/health"
 probe 'admin read without session'      401 "$BASE/admin/counts"
 # 401 rather than 404 is the marker that the analytics roll-up shipped: the
 # handler exists and the admin gate runs before any D1 query.
@@ -175,12 +208,19 @@ probe 'same-origin approve reaches auth' 401 \
 # automation cannot leak an unreviewed draft to readers.
 echo "==> public blog feed carries no drafts (RN-S28)"
 BLOG_FEED=$(curl -s -m 20 "$BASE/api/blog-posts?limit=100" || true)
-if printf '%s' "$BLOG_FEED" | grep -q '"drafts_included":true'; then
+# "no Draft rows" is also satisfied by an empty feed, a 404 page or a JSON error, so
+# the row count is asserted before the status rule. Staging holds 37 published posts;
+# anything under 10 is treated as the feed having stopped working, not as clean.
+FEED_ROWS=$(printf '%s' "$BLOG_FEED" | grep -o '"slug":' | wc -l | tr -d ' ')
+if [[ "$FEED_ROWS" -lt 10 ]]; then
+  echo "  [FAIL] the anonymous feed carried only $FEED_ROWS row(s) — nothing to assert about drafts"
+  FAILED=$((FAILED + 1))
+elif printf '%s' "$BLOG_FEED" | grep -q '"drafts_included":true'; then
   echo '  [FAIL] an anonymous request reports drafts_included:true'; FAILED=$((FAILED + 1))
 elif printf '%s' "$BLOG_FEED" | grep -qiE '"status": ?"[Dd]raft"'; then
   echo '  [FAIL] a Draft-status post is visible anonymously'; FAILED=$((FAILED + 1))
 else
-  echo '  [ok  ] drafts_included:false and no Draft rows'
+  printf '  [ok  ] %s rows, no Draft status, drafts_included:false\n' "$FEED_ROWS"
 fi
 
 echo
