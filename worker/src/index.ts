@@ -7,14 +7,18 @@ import {
   buildGenerationPayload,
   claimJobQuery,
   isApprovedUrl,
+  isHtmlBody,
   jobIdempotencyKey,
   jobRow,
   jsonList,
+  markdownToHtml,
   oldestQueuedJob,
   normalizeDomain,
   parseDraft,
+  pickPropertiesForTopic,
   planTransition,
   reapStaleJobsQuery,
+  selectCoverImage,
   settingsRow,
   text as contentText,
   toJsonText,
@@ -1382,8 +1386,101 @@ async function handleAdminAnalyticsOverview(context: RouteContext): Promise<Resp
 // walk straight past ADR-004.
 
 const CONTENT_JOB_MAX_ATTEMPTS = 3
+// related_property_ids is read here even though the panel does not write it yet:
+// a topic pinned to specific homes must generate around them, and the column has
+// existed since 0008 with nothing reading it.
 const CONTENT_TOPIC_COLUMNS = `"id", "title", "description", "target_keyword", "supporting_keywords",
-  "search_intent", "destination", "status", "planned_date", "opportunity_score", "created_at", "updated_at"`
+  "search_intent", "destination", "related_property_ids", "status", "planned_date", "opportunity_score",
+  "created_at", "updated_at"`
+
+/**
+ * The properties an article may link and borrow a cover from. Deliberately narrow:
+ * published, not hidden, not password-gated, and never the owner columns that
+ * `SELECT *` would have carried into a prompt or a panel response.
+ */
+const CONTENT_PROPERTY_COLUMNS = `"id", "slug", "title", "location", "city", "featured_image_url",
+  "bedrooms", "max_guests", "is_featured", "display_order"`
+
+function contentPropertyRowsQuery(limit = 60) {
+  return {
+    sql: `SELECT ${CONTENT_PROPERTY_COLUMNS} FROM "properties"
+       WHERE "slug" IS NOT NULL AND TRIM("slug") <> ''
+         AND LOWER(TRIM(COALESCE("status", ''))) = 'published'
+         AND COALESCE("hidden", 0) = 0
+         AND COALESCE("is_password_protected", 0) = 0
+       ORDER BY "is_featured" DESC, "display_order" ASC, "created_at" DESC
+       LIMIT ?`,
+    params: [limit],
+  }
+}
+
+/**
+ * Everything blog_posts.content/featured_image_url/category must hold for a given
+ * article, derived in one place so the generation, approve and publish paths cannot
+ * drift apart.
+ *
+ * markdownToHtml belongs here because the engine's contract with the model is
+ * Markdown while blog_posts.content has always been HTML: a body published
+ * unchanged reached the page as literal "## " text, since ClientBlogPost injects the
+ * column with dangerouslySetInnerHTML. A body a human wrote as HTML passes through
+ * untouched (isHtmlBody), so hand-authored posts are never rewritten.
+ */
+async function articlePresentation(context: RouteContext, article: Record<string, unknown>) {
+  const query = contentPropertyRowsQuery()
+  const rows = await context.db.all<Record<string, unknown>>(query.sql, query.params)
+  const topic = article?.topic_id
+    ? await context.db.first<Record<string, unknown>>(
+      `SELECT "destination", "related_property_ids" FROM "content_topics" WHERE "id" = ? LIMIT 1`,
+      [String(article.topic_id)],
+    )
+    : null
+  const properties = pickPropertiesForTopic({ topic: topic ?? {}, rows })
+  const body = String(article?.body ?? '')
+  const cover = selectCoverImage({
+    article: {
+      featured_image_url: article?.featured_image_url ?? '',
+      title: article?.title ?? '',
+      destination: topic?.destination ?? article?.category ?? '',
+      body,
+    },
+    properties,
+  })
+  return {
+    html: markdownToHtml(body, { title: String(article?.title ?? '') }),
+    wasHtml: isHtmlBody(body),
+    cover,
+    properties,
+  }
+}
+
+const DRAFT_AUTHOR_PLACEHOLDER = 'AI Draft — awaiting human approval'
+const PUBLISHED_BYLINE = 'RestNest Team'
+
+/**
+ * The R2 key behind a media URL, which is what content_media.storage_key holds.
+ * The Worker serves /media/<key>, so stripping the prefix is the whole mapping --
+ * and a key, not a URL, is what survives a host change.
+ */
+function mediaKeyOf(url: string): string {
+  const value = String(url ?? '')
+  try {
+    return decodeURIComponent(new URL(value).pathname.replace(/^\/media\//, '/').replace(/^\//, ''))
+  } catch {
+    return value.slice(0, 500)
+  }
+}
+
+/**
+ * The byline a reader sees. The placeholder exists to tell the *reviewer* that the
+ * copy is machine-made, and it must not survive into a Published row -- the twenty
+ * legacy posts all read "RestNest Team". A human who typed their own name in the
+ * blog editor keeps it.
+ */
+function bylineFor(existingAuthor: unknown) {
+  const value = contentText(existingAuthor, 120)
+  if (!value || value === DRAFT_AUTHOR_PLACEHOLDER) return PUBLISHED_BYLINE
+  return value
+}
 
 function inPlaceholders(values: unknown[]): string {
   return values.map(() => '?').join(', ')
@@ -1683,7 +1780,8 @@ async function handleContentArticleTransition(context: RouteContext, id: string)
     }
 
     const article = await context.db.first<Record<string, unknown>>(
-      `SELECT "id", "title", "slug", "body", "status", "approved_by", "approved_at", "blog_post_id", "published_at"
+      `SELECT "id", "title", "slug", "body", "status", "approved_by", "approved_at", "blog_post_id",
+         "published_at", "topic_id", "category", "featured_image_url"
          FROM "content_articles" WHERE "id" = ? LIMIT 1`,
       [id],
     )
@@ -1755,23 +1853,35 @@ async function handleContentArticleTransition(context: RouteContext, id: string)
     // publish has something to flip. Automation never writes this row as
     // Published: only the publish branch below does, and only with approval.
     let blogPostId = article.blog_post_id ? String(article.blog_post_id) : null
+    // The row a human edits is Markdown (content_articles.body); the row a reader
+    // reads is HTML (blog_posts.content). Both branches below cross that line in the
+    // same helper, so an approval and a publish cannot disagree about the format.
+    const effective = {
+      ...article,
+      title: updates.title ?? article.title,
+      body: updates.body ?? article.body,
+    }
     if (plan.ensureBlogPost && !blogPostId) {
       blogPostId = crypto.randomUUID()
+      const presentation = await articlePresentation(context, effective)
       await context.db.run(
         `INSERT INTO "blog_posts" ("id", "created_at", "updated_at", "title", "slug", "excerpt", "content",
-           "author", "tags", "status", "is_featured", "publish_date")
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'AI Draft — awaiting human approval', ?, 'Draft', 0, NULL)`,
+           "author", "category", "tags", "featured_image_url", "status", "is_featured", "publish_date")
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft', 0, NULL)`,
         [
           blogPostId,
           now,
           now,
-          String(article.title ?? ''),
+          String(effective.title ?? ''),
           String(article.slug ?? ''),
           String((await context.db.first<{ excerpt: string }>(
             `SELECT "excerpt" FROM "content_articles" WHERE "id" = ?`, [id],
           ))?.excerpt ?? ''),
-          String(article.body ?? ''),
+          presentation.html,
+          DRAFT_AUTHOR_PLACEHOLDER,
+          contentText(article.category, 120) || 'Guide',
           toJsonText([]),
+          presentation.cover?.url ?? null,
         ],
       )
       await context.db.run(`UPDATE "content_articles" SET "blog_post_id" = ? WHERE "id" = ?`, [blogPostId, id])
@@ -1780,13 +1890,25 @@ async function handleContentArticleTransition(context: RouteContext, id: string)
     let revalidation: Record<string, unknown> | undefined
     if (action === 'publish') {
       if (!blogPostId) return json({ error: 'article_is_not_linked_to_a_blog_post' }, 409, headers)
+      const presentation = await articlePresentation(context, effective)
+      const current = await context.db.first<{ author: string, featured_image_url: string | null }>(
+        `SELECT "author", "featured_image_url" FROM "blog_posts" WHERE "id" = ? LIMIT 1`,
+        [blogPostId],
+      )
       const contentUpdates: Record<string, unknown> = {
         title: updates.title ?? article.title,
-        content: updates.body ?? article.body,
+        content: presentation.html,
+        author: bylineFor(current?.author),
         status: 'Published',
         publish_date: now.slice(0, 10),
         updated_at: now,
       }
+      // Only fill a missing cover, never replace one. The generated pick is already
+      // on the row from the draft write, so anything different here was set by a
+      // person in BlogManager -- and publishing an article is not a licence to
+      // repaint the post they chose an image for.
+      if (!current?.featured_image_url && presentation.cover?.url) contentUpdates.featured_image_url = presentation.cover.url
+      if (article.category) contentUpdates.category = contentText(article.category, 120)
       const contentColumns = Object.keys(contentUpdates)
       await context.db.run(
         `UPDATE "blog_posts" SET ${contentColumns.map((column) => `"${column}" = ?`).join(', ')} WHERE "id" = ?`,
@@ -2003,16 +2125,24 @@ async function handleContentJobClaim(context: RouteContext): Promise<Response> {
         ORDER BY "created_at" ASC LIMIT 20`,
       [String(topic.id)],
     )
-    const prompt = buildGenerationPayload({ topic: topicRow(topic), settings, sources })
+    // The property list is part of the prompt, not an afterthought: an article
+    // about Kelowna should end with somewhere to book in Kelowna, and the only
+    // links it may carry are the ones named here.
+    const propertyQuery = contentPropertyRowsQuery()
+    const propertyRows = await context.db.all<Record<string, unknown>>(propertyQuery.sql, propertyQuery.params)
+    const properties = pickPropertiesForTopic({ topic, rows: propertyRows })
+    const prompt = buildGenerationPayload({ topic: topicRow(topic), settings, sources, properties })
 
     return json({
       job: jobRow(job),
       prompt,
       contract: {
         expects: 'strict JSON with title, excerpt, body, metaTitle, metaDescription',
+        body_format: 'Markdown; headings as "##", property links as [Name](/properties/slug)',
         max_body_characters: CONTENT_LIMITS.body,
         stale_after_seconds: 900,
         prompt_version: prompt.prompt_version,
+        property_urls: prompt.propertyLinks,
       },
     }, 200, headers)
   } catch (error) {
@@ -2062,6 +2192,14 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
       )
       : null
     const language = settings?.default_language || 'en'
+    // validateDraft needs the same list the prompt was given: a link to a property
+    // page that does not exist is caught here, while a human is still looking at it,
+    // rather than after the post is live.
+    const propertyQuery = contentPropertyRowsQuery()
+    const knownProperties = pickPropertiesForTopic({
+      topic: topic ?? {},
+      rows: await context.db.all<Record<string, unknown>>(propertyQuery.sql, propertyQuery.params),
+    })
     const validation = validateDraft({
       draft: parsed.draft,
       settings: settings ?? {},
@@ -2070,6 +2208,7 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
         [String(job.topic_id ?? '')],
       ),
       language,
+      properties: knownProperties,
     })
 
     let slug = uniqueSlug(parsed.draft.title, now.replace(/\D/g, '').slice(-6))
@@ -2084,12 +2223,22 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
 
     const articleId = crypto.randomUUID()
     const finalStatus = validation.passed ? 'READY_FOR_REVIEW' : 'FAILED_VALIDATION'
+    // Every generated article gets a cover, and it is a real photograph of a real
+    // home rather than a synthetic scene: hermes proxy forwards only
+    // /chat/completions, /completions, /embeddings and /models, so this runner has no
+    // image path at all, and an invented villa is a claim about a property nobody
+    // owns. The pick is recorded on the article so the reviewer can overrule it.
+    const cover = selectCoverImage({
+      article: { title: parsed.draft.title, body: parsed.draft.body, destination: topic?.destination ?? '' },
+      properties: knownProperties,
+    })
     await context.db.run(
       `INSERT INTO "content_articles" ("id", "topic_id", "title", "slug", "excerpt", "body", "category",
-         "target_keyword", "supporting_keywords", "meta_title", "meta_description", "status", "source_type",
+         "target_keyword", "supporting_keywords", "meta_title", "meta_description", "featured_image_url",
+         "status", "source_type",
          "generated_by_job_id", "language", "brand_voice", "image_license", "validation_report",
          "created_at", "updated_at")
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'GENERATING', 'automation', ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'GENERATING', 'automation', ?, ?, ?, ?, ?, ?, ?)`,
       [
         articleId,
         job.topic_id ?? null,
@@ -2102,6 +2251,7 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
         toJsonText(jsonList(topic?.supporting_keywords)),
         parsed.draft.meta_title,
         parsed.draft.meta_description,
+        cover?.url ?? null,
         id,
         language,
         settings?.brand_voice ?? null,
@@ -2111,6 +2261,14 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
         now,
       ],
     )
+    if (cover) {
+      await context.db.run(
+        `INSERT INTO "content_media" ("id", "article_id", "storage_key", "media_type", "alt_text",
+           "attribution", "license_status", "created_at")
+         VALUES (?, ?, ?, 'image', ?, 'RestNest property photography', 'owned', ?)`,
+        [crypto.randomUUID(), articleId, mediaKeyOf(cover.url), cover.alt, now],
+      )
+    }
 
     // Record the path the article is allowed to have taken rather than jumping
     // it: GENERATING -> DRAFT -> VALIDATING -> final, each hop asserted in the
@@ -2143,8 +2301,8 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
     const blogPostId = crypto.randomUUID()
     await context.db.run(
       `INSERT INTO "blog_posts" ("id", "created_at", "updated_at", "title", "slug", "excerpt", "content",
-         "author", "tags", "status", "is_featured", "publish_date")
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'AI Draft — awaiting human approval', ?, 'Draft', 0, NULL)`,
+         "author", "category", "tags", "featured_image_url", "status", "is_featured", "publish_date")
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft', 0, NULL)`,
       [
         blogPostId,
         now,
@@ -2152,8 +2310,14 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
         parsed.draft.title,
         slug,
         parsed.draft.excerpt,
-        parsed.draft.body,
+        // Stored as HTML from the first write, the way every published row on the
+        // site already is, so BlogManager opens a draft in the same shape it opens a
+        // live post and the page never has to guess which one it got.
+        markdownToHtml(parsed.draft.body, { title: parsed.draft.title }),
+        DRAFT_AUTHOR_PLACEHOLDER,
+        contentText(topic?.destination, 120) || 'Guide',
         toJsonText(jsonList(topic?.supporting_keywords)),
+        cover?.url ?? null,
       ],
     )
     await context.db.run(`UPDATE "content_articles" SET "blog_post_id" = ? WHERE "id" = ?`, [blogPostId, articleId])

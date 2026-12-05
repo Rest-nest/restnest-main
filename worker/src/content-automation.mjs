@@ -20,7 +20,11 @@
 //            ported, because a mock that reaches READY_FOR_REVIEW is one careless
 //            approval away from becoming a published article on restnest.ca.
 
-export const PROMPT_VERSION = '2026-12-04.2'
+// Bumped 2026-12-05: the brief now supplies real property pages and bans the
+// phrasings that made three consecutive drafts open the same way. Because the
+// idempotency key is (topic, prompt version), a topic whose previous job already
+// finished is free to be queued again under this version -- 0009 made that legal.
+export const PROMPT_VERSION = '2026-12-05.1'
 
 /** Provider the runner uses when it does not report one. */
 export const DEFAULT_PROVIDER = 'hudsai'
@@ -392,6 +396,340 @@ export function weeklyPlan({ weeklyTarget = 5, generatedThisWeek = 0, eligibleTo
   return { toQueue: Math.min(remaining, available, target), skipped: null }
 }
 
+// --- markdown and internal links -------------------------------------------
+//
+// The engine's contract with the model is Markdown -- content_articles.body stays
+// Markdown so the review panel can edit it -- but blog_posts.content has been HTML
+// since the first post was written: the 37 Published rows on staging (read back
+// through /api/blog-posts on 2026-12-05) hold 904 <p>, 152 <h2>, 99 <ul> and 340 <li>,
+// and every one of them opens with <h1>, <p> or <h2>. The public page injects that
+// column through dangerouslySetInnerHTML, so a Markdown body published unchanged
+// shows the reader a literal "## Where to stay" with the paragraph breaks swallowed
+// by HTML.
+//
+// markdownToHtml is the seam between the two representations, and it lives in the
+// Worker rather than in Next.js so that every consumer of blog_posts.content -- the
+// post page, the list cards, the admin editor, a future feed -- sees one format
+// instead of two.
+
+// A body counts as authored HTML only when it *opens* like a document fragment.
+// All 37 live posts open with a block tag (<h1> 23, <p> 13, <h2> 1), and the panel's
+// editor saves what a human typed. A mid-sentence "<img src=x onerror=...>" does not
+// qualify, because that is exactly what an injected payload looks like -- and a
+// sniff-anywhere rule would let one through untouched.
+const OPENS_AS_HTML = /^\s{0,3}<(?:h[1-6]|p|ul|ol|li|blockquote|figure|pre|table|div|img)\b/i
+
+/** True when a body was authored as HTML rather than written in Markdown. */
+export function isHtmlBody(value) {
+  return OPENS_AS_HTML.test(String(value ?? ''))
+}
+
+/**
+ * The classic ways an HTML body stops being content. Applied to pass-through bodies
+ * only, so a human's markup is preserved exactly unless it carries one of these.
+ * This is not a general sanitizer -- escaping (the Markdown path) is the safe
+ * default, and this is the narrower door the editor path walks through.
+ */
+export function hardenHtml(value) {
+  return String(value ?? '')
+    .replace(/<\s*(script|iframe|object|embed)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+    .replace(/<\s*(script|iframe|object|embed|link|meta|form|base)\b[^>]*>/gi, '')
+    .replace(/\son[a-z]{2,24}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"')
+}
+const FENCE = /^\s*```/
+const HEADING = /^(#{1,6})\s+(.+)$/
+const RULE = /^\s{0,3}(-{3,}|\*{3,}|_{3,})\s*$/
+const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/
+const BLOCKQUOTE = /^\s{0,3}>\s?(.*)$/
+const CODE_PLACEHOLDER = '\u0000'
+/** `/properties/<slug>`, optionally written as an absolute URL to our own host. */
+const PROPERTY_HREF = /(?:https?:\/\/[^/\s"'()]+)?\/properties\/([a-z0-9][a-z0-9-]*)/gi
+/** Same pattern, stateless: `.test()` on a /g regex advances lastIndex. */
+const IS_PROPERTY_URL = /(?:https?:\/\/[^/\s"'()]+)?\/properties\/[a-z0-9][a-z0-9-]*/i
+
+export function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+/**
+ * The only link targets a published article is allowed to carry. Protocol-relative
+ * `//host` is refused so `[x](//elsewhere)` cannot become a live outbound link, and
+ * a `javascript:` URL never survives escaping in the first place.
+ */
+export function contentHref(value) {
+  const raw = String(value ?? '')
+    .trim()
+    .replace(/&quot;.*$/, '')
+    .replace(/['")\]]+$/, '')
+    .replace(/[.,;:]+$/, '')
+  if (!raw) return ''
+  if (/^https?:\/\//i.test(raw)) return raw
+  if (/^mailto:/i.test(raw)) return raw
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw
+  if (raw.startsWith('#') && raw.length > 1) return raw
+  return ''
+}
+
+/**
+ * Inline span formatting. The source is escaped *first*, which is what makes the
+ * pipeline safe to run on model output: a body that contains `<script>` reaches the
+ * reader as text rather than as markup. Because escaping already happened, captured
+ * code spans are re-emitted verbatim -- escaping them twice would show `&amp;lt;`.
+ */
+function inlineToHtml(source) {
+  const codeSpans = []
+  const escaped = escapeHtml(source).replace(/`([^`\n]+)`/g, (_match, code) => {
+    codeSpans.push(code)
+    return `${CODE_PLACEHOLDER}${codeSpans.length - 1}${CODE_PLACEHOLDER}`
+  })
+  let out = escaped.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)[^)]*\)/g, (_match, alt, src) => {
+    const href = contentHref(src)
+    return href ? `<img src="${href}" alt="${alt}" loading="lazy" />` : alt || ''
+  })
+  out = out.replace(/\[([^\]]+)\]\(\s*([^)\s]+)[^)]*\)/g, (_match, label, src) => {
+    const href = contentHref(src)
+    return href ? `<a href="${href}">${label}</a>` : label
+  })
+  out = out
+    .replace(/\*\*(?=\S)(.+?\S)\*\*/g, '<strong>$1</strong>')
+    .replace(/__(?=\S)([^_\n]+?\S)__/g, '<strong>$1</strong>')
+    .replace(/(^|[\s(])\*(?=\S)([^*\n]+?\S)\*(?=$|[\s).,;:!?])/g, '$1<em>$2</em>')
+    .replace(/(^|[\s(])_(?=\S)([^_\n]+?\S)_(?=$|[\s).,;:!?])/g, '$1<em>$2</em>')
+  return out.replace(/\u0000(\d+)\u0000/g, (_match, index) => `<code>${codeSpans[Number(index)] ?? ''}</code>`)
+}
+
+/** `#`/`##` both land on h2: the page header already owns the document's h1. */
+function headingLevel(hashes) {
+  return Math.min(Math.max(hashes.length, 2), 4)
+}
+
+function renderList(entries) {
+  const build = (start, indent) => {
+    const type = entries[start].type
+    const items = []
+    let index = start
+    while (index < entries.length && entries[index].indent >= indent) {
+      const entry = entries[index]
+      if (entry.indent > indent) {
+        const nested = build(index, entry.indent)
+        const tail = items.length > 0 ? items[items.length - 1] : null
+        if (tail) items[items.length - 1] = tail.replace(/<\/li>$/, `${nested.html}</li>`)
+        else items.push(`<li>${nested.html}</li>`)
+        index = nested.index
+        continue
+      }
+      items.push(`<li>${inlineToHtml(entry.text)}</li>`)
+      index += 1
+    }
+    return { html: `<${type}>${items.join('')}</${type}>`, index }
+  }
+  return build(0, entries[0].indent).html
+}
+
+/**
+ * Markdown -> the HTML shape blog_posts.content already holds. Unknown syntax is
+ * degraded rather than dropped: an unterminated fence, a table or a stray marker
+ * becomes a paragraph, because a lost sentence is a worse outcome than an ugly one.
+ */
+export function markdownToHtml(body, { title = '' } = {}) {
+  const source = String(body ?? '').replace(/\r\n?/g, '\n').trim()
+  if (!source) return ''
+  if (isHtmlBody(source)) return hardenHtml(source)
+
+  const normalizedTitle = String(title ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const blocks = []
+  let paragraph = []
+  let quote = []
+  let entries = []
+  let fence = null
+
+  const flushParagraph = () => {
+    if (paragraph.length) blocks.push(`<p>${inlineToHtml(paragraph.join(' '))}</p>`)
+    paragraph = []
+  }
+  const flushQuote = () => {
+    if (quote.length) blocks.push(`<blockquote>${inlineToHtml(quote.join(' '))}</blockquote>`)
+    quote = []
+  }
+  const flushList = () => {
+    if (entries.length) blocks.push(renderList(entries))
+    entries = []
+  }
+  const flushAll = () => {
+    flushParagraph()
+    flushQuote()
+    flushList()
+  }
+
+  for (const rawLine of source.split('\n')) {
+    const line = rawLine.replace(/\s+$/, '')
+
+    if (fence !== null) {
+      if (FENCE.test(line)) {
+        blocks.push(`<pre><code>${fence.join('\n')}</code></pre>`)
+        fence = null
+      } else {
+        fence.push(escapeHtml(line))
+      }
+      continue
+    }
+
+    if (line.trim() === '') {
+      flushAll()
+      continue
+    }
+    if (FENCE.test(line)) {
+      flushAll()
+      fence = []
+      continue
+    }
+
+    const heading = HEADING.exec(line.trim())
+    if (heading) {
+      flushAll()
+      const label = heading[2].trim()
+      // A model that restates the title as its first heading would put a second h1
+      // sized as h2 directly under the page's real h1. Drop it; nothing is lost.
+      if (blocks.length === 0 && normalizedTitle && label.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() === normalizedTitle) continue
+      blocks.push(`<h${headingLevel(heading[1])}>${inlineToHtml(label)}</h${headingLevel(heading[1])}>`)
+      continue
+    }
+
+    if (RULE.test(line)) {
+      flushAll()
+      blocks.push('<hr />')
+      continue
+    }
+
+    const quoted = BLOCKQUOTE.exec(line)
+    if (quoted) {
+      flushParagraph()
+      flushList()
+      quote.push(quoted[1].trim())
+      continue
+    }
+
+    const item = LIST_ITEM.exec(line)
+    if (item) {
+      flushParagraph()
+      flushQuote()
+      entries.push({
+        indent: item[1].replace(/\t/g, '  ').length,
+        type: /^\d/.test(item[2]) ? 'ol' : 'ul',
+        text: item[3].trim(),
+      })
+      continue
+    }
+
+    // An indented line under a list item is that item's wrapped continuation.
+    if (entries.length && /^\s{2,}\S/.test(line)) {
+      entries[entries.length - 1].text += ` ${line.trim()}`
+      continue
+    }
+
+    flushList()
+    flushQuote()
+    paragraph.push(line.trim())
+  }
+
+  // An unterminated fence still holds copy worth publishing.
+  if (fence !== null && fence.length) blocks.push(`<pre><code>${fence.join('\n')}</code></pre>`)
+  flushAll()
+  return blocks.join('')
+}
+
+/** Every property slug a body links to, in the order it links them. */
+export function propertySlugsIn(body) {
+  const found = []
+  for (const match of String(body ?? '').matchAll(PROPERTY_HREF)) {
+    const slug = String(match[1] || '').replace(/-+$/, '').toLowerCase()
+    if (slug && !found.includes(slug)) found.push(slug)
+  }
+  return found
+}
+
+/** Links the article points at that the site does not actually have. */
+export function unknownPropertyLinks(body, knownSlugs = []) {
+  const known = new Set((knownSlugs || []).map((slug) => String(slug).toLowerCase()))
+  return propertySlugsIn(body).filter((slug) => !known.has(slug))
+}
+
+/**
+ * A property row, reduced to what an article may legitimately say about it. Price,
+ * owner contact details and license numbers are excluded on purpose: the brief
+ * forbids the model from quoting a rate, and the prompt must not hand it one.
+ */
+export function propertyForPrompt(row) {
+  const slug = text(row?.slug, 120)
+  const location = jsonObject(row?.location)
+  return {
+    slug,
+    title: text(row?.title, 120) || slug,
+    place: text(location?.name ?? row?.city, 80) || null,
+    url: slug ? `/properties/${slug}` : '',
+    image_url: text(row?.featured_image_url, 500) || null,
+    bedrooms: Number.isFinite(Number(row?.bedrooms)) && Number(row.bedrooms) > 0 ? Number(row.bedrooms) : null,
+    max_guests: Number.isFinite(Number(row?.max_guests)) && Number(row.max_guests) > 0 ? Number(row.max_guests) : null,
+    is_featured: booleanFlag(row?.is_featured),
+  }
+}
+
+const normalizePlace = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+/**
+ * Which properties an article is allowed to talk about, best matches first: the
+ * ones pinned to the topic, then the ones in its destination, then the featured
+ * homes. `limit` bounds the prompt, not the truth -- a small model that is handed
+ * forty homes links none of them.
+ */
+export function pickPropertiesForTopic({ topic = {}, rows = [], limit = 8 } = {}) {
+  const pinned = jsonList(topic.related_property_ids).map((id) => String(id).trim())
+  const byId = new Map(rows.map((row) => [String(row.id ?? ''), row]))
+  const destination = normalizePlace(topic.destination)
+  const chosen = []
+  const seen = new Set()
+  const add = (row) => {
+    const entry = row && propertyForPrompt(row)
+    if (!entry?.slug || seen.has(entry.slug)) return
+    seen.add(entry.slug)
+    chosen.push(entry)
+  }
+  for (const id of pinned) add(byId.get(id))
+  if (destination) for (const row of rows) if (normalizePlace(jsonObject(row?.location)?.name ?? row?.city) === destination) add(row)
+  for (const row of rows) if (booleanFlag(row?.is_featured)) add(row)
+  for (const row of rows) add(row)
+  return chosen.slice(0, Math.max(1, Math.min(Number(limit) || 8, 20)))
+}
+
+/**
+ * The cover image for an article. An explicit URL always wins (a human chose it);
+ * otherwise the photo belongs to whichever linked property the reader is most
+ * likely to book. NULL is a real answer: the page then falls back the way it does
+ * for a post with no cover today, and the panel can see that no image was picked.
+ */
+export function selectCoverImage({ article = {}, properties = [] } = {}) {
+  const explicit = text(article.featured_image_url, 500)
+  if (explicit) return { url: explicit, alt: text(article.title, 200) || 'Article cover image', source: 'explicit' }
+  const bySlug = new Map(properties.map((entry) => [String(entry.slug || '').toLowerCase(), entry]))
+  for (const slug of propertySlugsIn(article.body)) {
+    const hit = bySlug.get(slug)
+    if (hit?.image_url) return { url: hit.image_url, alt: `${hit.title} — a RestNest property`, source: `property:${hit.slug}` }
+  }
+  const destination = normalizePlace(article.destination)
+  if (destination) {
+    const local = properties.find((entry) => normalizePlace(entry.place) === destination && entry.image_url)
+    if (local) return { url: local.image_url, alt: `${local.title} — a RestNest property`, source: `property:${local.slug}` }
+  }
+  const first = properties.find((entry) => entry.image_url)
+  if (first) return { url: first.image_url, alt: `${first.title} — a RestNest property`, source: `property:${first.slug}` }
+  return null
+}
+
 // --- generation payload ----------------------------------------------------
 
 function approvedSources(sources, domains) {
@@ -419,8 +757,31 @@ function approvedSources(sources, domains) {
  * The instructions the runner forwards to Hermes verbatim. Kept in the Worker so
  * the prompt is versioned with the code and covered by tests, instead of being
  * assembled in whichever script happens to run today.
+ *
+ * Two things in here are load-bearing rather than stylistic.
+ *
+ * The voice rules are negative on purpose. A small model follows "sound natural" by
+ * averaging the travel copy it was trained on, and the copy already on this blog
+ * shows what that averages to: across the 37 Published posts (793 paragraphs, 651
+ * distinct three-word openings) "This is where" starts 15 of them, "For those who" 10,
+ * "In places like" 9 and "There's a quiet" 7, while "seamless" appears 23 times,
+ * "whether you" 10, "nestle" 3, "tapestry" 2 and "elevate your stay" once. Naming the
+ * openings and the phrases is measurable; asking for warmth is not.
+ *
+ * `properties` is the second thing. The brief used to forbid property talk
+ * outright, because inventing an amenity is worse than an article with no links --
+ * but that also produced copy that never mentioned a place a reader could book.
+ * The supplied list is the compromise: only these URLs exist, and anything else
+ * the body links is caught by `unknownPropertyLinks` in validateDraft.
  */
-export function buildGenerationPayload({ topic, settings = {}, sources = [], promptVersion = PROMPT_VERSION, model = DEFAULT_MODEL } = {}) {
+export function buildGenerationPayload({
+  topic,
+  settings = {},
+  sources = [],
+  properties = [],
+  promptVersion = PROMPT_VERSION,
+  model = DEFAULT_MODEL,
+} = {}) {
   const warnings = []
   const domains = jsonList(settings.approved_source_domains)
   const { usable, held } = approvedSources(sources, domains)
@@ -432,6 +793,7 @@ export function buildGenerationPayload({ topic, settings = {}, sources = [], pro
   const wordCount = Math.min(5000, Math.max(300, Number(settings.preferred_word_count) || 1200))
   const brandVoice = text(settings.brand_voice, LIMITS.brandVoice) || 'Warm, precise, locally informed.'
   const title = text(topic?.title, LIMITS.title) || text(topic?.target_keyword, LIMITS.title)
+  const links = (Array.isArray(properties) ? properties : []).filter((entry) => entry?.url)
 
   const system = [
     `You are writing a RestNest blog draft in ${language}.`,
@@ -441,6 +803,17 @@ export function buildGenerationPayload({ topic, settings = {}, sources = [], pro
     'Never invent property details, prices, availability, amenities or guest reviews.',
     'Any figure, date or place that is not in the supplied sources must be left out.',
     'The draft is an input to human review, not a finished publication.',
+    'Write like a person who has stayed in these places: contractions, specific detail, short sentences next to long ones.',
+    'Address the reader as "you". Name what they would actually do, not how the experience feels in the abstract.',
+    'Do not open with "There is", "There are", "There\'s", "In today\'s", "Nestled in" or a definition.',
+    'Do not use these phrases: delve, tapestry, seamless, curated escape, elevate your stay, discover the magic, nestles, "it is important to note", "whether you\'re", "look no further", "in conclusion".',
+    'Do not start two paragraphs with the same three words, and do not end the article with a summary of the article.',
+    'Body structure: 2-4 sentences per paragraph, then a "## " heading every few paragraphs (3-6 words, no punctuation). Use "##" only -- never "#", the page already has the title.',
+    'Where the content is a set of steps, options or checks, write a Markdown list instead of a paragraph that lists them.',
+    links.length > 0
+      ? `Link 2 to 4 of the supplied properties in the prose, as [Exact property name](/properties/slug) using the url field exactly. Never link a property that is not supplied, and never write a /properties/ URL that is not in the list. If the topic description says not to mention properties, follow the topic and link none.`
+      : 'No properties were supplied, so do not mention or link any property page.',
+    'Only link external pages that appear in approved_sources, as [title](url).',
     'Return strict JSON only: {"title":"","excerpt":"","body":"","metaTitle":"","metaDescription":""}.',
     'body is Markdown, and a Markdown line break inside a JSON string must be written as \\n (a backslash and an n), never as a real newline.',
     'Do not wrap the JSON in prose or code fences.',
@@ -456,12 +829,19 @@ export function buildGenerationPayload({ topic, settings = {}, sources = [], pro
     category: topic?.category ?? null,
     image_license: text(settings.image_license, 500) || null,
     approved_sources: usable,
+    properties: links.map(({ slug, url, title: name, place }) => ({ slug, url, title: name, place })),
   })
 
   return {
     model,
-    temperature: 0.4,
-    max_tokens: 3000,
+    // 0.4 was measured as flat: three drafts in a row opened the same way. High
+    // enough to vary the prose, low enough that the JSON contract still holds.
+    temperature: 0.65,
+    // A fixed 3000 could not hold the top of the range the settings allow: a
+    // 5000-word brief is roughly 6,750 tokens of prose before the JSON wrapper, and a
+    // cut-off answer is not valid JSON at all. Scaled from the target, floored so a
+    // 300-word brief still gets room for the scaffolding, capped where providers do.
+    max_tokens: Math.min(8000, Math.max(2000, Math.round(wordCount * 1.9 + 400))),
     prompt_version: promptVersion,
     messages: [
       { role: 'system', content: system },
@@ -469,6 +849,7 @@ export function buildGenerationPayload({ topic, settings = {}, sources = [], pro
     ],
     approvedSources: usable,
     heldSources: held,
+    propertyLinks: links.map((entry) => entry.url),
     warnings,
     idempotency_key: topic?.id ? jobIdempotencyKey(topic.id, promptVersion) : null,
   }
@@ -585,8 +966,12 @@ function wordCount(body) {
 /**
  * The validation pass between DRAFT and READY_FOR_REVIEW. These are checks that
  * can be answered from the row itself; nothing here pretends to judge prose.
+ *
+ * `properties` is the list handed to the model. A body that links a /properties/
+ * page outside that list is refused here rather than at publish time, because a
+ * dead link on a published post is the failure a reader actually meets.
  */
-export function validateDraft({ draft, settings = {}, sources = [], language = 'en' } = {}) {
+export function validateDraft({ draft, settings = {}, sources = [], language = 'en', properties = [] } = {}) {
   const checks = []
   const warnings = []
   const push = (name, passed, detail) => {
@@ -608,12 +993,31 @@ export function validateDraft({ draft, settings = {}, sources = [], language = '
   push('excerpt_within_limit', text(draft?.excerpt, LIMITS.excerpt).length <= LIMITS.excerpt, 'excerpt too long')
   push('meta_title_within_limit', title.length <= LIMITS.metaTitle || text(draft?.meta_title, LIMITS.metaTitle).length <= LIMITS.metaTitle, 'meta title too long')
 
+  // Readability, not taste: a body with no headings renders as one unbroken column,
+  // which is the complaint the page actually gets. Two headings for a long article,
+  // one for a short one, is the floor the brief asks for.
+  const headings = (body.match(/^\s{0,3}##\s+\S/gm) || []).length
+  const needed = wordCount(body) >= 400 ? 2 : 1
+  push('structure_present', headings >= needed, `${headings} "## " heading(s), ${needed} needed for a ${wordCount(body)}-word body`)
+
+  const knownSlugs = (Array.isArray(properties) ? properties : []).map((entry) => String(entry?.slug || '').toLowerCase()).filter(Boolean)
+  if (knownSlugs.length > 0) {
+    const invented = unknownPropertyLinks(body, knownSlugs)
+    push('internal_links_known', invented.length === 0, invented.length ? `links property pages that do not exist: ${invented.slice(0, 3).join(', ')}` : undefined)
+    if (propertySlugsIn(body).length === 0) {
+      warnings.push('The draft links no RestNest property, so a convinced reader has nowhere to book.')
+    }
+  }
+
   const approved = jsonList(settings.approved_source_domains)
   const links = [...body.matchAll(/https?:\/\/[^\s)"']+/g)].map((match) => match[0])
-  const strays = [...new Set(links.filter((url) => !isApprovedUrl(url, approved)))]
+  // An absolute link to our own property page is an internal link that a model
+  // spelled out in full; the domain allowlist is about *outside* sources.
+  const external = links.filter((url) => !IS_PROPERTY_URL.test(url))
+  const strays = [...new Set(external.filter((url) => !isApprovedUrl(url, approved)))]
   if (approved.length === 0) {
-    if (links.length > 0) {
-      push('external_links_approved', false, `${links.length} link(s) with no approved domain list to check against`)
+    if (external.length > 0) {
+      push('external_links_approved', false, `${external.length} link(s) with no approved domain list to check against`)
     } else {
       warnings.push('No approved source domains are configured, so the draft carries no citable sources.')
     }

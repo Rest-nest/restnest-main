@@ -312,7 +312,11 @@ test('the system message forbids invented figures and demands strict JSON', () =
   assert.match(system, /Warm and precise\./)
   assert.equal(payload.messages[1].role, 'user')
   assert.equal(payload.model, 'hermes-agent')
-  assert.equal(payload.temperature, 0.4)
+  // Raised from 0.4 on 2026-12-05: three consecutive staging drafts opened with the
+  // same construction, which is what a low temperature buys. The JSON contract is
+  // guarded by parseDraft's repair, not by sampling cold.
+  assert.equal(payload.temperature, 0.65)
+  assert.ok(payload.max_tokens >= 2000, 'a short brief still gets room for the JSON wrapper')
 })
 
 test('a settings blob with an absurd word target is clamped, not forwarded', () => {
@@ -325,7 +329,11 @@ test('a settings blob with an absurd word target is clamped, not forwarded', () 
 const goodBody = [
   '## Booking a lakefront stay',
   '',
-  'Kelowna sits on Okanagan Lake, and the short-term rental rules are set by the province. '.repeat(60),
+  'Kelowna sits on Okanagan Lake, and the short-term rental rules are set by the province. '.repeat(45),
+  '',
+  '## What to confirm before you book',
+  '',
+  'Ask the host how those rules apply to a stay of a month or more. '.repeat(30),
   'See the province for the current rules: https://www.gov.bc.ca/short-term-rents',
 ].join('\n')
 
@@ -612,4 +620,291 @@ test('content-automation.d.mts declares exactly the runtime exports', () => {
   assert.ok(declared.length >= 30, `only ${declared.length} declarations parsed`)
   assert.deepEqual(runtime.filter((name) => !declared.includes(name)), [], 'runtime export with no declaration')
   assert.deepEqual(declared.filter((name) => !runtime.includes(name)), [], 'declaration with no runtime export')
+})
+
+// --- markdown, covers and property links ------------------------------------
+//
+// The engine hands a model Markdown and the blog page renders blog_posts.content
+// through dangerouslySetInnerHTML. All twenty published posts on staging are HTML,
+// so this converter is the only thing standing between a generated draft and a
+// reader seeing a literal "## " on the page.
+
+const PROPERTIES = [
+  { id: 'p1', slug: 'chateau-okanagan', title: 'Chateau Okanagan', location: '{"name":"Kelowna"}', featured_image_url: 'https://host/media/properties/chateau.jpg', is_featured: 0 },
+  { id: 'p2', slug: 'belmont-estate', title: 'Belmont Estate', location: '{"name":"Whistler"}', featured_image_url: 'https://host/media/properties/belmont.jpg', is_featured: 1 },
+  { id: 'p3', slug: 'catbird-house', title: 'Catbird House', location: '{"name":"Peachland"}', featured_image_url: '', is_featured: 0 },
+]
+
+test('markdownToHtml turns the model contract into the HTML the page renders', () => {
+  const html = automation.markdownToHtml([
+    '## What to check first',
+    '',
+    'Read the **term** of the agreement and *what is included*.',
+    '',
+    '## Getting longer stays right',
+    '',
+    '- The written term',
+    '- Who handles repairs',
+    '',
+    '1. Book early',
+    '2. Ask about upkeep',
+  ].join('\n'))
+
+  assert.equal(html,
+    '<h2>What to check first</h2>'
+    + '<p>Read the <strong>term</strong> of the agreement and <em>what is included</em>.</p>'
+    + '<h2>Getting longer stays right</h2>'
+    + '<ul><li>The written term</li><li>Who handles repairs</li></ul>'
+    + '<ol><li>Book early</li><li>Ask about upkeep</li></ol>')
+})
+
+test('markdownToHtml never leaves the document with two h1s', () => {
+  // The page header already renders the title, so a body that starts by restating
+  // it loses the duplicate and keeps everything else.
+  assert.equal(
+    automation.markdownToHtml('# Booking a Longer Stay\n\nA paragraph.', { title: 'Booking a longer stay' }),
+    '<p>A paragraph.</p>')
+  // "#" and "##" both mean "section" coming from a model; both land on h2.
+  assert.equal(automation.markdownToHtml('# One\n\n### Three\n\n#### Four'),
+    '<h2>One</h2><h3>Three</h3><h4>Four</h4>')
+})
+
+test('markdownToHtml escapes markup instead of trusting the model', () => {
+  const html = automation.markdownToHtml('Try <script>alert(1)</script> & <img src=x onerror=alert(1)>.')
+  // Nothing here is a tag any more: the reader sees the text, the browser runs none of it.
+  assert.ok(!html.includes('<script'), `script survived: ${html}`)
+  assert.ok(!html.includes('<img'), `img element survived: ${html}`)
+  assert.ok(html.includes('&lt;script&gt;'))
+  assert.ok(html.includes('&amp;'))
+  assert.equal(html, '<p>Try &lt;script&gt;alert(1)&lt;/script&gt; &amp; &lt;img src=x onerror=alert(1)&gt;.</p>')
+})
+
+test('markdownToHtml keeps only hrefs the site can serve', () => {
+  const html = automation.markdownToHtml(
+    '[Chateau](/properties/chateau-okanagan) [bad](javascript:alert(1)) [rel](//evil.example/x) [out](https://www2.gov.bc.ca/start)')
+  assert.ok(html.includes('<a href="/properties/chateau-okanagan">Chateau</a>'))
+  assert.ok(html.includes('<a href="https://www2.gov.bc.ca/start">out</a>'))
+  assert.ok(!html.includes('javascript:'), html)
+  assert.ok(!html.includes('evil.example'), html)
+  assert.ok(html.includes('bad') && html.includes('rel'), html)
+})
+
+test('markdownToHtml passes an authored HTML body through untouched', () => {
+  const legacy = '<h1>Kelowna vs Whistler</h1><p>There’s a real difference.</p><ul><li>Lake</li></ul>'
+  assert.equal(automation.markdownToHtml(legacy), legacy)
+  assert.equal(automation.isHtmlBody(legacy), true)
+  assert.equal(automation.isHtmlBody('## Just markdown'), false)
+  assert.equal(automation.isHtmlBody('<article>not a block we vouch for</article>'), false)
+  // Detection is about how the body opens: markup dropped into a sentence is not
+  // an authored post, and it gets escaped instead of believed.
+  assert.equal(automation.isHtmlBody('Try <script>alert(1)</script>'), false)
+})
+
+test('an authored HTML body still loses its scripts and handlers', () => {
+  const hostile = '<p>Saved copy</p><script>alert(1)</script><img src=x onerror="alert(2)"><a href="javascript:alert(3)">x</a>'
+  const out = automation.hardenHtml(hostile)
+  assert.ok(out.includes('<p>Saved copy</p>'), out)
+  assert.ok(!out.includes('alert'), out)
+  assert.ok(!out.includes('<script'), out)
+  assert.ok(!out.includes('onerror'), out)
+  assert.ok(out.includes('<a href="#">'), out)
+})
+
+test('markdownToHtml degrades unknown syntax instead of losing copy', () => {
+  assert.equal(automation.markdownToHtml(''), '')
+  assert.equal(automation.markdownToHtml('   '), '')
+  // An unterminated fence still publishes its text.
+  assert.ok(automation.markdownToHtml('```\nkept').includes('kept'))
+  // A table is not a format the brief asks for; its words still reach the reader.
+  assert.ok(automation.markdownToHtml('| a | b |\n| - | - |\n| 1 | 2 |').includes('1'))
+  assert.equal(automation.markdownToHtml('---'), '<hr />')
+  // One nesting level survives as a real nested list.
+  assert.equal(automation.markdownToHtml('- outer\n  - inner'), '<ul><li>outer<ul><li>inner</li></ul></li></ul>')
+  // A wrapped item line stays inside its item rather than becoming a paragraph.
+  assert.equal(automation.markdownToHtml('- first half\n  second half'), '<ul><li>first half second half</li></ul>')
+})
+
+test('a body cannot claim a property page that does not exist', () => {
+  const body = 'See [Chateau](/properties/chateau-okanagan) and [ghost](/properties/villa-that-never-was).'
+  assert.deepEqual(automation.propertySlugsIn(body), ['chateau-okanagan', 'villa-that-never-was'])
+  assert.deepEqual(automation.unknownPropertyLinks(body, ['chateau-okanagan']), ['villa-that-never-was'])
+  assert.deepEqual(automation.unknownPropertyLinks('no links here', ['chateau-okanagan']), [])
+  // An absolute URL to our own host is the same link spelled out long.
+  assert.deepEqual(automation.propertySlugsIn('[x](https://staging.restnest.ca/properties/belmont-estate)'),
+    ['belmont-estate'])
+})
+
+test('property rows are reduced to what an article may say', () => {
+  const entry = automation.propertyForPrompt(PROPERTIES[0])
+  assert.equal(entry.slug, 'chateau-okanagan')
+  assert.equal(entry.url, '/properties/chateau-okanagan')
+  assert.equal(entry.place, 'Kelowna')
+  assert.equal(entry.is_featured, false)
+  // Owner contact and rates are not in this shape at all.
+  assert.equal('owner_email' in entry, false)
+  assert.equal('price_per_night' in entry, false)
+})
+
+test('the property shortlist puts pinned homes first, then the destination', () => {
+  const picked = automation.pickPropertiesForTopic({
+    topic: { destination: 'Kelowna', related_property_ids: '["p2"]' },
+    rows: PROPERTIES,
+  })
+  assert.deepEqual(picked.map((entry) => entry.slug), ['belmont-estate', 'chateau-okanagan', 'catbird-house'])
+
+  const ordered = automation.pickPropertiesForTopic({ topic: { destination: 'Whistler' }, rows: PROPERTIES })
+  assert.equal(ordered[0].slug, 'belmont-estate', 'the destination match leads')
+
+  assert.equal(automation.pickPropertiesForTopic({ topic: {}, rows: PROPERTIES, limit: 1 }).length, 1)
+})
+
+test('a cover is chosen from the linked home, and an explicit one wins', () => {
+  const linked = automation.selectCoverImage({
+    article: { title: 'Long stays', body: '[Belmont](/properties/belmont-estate)', destination: 'Peachland' },
+    properties: PROPERTIES.map(automation.propertyForPrompt),
+  })
+  assert.equal(linked.url, 'https://host/media/properties/belmont.jpg')
+  assert.equal(linked.source, 'property:belmont-estate')
+
+  assert.equal(
+    automation.selectCoverImage({
+      article: { featured_image_url: 'https://host/media/blog-images/mine.png', body: '' },
+      properties: PROPERTIES.map(automation.propertyForPrompt),
+    }).source,
+    'explicit')
+
+  // Peachland's only home has no photo, so the fallback is another real one rather
+  // than a cover the page would have to invent.
+  const noLink = automation.selectCoverImage({
+    article: { title: 'T', body: 'no links', destination: 'Whistler' },
+    properties: PROPERTIES.map(automation.propertyForPrompt),
+  })
+  assert.equal(noLink.source, 'property:belmont-estate')
+
+  assert.equal(automation.selectCoverImage({ article: { body: '' }, properties: [] }), null)
+})
+
+test('the brief supplies real property URLs and forbids invented ones', () => {
+  const properties = automation.pickPropertiesForTopic({ topic: { destination: 'Kelowna' }, rows: PROPERTIES })
+  const payload = automation.buildGenerationPayload({
+    topic: { id: 'topic-1', title: 'Long stays in Kelowna', destination: 'Kelowna' },
+    settings: { preferred_word_count: 1200, default_language: 'en' },
+    sources: [],
+    properties,
+  })
+  const system = payload.messages[0].content
+  const user = JSON.parse(payload.messages[1].content)
+
+  assert.ok(system.includes('/properties/slug'), 'the model is told the link shape')
+  assert.ok(system.includes('Never link a property that is not supplied'))
+  assert.deepEqual(user.properties.map((entry) => entry.url),
+    ['/properties/chateau-okanagan', '/properties/belmont-estate', '/properties/catbird-house'])
+  // The prompt is not given image URLs or bedroom counts; it has no business
+  // describing a photo it cannot see.
+  assert.equal('image_url' in user.properties[0], false)
+  assert.deepEqual(payload.propertyLinks,
+    ['/properties/chateau-okanagan', '/properties/belmont-estate', '/properties/catbird-house'])
+})
+
+test('a brief with no properties is told to name none', () => {
+  const payload = automation.buildGenerationPayload({ topic: { title: 'T' }, settings: {}, sources: [] })
+  assert.ok(payload.messages[0].content.includes('do not mention or link any property page'))
+  assert.deepEqual(payload.propertyLinks, [])
+})
+
+test('a topic that excludes properties outranks the link instruction', () => {
+  // The rights-and-responsibilities guide is deliberately about the process, not a
+  // place to book. Forcing links there would contradict the brief a human wrote.
+  const payload = automation.buildGenerationPayload({
+    topic: { title: 'What a tenancy agreement should settle', destination: 'Kelowna' },
+    settings: {},
+    sources: [],
+    properties: automation.pickPropertiesForTopic({ topic: { destination: 'Kelowna' }, rows: PROPERTIES }),
+  })
+  assert.ok(payload.messages[0].content.includes('follow the topic and link none'))
+})
+
+test('the banned phrasings the blog is already known for are banned by name', () => {
+  const system = automation.buildGenerationPayload({ topic: { title: 'T' }, settings: {} }).messages[0].content
+  for (const phrase of ['delve', 'tapestry', 'seamless', 'There is', 'in conclusion']) {
+    assert.ok(system.includes(phrase), `missing ban on "${phrase}"`)
+  }
+  assert.ok(system.includes('Do not start two paragraphs with the same three words'))
+  assert.ok(system.includes('contractions'))
+})
+
+test('max_tokens follows the word target instead of truncating it', () => {
+  const tokens = (words) => automation.buildGenerationPayload({
+    topic: { title: 'T' }, settings: { preferred_word_count: words },
+  }).max_tokens
+  assert.ok(tokens(300) < tokens(1200), 'a longer brief gets a longer budget')
+  assert.ok(tokens(5000) > 3000, 'the top of the settings range cannot fit in the old fixed 3000')
+  assert.equal(tokens(5000), 8000, 'and it is still capped')
+  assert.equal(tokens(300), 2000, 'with a floor, so the JSON wrapper is never the thing cut')
+})
+
+test('validation refuses a wall of text with no headings', () => {
+  const prose = 'ten dollars '.repeat(30)
+  const flat = automation.validateDraft({
+    draft: { title: 'A long enough title', excerpt: '', body: prose.repeat(30) },
+    settings: { preferred_word_count: 300, approved_source_domains: '[]' },
+  })
+  assert.equal(flat.checks.find((check) => check.name === 'structure_present').passed, false,
+    'a 900-word body with no heading is a wall, not a page')
+
+  const shaped = automation.validateDraft({
+    draft: {
+      title: 'A long enough title',
+      excerpt: '',
+      body: `${prose.repeat(15)}\n\n## What to check\n\n${prose.repeat(15)}\n\n## Before you book\n\n${prose.repeat(5)}`,
+    },
+    settings: { preferred_word_count: 300, approved_source_domains: '[]' },
+  })
+  assert.equal(shaped.checks.find((check) => check.name === 'structure_present').passed, true)
+})
+
+test('validation catches an invented property link and lets a real one through', () => {
+  const properties = automation.pickPropertiesForTopic({ topic: { destination: 'Kelowna' }, rows: PROPERTIES })
+  const body = (slug) => `## Section\n\n${'words here '.repeat(60)}[x](/properties/${slug})\n\n## More\n\nDone.`
+  const known = automation.validateDraft({
+    draft: { title: 'A long enough title', body: body('chateau-okanagan') },
+    settings: { preferred_word_count: 300 },
+    properties,
+  })
+  assert.equal(known.checks.find((check) => check.name === 'internal_links_known').passed, true)
+
+  const invented = automation.validateDraft({
+    draft: { title: 'A long enough title', body: body('villa-that-never-was') },
+    settings: { preferred_word_count: 300 },
+    properties,
+  })
+  assert.equal(invented.passed, false)
+  assert.equal(invented.checks.find((check) => check.name === 'internal_links_known').passed, false)
+
+  const silent = automation.validateDraft({
+    draft: {
+      title: 'A long enough title',
+      body: body('chateau-okanagan').replace('/properties/chateau-okanagan', '/blog'),
+    },
+    settings: { preferred_word_count: 300 },
+    properties,
+  })
+  assert.ok(silent.warnings.some((warning) => warning.includes('nowhere to book')),
+    'an article with no booking path is flagged, not failed')
+})
+
+test('an absolute link to our own property page is not an unapproved source', () => {
+  const result = automation.validateDraft({
+    draft: {
+      title: 'A long enough title',
+      body: `## Section\n\n${'words '.repeat(200)}[x](https://staging.restnest.ca/properties/belmont-estate)`,
+    },
+    settings: { preferred_word_count: 300, approved_source_domains: '[]' },
+    properties: automation.pickPropertiesForTopic({ topic: {}, rows: PROPERTIES }),
+  })
+  // With no external links left in the body the check is not even raised: an empty
+  // allowlist is a reason to flag *outside* links, not our own property pages.
+  assert.equal(result.checks.some((check) => check.name === 'external_links_approved' && !check.passed), false,
+    JSON.stringify(result.checks))
+  assert.equal(result.passed, true, JSON.stringify(result.warnings))
 })

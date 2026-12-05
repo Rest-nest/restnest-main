@@ -148,6 +148,8 @@ export interface GenerationPayload {
   messages: Array<{ role: 'system' | 'user'; content: string }>
   approvedSources: PayloadSource[]
   heldSources: Array<PayloadSource & { reason: string }>
+  /** The property pages this brief allows, mirrored into the runner contract. */
+  propertyLinks: string[]
   warnings: string[]
   idempotency_key: string | null
 }
@@ -286,10 +288,58 @@ export function weeklyPlan(input: {
   eligibleTopics?: number
 }): { toQueue: number; skipped: string | null }
 
+/**
+ * A property reduced to what an article may say about it. `location` and
+ * `related_property_ids` arrive from D1 as JSON TEXT, so both readers accept the
+ * stored shape as well as a parsed one.
+ */
+export interface PromptProperty {
+  slug: string
+  title: string
+  place: string | null
+  url: string
+  image_url: string | null
+  bedrooms: number | null
+  max_guests: number | null
+  is_featured: boolean
+}
+
+export interface CoverImage {
+  url: string
+  alt: string
+  source: string
+}
+
+/**
+ * Markdown -> the HTML shape blog_posts.content has always held. An already-HTML
+ * body is returned untouched, which is what keeps the twenty hand-written posts
+ * byte-identical when a human re-saves one.
+ */
+export function markdownToHtml(body: unknown, options?: { title?: string }): string
+export function isHtmlBody(value: unknown): boolean
+/** Strip script/iframe/handler markup from a body that was authored as HTML. */
+export function hardenHtml(value: unknown): string
+export function escapeHtml(value: unknown): string
+/** The only hrefs a published article may carry: http(s), mailto, /path, #anchor. */
+export function contentHref(value: unknown): string
+export function propertySlugsIn(body: unknown): string[]
+export function unknownPropertyLinks(body: unknown, knownSlugs?: readonly string[]): string[]
+export function propertyForPrompt(row: RawRow | null | undefined): PromptProperty
+export function pickPropertiesForTopic(input: {
+  topic?: RawRow | null
+  rows?: readonly Array<Record<string, any>>
+  limit?: number
+}): PromptProperty[]
+export function selectCoverImage(input: {
+  article?: { featured_image_url?: unknown; title?: unknown; destination?: unknown; body?: unknown }
+  properties?: readonly PromptProperty[]
+}): CoverImage | null
+
 export function buildGenerationPayload(input?: {
   topic?: TopicRow | RawRow | null
   settings?: SettingsRow | RawRow | null
   sources?: readonly Array<Record<string, any>>
+  properties?: readonly PromptProperty[]
   promptVersion?: string
   model?: string
 }): GenerationPayload
@@ -308,6 +358,7 @@ export function validateDraft(input?: {
   settings?: SettingsRow | RawRow | null
   sources?: readonly Array<Record<string, any>>
   language?: string
+  properties?: readonly PromptProperty[]
 }): ValidationResult
 
 export function automationPathAfterDraft(validationPassed: boolean): string[]

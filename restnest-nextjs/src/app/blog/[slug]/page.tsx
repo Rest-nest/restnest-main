@@ -1,10 +1,25 @@
-import { getBlogPostBySlug, getAllBlogPosts } from '@/app/actions'
+import { getBlogPostBySlug, getAllBlogPosts, getAllProperties } from '@/app/actions'
 import { notFound } from 'next/navigation'
 import ClientBlogPost from './ClientBlogPost'
 import { getEntityMetadata } from '@/lib/seo'
 
 interface BlogPostPageProps {
   params: Promise<{ slug: string }>
+}
+
+/**
+ * Which property pages an article actually links to. blog_posts.content is HTML
+ * written through dangerouslySetInnerHTML, so the same hrefs the reader can click
+ * are the ones that decide what the "Where to stay" cards show -- no second list to
+ * keep in sync, and a post that links nothing shows nothing.
+ */
+function linkedPropertySlugs(html?: string | null): string[] {
+  const found: string[] = []
+  for (const match of String(html || '').matchAll(/href="(?:https?:\/\/[^"/]+)?\/properties\/([a-z0-9-]+)"/gi)) {
+    const slug = match[1].replace(/-+$/, '').toLowerCase()
+    if (slug && !found.includes(slug)) found.push(slug)
+  }
+  return found
 }
 
 // Generate metadata for SEO
@@ -51,5 +66,23 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
     .filter(p => p.id !== post.id && p.status === 'Published')
     .slice(0, 3)
 
-  return <ClientBlogPost post={post} relatedPosts={relatedPosts} />
+  const slugs = linkedPropertySlugs(post.content)
+  let linkedProperties: { slug: string; title: string; imageUrl: string | null; place: string | null }[] = []
+  if (slugs.length > 0) {
+    const properties = await getAllProperties().catch(() => [])
+    const bySlug = new Map((properties as Array<Record<string, unknown>>).map((property) => [String(property.slug), property]))
+    linkedProperties = slugs.slice(0, 3).flatMap((propertySlug) => {
+      const property = bySlug.get(propertySlug)
+      if (!property) return []
+      const location = property.location as { name?: string } | null
+      return [{
+        slug: propertySlug,
+        title: String(property.title || propertySlug),
+        imageUrl: property.featured_image_url ? String(property.featured_image_url) : null,
+        place: location?.name ? String(location.name) : null,
+      }]
+    })
+  }
+
+  return <ClientBlogPost post={post} relatedPosts={relatedPosts} linkedProperties={linkedProperties} />
 }

@@ -262,6 +262,25 @@ req GET /admin/content/settings ''
 check 'generation stays disabled'      False "$(printf '%s' "$BODY" | pick 'd["settings"]["generation_enabled"]')"
 check 'weekly target persisted'           3 "$(printf '%s' "$BODY" | pick 'd["settings"]["weekly_target"]')"
 
+echo "==> seed qa properties for the shortlist, the links and the cover"
+# contentPropertyRowsQuery offers only published, unhidden, ungated rows, so the qa
+# rows have to carry those columns. Without any property at all the sim would spend
+# the whole run inside the "nothing supplied" branch and prove nothing about links,
+# covers or invented slugs. One row is hidden on purpose: it must never appear.
+LOFT_COVER='https://restnest-staging-api.restnest.workers.dev/media/properties/qa-lakeside-loft/qa-cover-0.jpg'
+COTTAGE_COVER='https://restnest-staging-api.restnest.workers.dev/media/properties/qa-hillside-cottage/qa-cover-0.jpg'
+d1 "DELETE FROM properties WHERE slug LIKE 'qa-%';"
+d1 "INSERT INTO properties (id, created_at, updated_at, title, slug, location, featured_image_url, bedrooms, max_guests, status, hidden, is_featured, display_order)
+   VALUES ('qa-prop-loft','2026-12-04T00:00:00.000Z','2026-12-04T00:00:00.000Z','qa Lakeside Loft','qa-lakeside-loft','{\"name\":\"Kelowna\"}','$LOFT_COVER',2,4,'Published',0,1,1);"
+d1 "INSERT INTO properties (id, created_at, updated_at, title, slug, location, featured_image_url, bedrooms, max_guests, status, hidden, is_featured, display_order)
+   VALUES ('qa-prop-cottage','2026-12-04T00:00:00.000Z','2026-12-04T00:00:00.000Z','qa Hillside Cottage','qa-hillside-cottage','{\"name\":\"Kelowna\"}','$COTTAGE_COVER',3,6,'Published',0,0,2);"
+d1 "INSERT INTO properties (id, created_at, updated_at, title, slug, location, featured_image_url, bedrooms, max_guests, status, hidden, is_featured, display_order)
+   VALUES ('qa-prop-cabin','2026-12-04T00:00:00.000Z','2026-12-04T00:00:00.000Z','qa Sunset Cabin','qa-sunset-cabin','{\"name\":\"Vernon\"}',NULL,1,2,'Published',0,0,3);"
+d1 "INSERT INTO properties (id, created_at, updated_at, title, slug, location, featured_image_url, status, hidden, is_featured, display_order)
+   VALUES ('qa-prop-hidden','2026-12-04T00:00:00.000Z','2026-12-04T00:00:00.000Z','qa Hidden Villa','qa-hidden-villa','{\"name\":\"Kelowna\"}',NULL,'Published',1,0,4);"
+check 'qa properties seeded'                4 "$(scalar "SELECT count(*) FROM properties WHERE slug LIKE 'qa-%'")"
+check 'the loft is offerable'               1 "$(scalar "SELECT count(*) FROM properties WHERE slug='qa-lakeside-loft' AND hidden=0 AND is_password_protected=0")"
+
 echo "==> create a topic and hold unapproved sources"
 req POST /admin/content/topics '{
   "title": "qa Where to stay in Kelowna for lake views",
@@ -326,6 +345,14 @@ check 'brief carries the topic title'  True "$(printf '%s' "$BODY" | pick '"Kelo
 check 'approved URL reaches the model' True "$(printf '%s' "$BODY" | pick '"gov.bc.ca" in d["prompt"]["messages"][1]["content"]')"
 check 'held URL does not'              True "$(printf '%s' "$BODY" | pick '"random-forum.test" not in json.dumps(d["prompt"]["messages"][1]["content"])')"
 check 'prompt version is stamped' "${PROMPT_VERSION:-UNREADABLE}" "$(printf '%s' "$BODY" | pick 'd["prompt"]["prompt_version"]')"
+# The article is only worth its links if they go somewhere real, so the shortlist is
+# checked on the way out: same-host paths, destination first, hidden rows absent.
+check 'the brief lists property paths'  True "$(printf '%s' "$BODY" | pick 'all(u.startswith("/properties/") for u in d["prompt"]["propertyLinks"]) and len(d["prompt"]["propertyLinks"]) >= 2')"
+check 'the destination ranks first' '/properties/qa-lakeside-loft' "$(printf '%s' "$BODY" | pick 'd["prompt"]["propertyLinks"][0]')"
+check 'a hidden property is not offered' True "$(printf '%s' "$BODY" | pick 'not any("qa-hidden" in u for u in d["prompt"]["propertyLinks"])')"
+check 'the model is given the urls'    True "$(printf '%s' "$BODY" | pick '[p["url"] for p in json.loads(d["prompt"]["messages"][1]["content"])["properties"]] == d["prompt"]["propertyLinks"]')"
+check 'the model is told not to invent' True "$(printf '%s' "$BODY" | pick '"/properties/slug" in d["prompt"]["messages"][0]["content"]')"
+check 'the owner columns stay out of the brief' True "$(printf '%s' "$BODY" | pick '"owner_email" not in d["prompt"]["messages"][1]["content"] and "price_per_night" not in d["prompt"]["messages"][1]["content"]')"
 check 'stale window is published'         900 "$(printf '%s' "$BODY" | pick 'd["contract"]["stale_after_seconds"]')"
 run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
 check 'a second claim takes nothing'    None "$(printf '%s' "$BODY" | pick 'd["job"]')"
@@ -348,8 +375,17 @@ echo "==> a valid draft becomes an article, unpublished"
 run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
 check 'third attempt counted'             3 "$(printf '%s' "$BODY" | pick 'd["job"]["attempt_count"]')"
 DRAFT=$(node -e '
-const sentence = "Kelowna sits on Okanagan Lake, and the short-term rental rules that decide whether a host may take a booking are set by the province rather than by the city, so a guest comparing listings should read the registration number on the page before paying a deposit. ";
-const body = "## Booking a lakefront stay\n\n" + sentence.repeat(9) + "\n\nSee the province for the current rules: https://www.gov.bc.ca/short-term-rents\n";
+const para = "Kelowna sits on Okanagan Lake, and the short-term rental rules that decide whether a host may take a booking are set by the province rather than by the city, so a guest comparing listings should read the registration number on the page before paying a deposit. ";
+const NL = String.fromCharCode(10, 10)
+const L = String.fromCharCode(10)
+const list = ["- the provincial registration number on the listing page",
+  "- what the cleaning fee covers, in writing",
+  "- who answers at 2am if the heat pump stops"].join(L)
+const body = ["## Booking a lakefront stay", para.repeat(4)].join(NL)
+  + NL + "The [qa Lakeside Loft](/properties/qa-lakeside-loft) is a five-minute walk from the water, and the [qa Hillside Cottage](/properties/qa-hillside-cottage) is quieter but needs a car. Before you book either, check:"
+  + NL + list
+  + NL + ["## Getting the detail right", para.repeat(4)].join(NL)
+  + NL + "See the province for the current rules: https://www.gov.bc.ca/short-term-rents" + NL;
 process.stdout.write(JSON.stringify({ content: JSON.stringify({
   title: "qa Where to stay in Kelowna for lake views",
   excerpt: "A practical guide to lakefront rentals, written for guests who compare listings carefully.",
@@ -372,6 +408,23 @@ check 'job records the provider'  qa-runner "$(scalar "SELECT provider FROM cont
 check 'job is a success'             success "$(scalar "SELECT status FROM content_generation_jobs WHERE id='$JOB_ID'")"
 check 'draft is labelled automation' automation "$(scalar "SELECT source_type FROM content_articles WHERE id='$ARTICLE_ID'")"
 check 'revision 1 stored'                 1 "$(scalar "SELECT count(*) FROM content_article_revisions WHERE article_id='$ARTICLE_ID'")"
+# The seam this whole batch exists for: content_articles.body stays the Markdown the
+# model wrote, blog_posts.content becomes the HTML the page injects. If both held
+# Markdown the article would render "## Booking a lakefront stay" as literal text.
+check 'the article keeps the Markdown'    1 "$(scalar "SELECT body LIKE '## %' FROM content_articles WHERE id='$ARTICLE_ID'")"
+check 'the linked properties pass'       True "$(printf '%s' "$BODY" | pick 'any(c["name"]=="internal_links_known" and c["passed"] for c in d["validation"]["checks"])')"
+check 'linking homes silences the hint'  True "$(printf '%s' "$BODY" | pick 'not any("nowhere to book" in w for w in d["validation"]["warnings"])')"
+check 'the post stores HTML'              1 "$(scalar "SELECT content LIKE '<h2>%' FROM blog_posts WHERE slug='$SLUG'")"
+check 'no Markdown heading survives'      1 "$(scalar "SELECT content NOT LIKE '%## %' FROM blog_posts WHERE slug='$SLUG'")"
+check 'the list becomes list items'       3 "$(scalar "SELECT (length(content) - length(replace(content, '<li>', ''))) / 4 FROM blog_posts WHERE slug='$SLUG'")"
+check 'the property link reaches the page' 1 "$(scalar "SELECT content LIKE '%href=\"/properties/qa-lakeside-loft\"%' FROM blog_posts WHERE slug='$SLUG'")"
+check 'the cover is a real photograph' "$LOFT_COVER" "$(scalar "SELECT featured_image_url FROM content_articles WHERE id='$ARTICLE_ID'")"
+check 'the post carries the cover'     "$LOFT_COVER" "$(scalar "SELECT featured_image_url FROM blog_posts WHERE slug='$SLUG'")"
+check 'the ledger holds the R2 key' 'properties/qa-lakeside-loft/qa-cover-0.jpg' "$(scalar "SELECT storage_key FROM content_media WHERE article_id='$ARTICLE_ID'")"
+check 'the ledger names the licence'      owned "$(scalar "SELECT license_status FROM content_media WHERE article_id='$ARTICLE_ID'")"
+check 'one media row per cover'           1 "$(scalar "SELECT count(*) FROM content_media WHERE article_id='$ARTICLE_ID'")"
+check 'the draft is labelled for a human' 'AI Draft' "$(scalar "SELECT substr(author,1,8) FROM blog_posts WHERE slug='$SLUG'")"
+check 'the draft is categorised'       Kelowna "$(scalar "SELECT category FROM blog_posts WHERE slug='$SLUG'")"
 req GET "/admin/content/articles/$ARTICLE_ID" ''
 check 'detail reads back'         READY_FOR_REVIEW "$(printf '%s' "$BODY" | pick 'd["article"]["status"]')"
 check 'detail carries the body'        True "$(printf '%s' "$BODY" | pick 'len(d["article"]["body"]) > 500')"
@@ -426,6 +479,10 @@ check 'approval timestamped'           1 "$(scalar "SELECT CASE WHEN approved_at
 check 'review row written'                1 "$(scalar "SELECT count(*) FROM content_reviews WHERE article_id='$ARTICLE_ID' AND status='approved'")"
 req POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"approve"}'
 check 'a second approve is refused'       409 "$CODE"
+# A person chooses the picture in BlogManager, and that row is what the page reads.
+# Publishing must fill a missing cover, not repaint a chosen one.
+HUMAN_COVER='https://restnest-staging-api.restnest.workers.dev/media/properties/qa-hillside-cottage/qa-cover-0.jpg'
+d1 "UPDATE blog_posts SET featured_image_url='$HUMAN_COVER' WHERE slug='$SLUG';"
 req POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"publish"}'
 check 'publish after approval'            200 "$CODE"
 check 'status is PUBLISHED'         PUBLISHED "$(printf '%s' "$BODY" | pick 'd["status"]')"
@@ -439,6 +496,13 @@ check 'published_at is set'              1 "$(scalar "SELECT CASE WHEN published
 anon GET '/api/blog-posts?limit=200' ''
 check 'the post is now public'           True "$(printf '%s' "$BODY" | pick 'any(p["slug"]=="%s" for p in d["rows"])' "$SLUG")"
 check 'a published row is not re-publishable' 409 "$(code POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"publish"}')"
+# Publishing is the moment a reader sees the post, so the placeholder byline has to
+# go and the HTML has to survive the second write the transition makes.
+check 'the byline stops being a note' 'RestNest Team' "$(scalar "SELECT author FROM blog_posts WHERE slug='$SLUG'")"
+check 'the published body is still HTML' 1 "$(scalar "SELECT content LIKE '<h2>%' AND content NOT LIKE '%## %' FROM blog_posts WHERE slug='$SLUG'")"
+check 'the published body keeps its links' 1 "$(scalar "SELECT content LIKE '%/properties/qa-hillside-cottage%' FROM blog_posts WHERE slug='$SLUG'")"
+check 'a chosen cover survives publish' "$HUMAN_COVER" "$(scalar "SELECT featured_image_url FROM blog_posts WHERE slug='$SLUG'")"
+check 'the picked cover stays on the article' "$LOFT_COVER" "$(scalar "SELECT featured_image_url FROM content_articles WHERE id='$ARTICLE_ID'")"
 
 echo "==> a draft that fails validation can be fixed by hand (RN-S29)"
 TOPIC2=$(req POST /admin/content/topics '{"title":"qa A lakefront guide with a stray citation","description":"second"}'; printf '%s' "$BODY" | pick 'd["topicId"]')
@@ -488,6 +552,37 @@ check 'approve on a REJECTED row is too'  409 "$(code POST "/admin/content/artic
 check 'an unknown article 404s'           404 "$(code POST /admin/content/articles/00000000-0000-0000-0000-000000000000/transition '{"action":"approve"}')"
 check 'an unknown action 409s'            409 "$(code POST "/admin/content/articles/$ARTICLE2/transition" '{"action":"dance"}')"
 
+echo "==> a link to a home that does not exist fails the draft"
+# The one failure mode that would be worse than no links at all: an article pointing
+# readers at /properties/some-invented-name, which is a 404 on a page that just asked
+# them to book. knownSlugs comes from the same query that built the brief.
+TOPIC3=$(req POST /admin/content/topics '{"title":"qa A guide that invents a property","description":"third","destination":"Kelowna"}'; printf '%s' "$BODY" | pick 'd["topicId"]')
+req POST /admin/content/generate "{\"topicId\":\"$TOPIC3\"}"
+run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
+JOB3=$(printf '%s' "$BODY" | pick 'd["job"]["id"]')
+check 'the third job is claimable' "$JOB3" "$(printf '%s' "$BODY" | pick 'd["job"]["id"]')"
+INVENTED_DRAFT=$(node -e '
+const para = "Every rental in the valley carries a provincial registration number, and a guest who cannot find it on the listing page should ask the host for it before sending money. ";
+const NL = String.fromCharCode(10, 10)
+const body = ["## What to check first", para.repeat(6)].join(NL)
+  + NL + "The [qa Castle Suite](/properties/qa-castle-suite) overlooks the lake, and the [qa Lakeside Loft](/properties/qa-lakeside-loft) is closer to town. " + para
+  + NL + ["## Asking the host", para.repeat(6)].join(NL);
+process.stdout.write(JSON.stringify({ content: JSON.stringify({
+  title: "qa A guide that invents a property",
+  excerpt: "Same rules, one home that is not on the books.",
+  body,
+}) }));
+')
+run_api POST "/admin/content/jobs/$JOB3/complete" "$TOKEN" "$INVENTED_DRAFT"
+check 'the invented link is caught'     False "$(printf '%s' "$BODY" | pick 'd["validation"]["passed"]')"
+check 'and named as an internal link'    True "$(printf '%s' "$BODY" | pick 'any(c["name"]=="internal_links_known" and not c["passed"] for c in d["validation"]["checks"])')"
+# the report field is called detail, and it has to name the invented slug: a reviewer
+# told only "internal_links_known: failed" cannot fix a link they cannot find.
+check 'the failure names the slug'       True "$(printf '%s' "$BODY" | pick 'any("qa-castle-suite" in (c.get("detail") or "") for c in d["validation"]["checks"] if not c["passed"])')"
+check 'the real link is not blamed'      True "$(printf '%s' "$BODY" | pick 'not any("qa-lakeside-loft" in (c.get("detail") or "") for c in d["validation"]["checks"] if not c["passed"])')"
+check 'it lands on FAILED_VALIDATION' FAILED_VALIDATION "$(printf '%s' "$BODY" | pick 'd["status"]')"
+check 'nothing was published for it'     0 "$(scalar "SELECT count(*) FROM content_publication_jobs WHERE article_id IN (SELECT id FROM content_articles WHERE title='qa A guide that invents a property')")"
+
 echo "==> the weekly sizing gate"
 req POST /admin/content/generate-weekly '{}'
 check 'weekly respects generation_enabled' 'generation disabled' "$(printf '%s' "$BODY" | pick 'd["skipped"]')"
@@ -528,6 +623,7 @@ d1 "DELETE FROM content_media WHERE article_id IN (SELECT id FROM content_articl
 d1 "DELETE FROM blog_posts WHERE title LIKE 'qa %';"
 d1 "DELETE FROM content_articles WHERE title LIKE 'qa %';"
 d1 "DELETE FROM content_topics WHERE title LIKE 'qa %';"
+d1 "DELETE FROM properties WHERE slug LIKE 'qa-%';"
 d1 "DELETE FROM auth_sessions WHERE user_id IN ('$ADMIN_ID','$USER_ID');"
 d1 "DELETE FROM user_credentials WHERE user_id IN ('$ADMIN_ID','$USER_ID');"
 d1 "DELETE FROM admin_user_roles WHERE user_id IN ('$ADMIN_ID','$USER_ID');"
@@ -536,6 +632,7 @@ d1 "DELETE FROM rate_limits WHERE key LIKE 'login:%';"
 check 'qa topics are gone'              0 "$(scalar "SELECT count(*) FROM content_topics WHERE title LIKE 'qa %'")"
 check 'qa articles are gone'            0 "$(scalar "SELECT count(*) FROM content_articles WHERE title LIKE 'qa %'")"
 check 'qa blog posts are gone'          0 "$(scalar "SELECT count(*) FROM blog_posts WHERE title LIKE 'qa %'")"
+check 'qa properties are gone'          0 "$(scalar "SELECT count(*) FROM properties WHERE slug LIKE 'qa-%'")"
 check 'no jobs outlive their topic'     0 "$(scalar "SELECT count(*) FROM content_generation_jobs WHERE topic_id NOT IN (SELECT id FROM content_topics)")"
 check 'settings survived the run'       3 "$(scalar "SELECT weekly_target FROM content_automation_settings WHERE id='default'")"
 

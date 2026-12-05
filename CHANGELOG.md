@@ -1,5 +1,103 @@
 # Changelog
 
+## 2026-12-05 — Four content-quality asks, and the article typography had never been applied at all
+
+The request was about the reading experience: generated images on posts, well-formatted text, prose that
+sounds written rather than produced, and links to real listings. Three of those were engine work; the
+second turned out to be a bug that had nothing to do with the engine and made every previous fix to it a
+no-op.
+
+- **The typography rules were being emitted, and never matching.** `ClientBlogPost.tsx` styles the article
+  body with `<style jsx>`, and styled-jsx compiles a descendant selector like `.blog-content h2` into a
+  hash-qualified one (`jsx-206` in the served bundle). The body itself is author HTML injected through
+  `dangerouslySetInnerHTML`, so none of its elements carry that hash class, so no rule can reach them.
+  Measured on the live page before the change: the injected markup had zero `jsx-` classes while the
+  stylesheet was full of them, and the computed style of a body `<p>` was Tailwind preflight's, not the
+  `margin-bottom: 1.25rem` written two lines above it. The block is now `<style jsx global>`, which is safe
+  here for one reason only: all 31 selector lines in it are prefixed `.blog-content`, and that class appears
+  on exactly one element in the whole app (`grep` over `restnest-nextjs/src` → `ClientBlogPost.tsx:167`).
+- **After the change, the same measurement reads the other way.** One `<style data-styled-jsx>` tag in the
+  live DOM, **zero `jsx-` tokens in it**, and `.blog-content a{`, `.blog-content ul{`,
+  `.blog-content li::marker` present verbatim. Computed styles on `/blog/monthly-luxury-rentals-in-kelowna-a-complete-guide`:
+  `<p>` 17px / 31.45px line-height / 20px below, `<h2>` 28px weight 300 with 40px above, `<ul>` `padding-left:
+  24px` with `list-style: disc`, `<li>` marker `disc` at 5.6px. Desktop and mobile screenshots in `shots/`
+  show the four-item list as four bullets instead of four unindented sentences.
+- **This is the part the ask was actually about, and it applies to the 37 posts already published, not to
+  drafts.** Reading `content` back through `/api/blog-posts` gives 904 `<p>`, 152 `<h2>`, 99 `<ul>` and 340
+  `<li>` across those rows — every one of them was rendering with preflight list styles until now. The
+  engine inherits the fix; it does not need to earn it.
+- **Mobile needed a different capture than the one that looked like a bug.** `--window-size=390,H` renders
+  this page 435px wide, so text appeared cut off at the right edge in both the before and after shots —
+  an artefact, not a regression. `scripts/mobile-measure.py` drives CDP with
+  `Emulation.setDeviceMetricsOverride` (real device mode) instead, and the honest numbers are: viewport 390,
+  paragraph box 358px, headings 30.4/28px, lists bulleted. It also reports `docScrollWidth 435` against
+  that 390 viewport: 45px of horizontal overflow contributed by the off-canvas menu's
+  `fixed inset-0` overlay, clipped by `overflow-x-hidden` on `<body>` (`layout.tsx:172`) and absent at 768.
+  Pre-existing, not user-visible, and left alone rather than "fixed" as a drive-by.
+- **Generating images is not available on this path, so covers are real photography.** `hermes proxy` answers
+  404 `path_not_allowed` for `/v1/images/generations`; only completions are exposed. `selectCoverImage`
+  therefore picks from `properties.featured_image_url` — R2 objects the business owns — and records the row in
+  `content_media` with `license_status = 'owned'` and attribution 'RestNest property photography'. That is a
+  better outcome than a synthetic cover: an AI lobby is a claim about a home that does not exist, and this
+  blog recommends bookable properties.
+- **Publishing no longer repaints a post a person already dressed.** The publish branch used to write
+  `presentation.cover.url` unconditionally, which silently overrode whatever `BlogManager` had set. It now
+  reads the row first and fills only a missing cover. `qa-content-check.sh` proves both halves: a
+  human-chosen cottage cover survives publish on `blog_posts` while the article keeps its own picked loft
+  cover on `content_articles`.
+- **The voice rules are negative, and the list came from the corpus.** 793 paragraphs across the published
+  posts have 651 distinct three-word openings — the repetition is in phrasing, not in openers — so the brief
+  names what may not appear: 'This is where' (15), 'For those who' (10), 'In places like' (9), "There's a
+  quiet" (7), 'seamless' (23), 'whether you' (10), 'nestle' (3), 'tapestry' (2), 'elevate your stay' (1).
+  Asking a small model for warmth produces the travel copy it trained on; forbidding specific strings is
+  checkable. `temperature 0.65`, `PROMPT_VERSION = 2026-12-05.1`, and `max_tokens` now scales with the
+  brief (`wordCount * 1.9 + 400`, clamped to 2000–8000) instead of a fixed budget.
+- **Property links are allowed, bounded, and refused when invented.** The old brief forbade property talk
+  outright, which also forbade mentioning a place a reader could book. Now: link 2–4 of the *supplied*
+  properties as `[Exact name](/properties/slug)` using the `url` field exactly, never any other slug — and a
+  topic that says not to mention properties outranks the instruction, which is a rule with its own test
+  (`a topic that excludes properties outranks the link instruction`). `validateDraft` gained
+  `internal_links_known`, which fails a draft naming a slug that is not in D1 and reports the slug in its
+  `detail` field; `CONTENT_PROPERTY_COLUMNS` grew `bedrooms` and `max_guests` so the shortlist the model
+  sees is described truthfully.
+- **Bodies stay Markdown where they are authored and become HTML only at the write seam.**
+  `markdownToHtml` + `isHtmlBody` + `hardenHtml` + `contentHref` run on draft create, approve and publish, so
+  `content_articles.body` keeps the Markdown a human can edit (`body LIKE '## %'` is asserted) while
+  `blog_posts.content` gets the markup the page injects (`content LIKE '<h2>%'`, zero literal `## `, exactly
+  3 `<li>` counted by string length, `href="/properties/qa-lakeside-loft"` present).
+- **The sim harness had to grow real property rows to test any of this.** `qa-content-check.sh` now seeds
+  four `qa-%` properties — featured loft, cottage, a cabin in another city, and a hidden villa that must
+  never surface — which is what makes the shortlist, the cover pick, the media ledger and the invented-slug
+  path assertable rather than theoretical. Probes went **163 → 198**; the fixture was validated through the
+  module before spending a run (440 words, 3 `<li>`, 2 `<h2>`, `validateDraft` clean, cover = loft).
+- **One fixture defect was pure shell, and it cost a debugging cycle.** A JS array literal inside
+  `node -e '...'` used single quotes, which terminated the enclosing single-quoted argument and posted an
+  empty body → 400. Every string inside those fixtures is double-quoted now, and the file is checked for
+  `'` inside `node -e` before it is run.
+- **Three comments in `content-automation.mjs` were citing numbers I had not measured.** The "twenty
+  consecutive paragraphs" line and the earlier 20-row/113-`<h2>` counts were invented; they now carry the
+  figures read back through `/api/blog-posts` on 2026-12-05, including that all 37 rows open with a block tag
+  (23 `<h1>`, 13 `<p>`, 1 `<h2>`) — which is why `isHtmlBody` can be that simple. They also turned out to
+  already carry author 'RestNest Team', so `DRAFT_AUTHOR_PLACEHOLDER = 'AI Draft — awaiting human approval'`
+  is a Draft-row concern only.
+- Verification: `node --experimental-sqlite --test worker/scripts/content-automation.test.mjs` → **57/57**;
+  the whole `worker/scripts/*.test.mjs` glob → **112/112** (the **93/93** cited in
+  `docs/content-engine/IMPLEMENTATION_STATUS.md` predates this batch); `bash scripts/qa-content-check.sh` →
+  **198 checks / 0 failures**; `npx tsc --noEmit -p worker/tsconfig.json` clean; `bash scripts/deploy-preview.sh`
+  → local 200 / public 200; computed styles and screenshots above, desktop 1440 and mobile 390.
+- **Not verified, stated plainly.** Nothing here is deployed — `wrangler whoami` on the VPS is not
+  authenticated, so the Worker still runs the previous bundle and `scripts/deploy-worker.sh` needs an
+  operator-supplied `CLOUDFLARE_API_TOKEN`. No model has produced output under `2026-12-05.1` yet, so the
+  voice and link rules are proven against fixtures, not against solar-mini. And **0 of the 37 published posts
+  contain a `/properties/` link**, so the "Where to stay" aside has never rendered with real data on
+  staging; the first approved engine draft is what will show it.
+- **A process note worth keeping.** `scripts/mobile-measure.py` initially hardcoded debug port 9333, which a
+  *different* session's headless Chrome already owned — it navigated that browser's tab to this page before
+  the mistake was visible, and the first "mobile" screenshot came back showing an unrelated site. Both probe
+  scripts now take an OS-assigned free port, refuse to attach if anything already answers on it, and assert
+  `location.href` before measuring or screenshotting. A screenshot of the wrong page looks exactly like a
+  screenshot of the right one.
+
 ## 2026-12-05 — The repository had been carrying a copy of the live database since the source import
 
 RN-S4 was the one item on the list that was still bleeding. It is closed on this repository, and the interesting part is how much the finding itself had understated the file.
