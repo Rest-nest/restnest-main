@@ -58,6 +58,11 @@ import {
 } from './auth'
 import { cookieSitePolicy, csrfViolation } from './request-security.mjs'
 import { parseJsonColumns, parseJsonRows } from './row-codec.mjs'
+import {
+  PUBLIC_PROPERTY_PREDICATE,
+  publicPropertyColumnList,
+  publicQueryError,
+} from './public-rows.mjs'
 
 interface RouteContext {
   request: Request
@@ -321,37 +326,63 @@ async function fetchPropertyAmenities(db: ReturnType<typeof createD1Adapter>, pr
   return rows.map((amenity) => ({ amenity_id: amenity.id, amenities: amenity }))
 }
 
+// Relations are attached in one place so the public and admin property routes
+// cannot drift apart: a page that reads `property_images` must find the same
+// shape from whichever endpoint it is allowed to call.
+async function withPropertyRelations(
+  context: RouteContext,
+  rows: Record<string, unknown>[],
+  include: string,
+): Promise<Record<string, unknown>[]> {
+  return Promise.all(rows.map(async (row) => {
+    const property = normalizeProperty(row) as Record<string, unknown>
+    if (include.includes('images')) property.property_images = await fetchPropertyImages(context.db, row.id)
+    if (include.includes('amenities')) property.property_amenities = await fetchPropertyAmenities(context.db, row.id)
+    return property
+  }))
+}
+
 async function listProperties(context: RouteContext): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
   const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
   const include = context.url.searchParams.get('include') || 'images'
   try {
+    // RN-S3: an anonymous caller sees public columns of published, unhidden rows
+    // only. `SELECT *` with no predicate used to ship owner contacts, street
+    // addresses, Draft listings and properties deliberately kept off the site.
     const rows = await context.db.all<Record<string, unknown>>(
-      `SELECT * FROM properties ORDER BY display_order ASC, created_at DESC LIMIT ? OFFSET ?`,
+      `SELECT ${publicPropertyColumnList()} FROM properties
+        WHERE ${PUBLIC_PROPERTY_PREDICATE}
+        ORDER BY display_order ASC, created_at DESC LIMIT ? OFFSET ?`,
       [limit, offset],
     )
-    const normalized = await Promise.all(rows.map(async (row) => {
-      const property = normalizeProperty(row) as Record<string, unknown>
-      if (include.includes('images')) property.property_images = await fetchPropertyImages(context.db, row.id)
-      if (include.includes('amenities')) property.property_amenities = await fetchPropertyAmenities(context.db, row.id)
-      return property
-    }))
+    const normalized = await withPropertyRelations(context, rows, include)
     return jsonMedia(context, { rows: normalized, limit, offset }, 200, headers)
-  } catch (error) {
-    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  } catch {
+    return json(publicQueryError(), 500, headers)
   }
 }
 
 async function getPropertyDetail(context: RouteContext, slug: string): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   if (!slug) return json({ error: 'slug_required' }, 400, headers)
-  const row = await context.db.first<Record<string, unknown>>('SELECT * FROM properties WHERE slug = ? LIMIT 1', [slug])
-  if (!row) return json({ error: 'not_found' }, 404, headers)
-  const property = normalizeProperty(row) as Record<string, unknown>
-  property.property_images = await fetchPropertyImages(context.db, row.id)
-  property.property_amenities = await fetchPropertyAmenities(context.db, row.id)
-  return jsonMedia(context, { row: property }, 200, headers)
+  try {
+    // Same gate as the list, and a Draft or hidden slug answers 404 rather than
+    // 403 — confirming that a private slug exists is itself the answer.
+    const row = await context.db.first<Record<string, unknown>>(
+      `SELECT ${publicPropertyColumnList()} FROM properties
+        WHERE slug = ? AND ${PUBLIC_PROPERTY_PREDICATE} LIMIT 1`,
+      [slug],
+    )
+    if (!row) return json({ error: 'not_found' }, 404, headers)
+    const property = normalizeProperty(row) as Record<string, unknown>
+    property.property_images = await fetchPropertyImages(context.db, row.id)
+    property.property_amenities = await fetchPropertyAmenities(context.db, row.id)
+    return jsonMedia(context, { row: property }, 200, headers)
+  } catch {
+    return json(publicQueryError(), 500, headers)
+  }
 }
 
 function normalizeExperience(row: Record<string, unknown> | null): Record<string, unknown> | null {
@@ -412,8 +443,8 @@ async function listExperiences(context: RouteContext): Promise<Response> {
       return experience
     }))
     return jsonMedia(context, { rows: normalized, limit, offset }, 200, headers)
-  } catch (error) {
-    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  } catch {
+    return json(publicQueryError(), 500, headers)
   }
 }
 
@@ -440,8 +471,8 @@ async function listBlogPosts(context: RouteContext): Promise<Response> {
       [limit, offset],
     )
     return jsonMedia(context, { rows: rows.map((row) => normalizeBlogPost(row)), limit, offset, drafts_included: includeDrafts }, 200, headers)
-  } catch (error) {
-    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  } catch {
+    return json(publicQueryError(), 500, headers)
   }
 }
 
@@ -455,8 +486,8 @@ async function getBlogPostBySlug(context: RouteContext, slug: string): Promise<R
     if (row && !isPublishedPost(row) && !(await isContentAdmin(context))) return json({ error: 'not_found' }, 404, headers)
     if (!row) return json({ error: 'not_found' }, 404, headers)
     return jsonMedia(context, { row: normalizeBlogPost(row) }, 200, headers)
-  } catch (error) {
-    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  } catch {
+    return json(publicQueryError(), 500, headers)
   }
 }
 
@@ -470,18 +501,9 @@ async function listRows(context: RouteContext, table: string): Promise<Response>
       [limit, offset],
     )
     return jsonMedia(context, { rows, limit, offset }, 200, headers)
-  } catch (error) {
-    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  } catch {
+    return json(publicQueryError(), 500, headers)
   }
-}
-
-async function getBySlug(context: RouteContext): Promise<Response> {
-  const headers = corsHeaders(context.request, context.env)
-  const slug = decodeURIComponent(context.url.pathname.replace('/api/properties/', ''))
-  if (!slug) return json({ error: 'slug_required' }, 400, headers)
-  const row = await context.db.first<Record<string, unknown>>('SELECT * FROM properties WHERE slug = ? LIMIT 1', [slug])
-  if (!row) return json({ error: 'not_found' }, 404, headers)
-  return json({ row }, 200, headers)
 }
 
 async function getTenantContent(context: RouteContext): Promise<Response> {
@@ -524,6 +546,32 @@ async function requireAdminUser(context: RouteContext): Promise<Record<string, u
     return json({ error: 'forbidden' }, 403, corsHeaders(context.request, context.env))
   }
   return user
+}
+
+// The admin SPA's property list. `/api/properties` is now the public view —
+// published, unhidden rows, public columns — and the manager needs the rest:
+// drafts and hidden rows so they can be edited, and the owner and street
+// columns so the edit form is not blank. Same relations as the public route
+// (via `withPropertyRelations`), so the SPA code that renders images works
+// unchanged against either endpoint.
+async function handleAdminProperties(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
+  const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
+  const include = context.url.searchParams.get('include') || 'images'
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(
+      `SELECT * FROM properties ORDER BY display_order ASC, created_at DESC LIMIT ? OFFSET ?`,
+      [limit, offset],
+    )
+    const normalized = await withPropertyRelations(context, rows, include)
+    const total = await context.db.first<{ count: number }>('SELECT COUNT(*) AS count FROM properties')
+    return json({ table: 'properties', rows: normalized, total: total?.count ?? 0, limit, offset }, 200, headers)
+  } catch (error) {
+    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  }
 }
 
 async function handleCreateProperty(context: RouteContext): Promise<Response> {
@@ -1284,6 +1332,28 @@ async function handleAdminCounts(context: RouteContext): Promise<Response> {
   } catch (error) {
     return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
+}
+
+// Table inventory, for the migration dashboard only. This route used to answer
+// unauthenticated: 37 row counts plus, for any table that errored, the raw D1
+// message (RN-S2). The counts are not public facts — they disclose how many
+// owners, guests, inquiries and admin roles the staging database holds — and no
+// page consumed them, so the fix is the gate rather than a smaller payload. A
+// failed table now reports `query_failed` with no detail.
+async function handleAdminTables(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const tables: Record<string, number | { error: string }> = {}
+  for (const table of PUBLIC_TABLES) {
+    try {
+      const row = await context.db.first<{ count: number }>(`SELECT COUNT(*) AS count FROM "${table}"`)
+      tables[table] = row?.count ?? 0
+    } catch {
+      tables[table] = { error: 'query_failed' }
+    }
+  }
+  return json({ tables }, 200, headers)
 }
 
 // Admin analytics roll-up. Reads the event tables directly instead of the
@@ -2890,8 +2960,8 @@ async function listSeoSettings(context: RouteContext): Promise<Response> {
       'SELECT * FROM seo_settings ORDER BY created_at DESC',
     )
     return jsonMedia(context, { rows: rows.map(normalizeSeoSetting) }, 200, headers)
-  } catch (error) {
-    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+  } catch {
+    return json(publicQueryError(), 500, headers)
   }
 }
 
@@ -3112,18 +3182,7 @@ export default {
       if (url.pathname === '/guest/request-code' && request.method === 'POST') return await handleGuestRequestCode(context)
       if (url.pathname === '/guest/verify' && request.method === 'POST') return await handleGuestVerify(context)
 
-      if (url.pathname === '/api/tables' && request.method === 'GET') {
-        const tables: Record<string, number | { error: string }> = {}
-        for (const table of PUBLIC_TABLES) {
-          try {
-            const row = await db.first<{ count: number }>(`SELECT COUNT(*) AS count FROM "${table}"`)
-            tables[table] = row?.count ?? 0
-          } catch (error) {
-            tables[table] = { error: error instanceof Error ? error.message : 'query failed' }
-          }
-        }
-        return json({ tables }, 200, headers)
-      }
+      if (url.pathname === '/api/tables' && request.method === 'GET') return await handleAdminTables(context)
 
       if (url.pathname === '/api/properties' && request.method === 'GET') return await listProperties(context)
       if (url.pathname.startsWith('/api/properties/') && url.pathname.endsWith('/access') && request.method === 'POST') {
@@ -3135,6 +3194,7 @@ export default {
         return await getPropertyDetail(context, slug)
       }
 
+      if (url.pathname === '/admin/properties' && request.method === 'GET') return await handleAdminProperties(context)
       if (url.pathname === '/admin/properties' && request.method === 'POST') return await handleCreateProperty(context)
       if (url.pathname.startsWith('/admin/properties/') && url.pathname.endsWith('/password') && request.method === 'POST') {
         const id = decodeURIComponent(url.pathname.replace('/admin/properties/', '').replace(/\/password$/, ''))
@@ -3237,7 +3297,10 @@ export default {
 
       return json({ error: 'not_found' }, 404, headers)
     } catch (error) {
-      return json({ error: 'internal_error', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+      // RN-S2: this catch-all wraps every public route, so the thrown text is
+      // the most reachable D1/JS internals an anonymous caller can get. The code
+      // stays for the operator's own logs.
+      return json({ error: 'internal_error' }, 500, headers)
     }
   },
 }

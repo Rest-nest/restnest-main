@@ -14,6 +14,12 @@
 # Why a sim and not the deployed Worker: the queue's write side (claim, complete,
 # fail) needs HUDS_RUNNER_TOKEN, and these assertions need rows the staging
 # database does not have. Production is never contacted by this script.
+#
+# The last sections are not content automation: they hold the RN-S2/RN-S3 probes
+# (public property columns, Draft/hidden rows, table counts, /admin/properties),
+# which belong here because they need a seeded Draft with owner data and both an
+# admin and a plain session — and because the sim is a copy of the real staging
+# rows, so they also re-check the leak against production-shaped data.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../worker" || exit 1
 
@@ -592,6 +598,75 @@ check 'a zero weekly target queues nothing' 0 "$(printf '%s' "$BODY" | pick 'd["
 check 'and says why'          'weekly target met' "$(printf '%s' "$BODY" | pick 'd["skipped"]')"
 req PUT /admin/content/settings '{"generation_enabled":false,"weekly_target":3}'
 
+echo "==> the public property view ships neither private columns nor private rows"
+# RN-S3, probed against the running Worker rather than against the module. Note
+# what the sim's `properties` table actually holds: nothing but the rows this
+# script seeds (checked: `SELECT count(*) FROM properties` is 0 in the local D1
+# before the seed above). So every shape below is one the run created, and the
+# assertions are about the handler, not about production data. `?limit=100` is
+# still used because the default limit is 20 — the same setting that let a manual
+# spot check on staging read as clean while 42 rows were reachable.
+d1 "INSERT INTO properties (id, created_at, updated_at, title, slug, status, hidden, display_order,
+     owner_name, owner_email, owner_phone, owner_documents, street_address, postal_code, maps_link, pid, license_number)
+   VALUES ('qa-prop-draft','2026-12-05T00:00:00.000Z','2026-12-05T00:00:00.000Z','qa Draft Lease','qa-draft-lease','Draft',0,9,
+     'qa Owner','qa-owner@example.test','2505550100','[{\"kind\":\"contract\"}]','7190 Brent Rd','V1V1A1',
+     'https://maps.example/qaiterated','PID-9','STDR-1234');"
+# A *public* row with the same private columns filled in. Without it the eight
+# "no <column> in the payload" probes would pass for the wrong reason: the only
+# row carrying that data would be excluded by the row predicate, and a broken
+# column allowlist would go unnoticed.
+d1 "INSERT INTO properties (id, created_at, updated_at, title, slug, status, hidden, display_order,
+     owner_name, owner_email, owner_phone, owner_documents, street_address, postal_code, maps_link, pid, license_number)
+   VALUES ('qa-prop-pii','2026-12-05T00:00:00.000Z','2026-12-05T00:00:00.000Z','qa Pii Estate','qa-pii-estate','Published',0,8,
+     'qa Owner','qa-owner@example.test','2505550100','[{\"kind\":\"contract\"}]','7190 Brent Rd','V1V1A1',
+     'https://maps.example/qaiterated','PID-9','STDR-5678');"
+check 'the draft row exists in d1'         1 "$(scalar "SELECT count(*) FROM properties WHERE slug='qa-draft-lease'")"
+check 'the pii row exists in d1'           1 "$(scalar "SELECT count(*) FROM properties WHERE slug='qa-pii-estate' AND status='Published' AND hidden=0")"
+
+anon GET '/api/properties?limit=100' ''
+check 'the public list answers'          200 "$CODE"
+check 'only published rows ship'           0 "$(printf '%s' "$BODY" | pick "sum(1 for r in d['rows'] if r['status'] != 'Published')")"
+check 'no row ships as hidden'             0 "$(printf '%s' "$BODY" | pick "sum(1 for r in d['rows'] if r['hidden'])")"
+check 'four qa rows are public'            4 "$(printf '%s' "$BODY" | pick "sum(1 for r in d['rows'] if r['slug'].startswith('qa-'))")"
+check 'the pii row does reach the list'    1 "$(printf '%s' "$BODY" | pick "sum(1 for r in d['rows'] if r['slug']=='qa-pii-estate')")"
+check 'no draft reaches the list'          0 "$(printf '%s' "$BODY" | pick "sum(1 for r in d['rows'] if r['slug']=='qa-draft-lease')")"
+check 'no hidden row reaches the list'     0 "$(printf '%s' "$BODY" | pick "sum(1 for r in d['rows'] if r['slug']=='qa-hidden-villa')")"
+for column in owner_name owner_email owner_phone owner_documents street_address postal_code maps_link pid; do
+  check "no $column in the payload"        0 "$(printf '%s' "$BODY" | pick "sum(1 for r in d['rows'] if '$column' in r)")"
+done
+check 'images still ship'               True "$(printf '%s' "$BODY" | pick "all('property_images' in r for r in d['rows'])")"
+check 'sort keys still ship'            True "$(printf '%s' "$BODY" | pick "all('display_order' in r and 'created_at' in r for r in d['rows'])")"
+check 'the licence column still ships'  True "$(printf '%s' "$BODY" | pick "all('license_number' in r for r in d['rows'])")"
+check 'a private slug still ships'      True "$(printf '%s' "$BODY" | pick "all('is_password_protected' in r for r in d['rows'])")"
+
+anon GET '/api/properties/qa-lakeside-loft' ''
+check 'a public detail still resolves'   200 "$CODE"
+check 'the detail ships no address'     True "$(printf '%s' "$BODY" | pick "'street_address' not in d['row'] and 'owner_email' not in d['row']")"
+check 'the detail keeps its images'     True "$(printf '%s' "$BODY" | pick "isinstance(d['row']['property_images'], list)")"
+anon GET '/api/properties/qa-hidden-villa' ''
+check 'a hidden slug answers 404'        404 "$CODE"
+anon GET '/api/properties/qa-draft-lease' ''
+check 'a draft slug answers 404'         404 "$CODE"
+
+echo "==> table counts need an admin session and say nothing raw"
+anon GET /api/tables ''
+check 'anonymous gets no counts'         401 "$CODE"
+req GET /api/tables ''
+check 'the admin list answers'           200 "$CODE"
+check 'properties is counted'           True "$(printf '%s' "$BODY" | pick "isinstance(d['tables'].get('properties'), int)")"
+check 'no d1 text in the body'             0 "$(printf '%s' "$BODY" | pick "sum(1 for v in d['tables'].values() if isinstance(v, dict) and 'message' in v)")"
+
+req GET '/admin/properties?limit=100' ''
+check 'the admin view answers'           200 "$CODE"
+check 'the manager sees the draft'       True "$(printf '%s' "$BODY" | pick "any(r['slug']=='qa-draft-lease' for r in d['rows'])")"
+check 'and the hidden villa'             True "$(printf '%s' "$BODY" | pick "any(r['slug']=='qa-hidden-villa' for r in d['rows'])")"
+check 'owner fields are present for staff' True "$(printf '%s' "$BODY" | pick "any(r.get('owner_email')=='qa-owner@example.test' for r in d['rows'])")"
+check 'the street is there for staff'    True "$(printf '%s' "$BODY" | pick "any(r.get('street_address')=='7190 Brent Rd' for r in d['rows'])")"
+check 'images come back the same way'    True "$(printf '%s' "$BODY" | pick "all('property_images' in r for r in d['rows'])")"
+check 'a total is reported for paging'   True "$(printf '%s' "$BODY" | pick "isinstance(d.get('total'), int) and d['total'] >= 5")"
+anon GET '/admin/properties?limit=100' ''
+check 'anonymous gets no admin view'     401 "$CODE"
+
 echo "==> content tables stay off the generic row surface"
 for table in content_articles content_topics content_generation_jobs content_automation_settings content_reviews; do
   check "GET /admin/rows/$table" table_not_allowed \
@@ -611,6 +686,8 @@ req POST /auth/login "{\"email\":\"$USER\",\"password\":\"$PASS\"}"
 check 'plain user has no topics'          403 "$(code GET /admin/content/topics '')"
 check 'nor settings'                      403 "$(code GET /admin/content/settings '')"
 check 'nor a transition'                  403 "$(code POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"approve"}')"
+check 'nor the table counts'              403 "$(code GET /api/tables '')"
+check 'nor the admin property view'       403 "$(code GET '/admin/properties?limit=1' '')"
 
 echo "==> cleanup"
 rm -f "$JAR"

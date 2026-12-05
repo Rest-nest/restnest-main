@@ -318,7 +318,12 @@ export function deleteAdminRow(table: string, id: string) {
 
 
 export function fetchAdminProperties() {
-  return fetchAllPages<any>('/api/properties?include=images');
+  // /admin/properties, not /api/properties. The public route now filters to
+  // published, unhidden rows and public columns (RN-S3), which would have
+  // silently emptied the Properties manager of every draft and hidden listing
+  // and left the owner/street fields blank. Same { rows } paging contract and
+  // the same property_images relation, so only this URL changes.
+  return fetchAllPages<any>('/admin/properties?include=images');
 }
 
 export function fetchAdminExperiences() {

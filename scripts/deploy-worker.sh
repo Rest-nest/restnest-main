@@ -211,7 +211,11 @@ BLOG_FEED=$(curl -s -m 20 "$BASE/api/blog-posts?limit=100" || true)
 # "no Draft rows" is also satisfied by an empty feed, a 404 page or a JSON error, so
 # the row count is asserted before the status rule. Staging holds 37 published posts;
 # anything under 10 is treated as the feed having stopped working, not as clean.
-FEED_ROWS=$(printf '%s' "$BLOG_FEED" | grep -o '"slug":' | wc -l | tr -d ' ')
+# The `{ grep … || true; }` group is load-bearing: this script runs under
+# `set -euo pipefail`, so a payload with no rows makes grep exit 1, pipefail
+# promotes that to a failed command substitution, and `set -e` kills the suite
+# between sections. Observed rehearsing against a sim whose blog_posts is empty.
+FEED_ROWS=$(printf '%s' "$BLOG_FEED" | { grep -o '"slug":' || true; } | wc -l | tr -d ' ')
 if [[ "$FEED_ROWS" -lt 10 ]]; then
   echo "  [FAIL] the anonymous feed carried only $FEED_ROWS row(s) — nothing to assert about drafts"
   FAILED=$((FAILED + 1))
@@ -221,6 +225,41 @@ elif printf '%s' "$BLOG_FEED" | grep -qiE '"status": ?"[Dd]raft"'; then
   echo '  [FAIL] a Draft-status post is visible anonymously'; FAILED=$((FAILED + 1))
 else
   printf '  [ok  ] %s rows, no Draft status, drafts_included:false\n' "$FEED_ROWS"
+fi
+
+# RN-S2 / RN-S3: the two live API exposures this repo closed in code on
+# 2026-12-05. Same reasoning as RN-S28 — these have to be asserted on the body,
+# because a 200 with the old shape is exactly what a stale bundle returns.
+echo "==> public property view is the restricted one (RN-S3)"
+PROP_VIEW=$(curl -s -m 20 "$BASE/api/properties?limit=100" || true)
+# Staging holds 42 properties, 33 of them publishable; under 10 means the route
+# broke rather than tightened.
+PROP_ROWS=$(printf '%s' "$PROP_VIEW" | { grep -o '"slug":' || true; } | wc -l | tr -d ' ')
+if [[ "$PROP_ROWS" -lt 10 ]]; then
+  echo "  [FAIL] the anonymous list carried only $PROP_ROWS row(s) — nothing to assert about columns"
+  FAILED=$((FAILED + 1))
+elif printf '%s' "$PROP_VIEW" | grep -qE '"(owner_name|owner_email|owner_phone|owner_documents|street_address|postal_code|maps_link|pid)":'; then
+  echo '  [FAIL] a staff-only property column is in the anonymous payload'; FAILED=$((FAILED + 1))
+elif printf '%s' "$PROP_VIEW" | grep -qiE '"status": ?"[Dd]raft"'; then
+  echo '  [FAIL] a Draft property is in the anonymous list'; FAILED=$((FAILED + 1))
+else
+  printf '  [ok  ] %s rows, no staff-only column, no Draft status\n' "$PROP_ROWS"
+fi
+probe 'admin property view without session' 401 "$BASE/admin/properties"
+# The allowlist must not have eaten a column the public site reads.
+probe_body 'public list keeps license_number' 'license_number' "$BASE/api/properties?limit=1"
+probe_body 'public list keeps updated_at'     'updated_at'     "$BASE/api/properties?limit=1"
+
+echo "==> table counts need a session (RN-S2)"
+probe 'table counts without session'      401 "$BASE/api/tables"
+# There is no credential in this script, so the count payload itself cannot be
+# read here; what can be proved anonymously is that the 401 body carries no
+# database internals and no counts.
+TABLES_BODY=$(curl -s -m 20 "$BASE/api/tables" || true)
+if printf '%s' "$TABLES_BODY" | grep -qiE 'no such|D1_ERROR|SQLITE|"count"|owners'; then
+  echo '  [FAIL] the anonymous /api/tables body still carries data or internals'; FAILED=$((FAILED + 1))
+else
+  echo '  [ok  ] anonymous /api/tables says only that a session is required'
 fi
 
 echo

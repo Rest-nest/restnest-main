@@ -26,8 +26,8 @@ Two structural facts drive most of what follows.
 | ID | Severity | Area | Summary | → PROD |
 |---|---|---|---|---|
 | RN-S1 | High | CSRF | Mutating routes accept cross-site, preflight-free requests; no Origin or token check. `POST /admin/users` can mint a `super_admin`. | yes |
-| RN-S2 | High | Data exposure | Unauthenticated `/api/tables` returns 37 row counts plus raw D1 error text. | yes |
-| RN-S3 | High | Data exposure | Public property API returns Draft and `hidden` rows and carries owner-PII columns; filtering exists only in the Next client. | yes |
+| RN-S2 | High | Data exposure | Unauthenticated `/api/tables` returns 37 row counts plus raw D1 error text. Closed in code 2026-12-05 (`handleAdminTables` + `publicQueryError()`); not deployed. | yes |
+| RN-S3 | High | Data exposure | Public property API returns Draft and `hidden` rows and carries owner-PII columns; filtering exists only in the Next client. Closed in code 2026-12-05 (`public-rows.mjs` allowlist + predicate, new `GET /admin/properties`); not deployed. | yes |
 | RN-S4 | High | Secrets / PII | A 12 MB local D1 snapshot with users, a password hash, session token hashes and guest/owner data is committed to git and present on `origin/main`. | yes |
 | RN-S21 | High (latent) | Secrets in client | `VITE_REVALIDATE_SECRET` is a privileged shared secret read in browser code. Unset in this build, so inert; any build that sets it publishes a cache-flush credential. | yes |
 | RN-S28 | High | Data exposure | `/api/blog-posts` had no status predicate, so automation **Draft** posts were public (list and by-slug) on both origins. Found 2026-12-04 while porting the content engine; closed and live on staging the same day. | yes |
@@ -149,6 +149,8 @@ admin_user_roles = 2    property_access_passwords = 0    subscribers = 1 …
 
 Two separate leaks: the counts publish the business's operational footprint, and the *membership* of the list maps the schema — an attacker learns `user_credentials` is unreachable while `admin_user_roles` and `property_access_passwords` exist and are named. `SECURITY_AND_PRIVACY.md` §5 forbids exposing admin-only records through public APIs. Recommendation: gate `/api/tables` with `requireAdminUser` (it exists for migration reconciliation, not the site) and drop the error-string passthrough.
 
+**Closed in code 2026-12-05, pending deploy.** The route now delegates to `handleAdminTables()` (`worker/src/index.ts`), which calls `requireAdminUser` before the first query and reports a failing table as `{ error: 'query_failed' }`. Confirmed by `grep` that nothing requests this path outside docs, so the gate costs no page anything. The error-text half was wider than `/api/tables`: `listProperties`, `getPropertyDetail`, `listExperiences`, `listBlogPosts`, `getBlogPostBySlug`, `listRows`, `listSeoSettings` and the router's catch-all each interpolated `error.message`. All eight now answer through `publicQueryError()`; the admin-gated handlers keep their detail, which is what let the `contentError()` bug in §13 be found in one request. `RN-S9` (throttling) stays open — an authenticated admin can still hammer 37 `COUNT(*)` queries.
+
 ### RN-S3 — properties (High, → PROD)
 
 `listProperties` (`:302`) and `getPropertyDetail` (`:324`) are `SELECT *` with no `status`/`hidden` predicate. Verified against the deployed Worker:
@@ -161,6 +163,10 @@ Two separate leaks: the counts publish the business's operational footprint, and
 | Rows currently carrying an `owner_email` / `owner_phone` value | 0 |
 
 So no owner PII is exposed *today*, because staging has those columns empty — but the response shape carries them and will publish them the moment the admin form is filled. Meanwhile drafts and hidden listings are readable right now. The Next layer filters correctly (`restnest-nextjs/src/lib/restnest-api.ts:61` — `status === 'Published' && !row.hidden`, with equivalents at `:86,103,115,132,144`), which is precisely the pattern §2 of the spec warns about: presentation filtering standing in for server-side authorization. Recommendation: push the predicate into SQL on public routes and return an explicit column list instead of `*`.
+
+**Closed in code 2026-12-05, pending deploy.** `worker/src/public-rows.mjs` is now the single place the public property contract lives: `PUBLIC_PROPERTY_COLUMNS` (31), `ADMIN_ONLY_PROPERTY_COLUMNS` (8), and `PUBLIC_PROPERTY_PREDICATE` (`status = 'Published' AND (hidden IS NULL OR hidden = 0)`). 31 + 8 = the 39 columns of `migrations/0001_initial.sql`, and `worker/scripts/public-rows.test.mjs` asserts that the two lists are disjoint and together exhaust the DDL, so a column added by a future migration cannot be published by accident — it has to be classified. Both `listProperties` and `getPropertyDetail` select that list under that predicate, so a Draft or hidden slug is a 404 rather than a 200 or a 403. Two columns the finding named are **still public on purpose**: `license_number` (rendered on the property page for short-term-rental verification) and `hostaway_listing_id` (required by the checkout quote route) — the register's "currently empty" note on `license_number` was about PII, and this one is a published registration number, not a private identifier. Grep over `restnest-nextjs/src` shows 0 references for each of the 8 dropped columns, and `created_at`/`updated_at` were kept because the list sorts by the former and `app/sitemap.ts:109` uses the latter.
+
+The Properties manager legitimately needs drafts, hidden rows and the owner columns, which is why the fix adds `GET /admin/properties` (admin session, `SELECT *`, same `withPropertyRelations()` image shape) and repoints `fetchAdminProperties()` at it — narrowing the public route without moving data out of reach of the people who own it. Verification: the 38 new probes in `scripts/qa-content-check.sh` pass against the patched Worker on the local sim, and the same probe expressions run against the *deployed* Worker today still fail on all twelve counts (2 Draft, 7 hidden, 42/42 rows carrying each of the 8 private keys) — so the probes discriminate, and the fix is not yet live.
 
 ### RN-S5 — media (Medium-High, → PROD)
 
@@ -362,7 +368,7 @@ This was a real authorization defect, not tidiness: privileged content endpoints
 
 1. **RN-S1** — `SameSite=Lax` plus an `Origin` check on mutating routes. Smallest diff, closes an admin-takeover path.
 2. **RN-S4** — untrack `worker/.wrangler`, purge history, invalidate the sessions and password in that snapshot, correct the two `KNOWN_ISSUES.md` claims it falsifies. **Untracked, purged and force-pushed 2026-12-05; the two claims are corrected. Left: the revocation run against staging, and a GitHub removal request, because the old commit is still fetchable by SHA.**
-3. **RN-S2 / RN-S3** — server-side predicates and explicit column lists for public routes; admin-gate `/api/tables`.
+3. **RN-S2 / RN-S3** — server-side predicates and explicit column lists for public routes; admin-gate `/api/tables`. **Both closed in code 2026-12-05 (`public-rows.mjs`, `handleAdminTables`, `GET /admin/properties`) with 14 unit assertions and 38 sim probes; neither is live until `scripts/deploy-worker.sh` runs.**
 4. **RN-S21** — move revalidation out of `VITE_*` before it is ever enabled.
 5. **RN-S14** — `.gitignore` fix, then secret and state scanning in CI so §3 of the spec is enforced rather than asserted.
 6. **RN-S22 / RN-S23 / RN-S24** — dotfile deny + real headers in nginx, firewall origin ports to Cloudflare, `server_tokens off`.
@@ -384,7 +390,7 @@ Items 1-5 are the ones I would not carry into a production cutover.
 | OTP expiry, retry and rate-limit behavior tested | **verified in code, not exercised live** | `guest.ts:2,17-33`; `index.ts:737-738,785,792-801` |
 | Secrets scan clean; no `.env` or key tracked | **NOT met** | RN-S4 (committed sqlite with hash + session tokens), RN-S14, RN-S21 |
 | Secure cookie and CORS configuration verified per environment | **NOT met** | RN-S1, RN-S6, RN-S13, §3 matrix |
-| Public API tested for draft/admin-data leakage | **NOT met** | RN-S2, RN-S3 — Draft and `hidden=true` rows returned live |
+| Public API tested for draft/admin-data leakage | **met in code, not live** | RN-S2/RN-S3 closed 2026-12-05: `worker/scripts/public-rows.test.mjs` (14) and 38 sim probes in `scripts/qa-content-check.sh`. The deployed Worker still answers the old way until it is published, and the same probes fail against it today. |
 | Analytics payload reviewed for personal identifiers | **not reviewed** | out of scope this pass; the client-controlled limit keys are noted (RN-S17) |
 | Backup/restore and rollback runbook verified | met previously | `docs/database/D1_ROLLBACK_TEST.md` — RN-S4's snapshot *was* also sitting in git until 2026-12-05; the rollback bundle for that rewrite is itself a copy of it and is listed for deletion |
 | Findings and residual risks recorded in `KNOWN_ISSUES.md` | **now recorded** | this document plus the entries added to `KNOWN_ISSUES.md` alongside it |
@@ -457,7 +463,7 @@ Two things the review recommended showed up as real constraints while building i
 - **§3's single router-level choke point is what made a new read route cheap.** No handler had to think about writes, and the evidence is the other direction: `POST /admin/analytics/overview` returns **403** from `csrfViolation()` rather than 404 from routing, which proves the gate still runs before route matching for an unauthenticated-looking path as well as the documented admin ones.
 - **§1's "the boundary is the Worker" also governs what a metric may be.** The tracker's `page_views` INSERT omits `duration_seconds` and `ip_address` and binds `city` to a literal `NULL` (`worker/src/index.ts:1866`), so the payload lists those under `meta.unavailable` instead of approximating them, and `thirdParty.metrics` stays empty with a note because no provider credential exists. A panel that shows a derived guess would be indistinguishable from one that shows measured data.
 
-The residual exposure is within an admin's existing remit: an admin can now read ranked referrer hosts and country-level visitor counts, which is strictly less than what unauthenticated `/api/tables` and `/api/properties` leak until RN-S2/RN-S3 close. Verification is again local-simulation only — `scripts/qa-analytics-check.sh`, 49 probes, disposable identities, all rows deleted — and the live Worker still returns 404 for the route, with `scripts/deploy-worker.sh` asserting 401-instead-of-404 as the marker that it shipped. See `CHANGELOG.md` 2026-12-04.
+The residual exposure is within an admin's existing remit: an admin can now read ranked referrer hosts and country-level visitor counts, which is strictly less than what unauthenticated `/api/tables` and `/api/properties` leaked before RN-S2/RN-S3 closed in code on 2026-12-05 — on the deployed Worker those two routes are still open until it is published. Verification is again local-simulation only — `scripts/qa-analytics-check.sh`, 49 probes, disposable identities, all rows deleted — and the live Worker still returns 404 for the route, with `scripts/deploy-worker.sh` asserting 401-instead-of-404 as the marker that it shipped. See `CHANGELOG.md` 2026-12-04.
 
 ### RN-S28 + RN-S29 (+ RN-S30) — the content automation moved onto the Worker, 2026-12-04, live on staging
 

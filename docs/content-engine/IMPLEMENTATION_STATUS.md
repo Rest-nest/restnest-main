@@ -10,10 +10,10 @@
 > `CHANGELOG.md` 2026-12-04, `KNOWN_ISSUES.md` §AI content and `docs/security/SECURITY_REVIEW_2026-12.md` §13.
 >
 > The verification figures below are superseded too: `npm test` for the engine is now
-> `node --experimental-sqlite --test worker/scripts/*.test.mjs` → **112/112** (see the 2026-12-05 note below), plus
+> `node --experimental-sqlite --test worker/scripts/*.test.mjs` → **126/126** (see the 2026-12-05 note below; 57 of them are the engine's own, the rest are `public-rows.test.mjs` and the other suites), plus
 > `node --test scripts/content-runner/runner-core.test.mjs` → **23/23** and
 > `sudo bash scripts/content-runner/dry-run-installer.sh` → **40 checks** on the installer itself, and
-> `scripts/qa-content-check.sh` → **198 probes / 0 failures** against a copy of the local simulation.
+> `scripts/qa-content-check.sh` → **238 probes / 0 failures** against a copy of the local simulation.
 > The runner's model call has since been exercised against a live `hermes proxy` end to end (one draft:
 > 295 words, 763 tokens, cost 0, accepted by `parseDraft`/`validateDraft`); see `CHANGELOG.md`
 > 2026-12-04 and `docs/security/SECURITY_REVIEW_2026-12.md` §13 for what that run did and did not cover.
@@ -32,8 +32,12 @@
 > `worker/migrations/0009_content_job_requeue.sql` scopes it to `('queued','running')` — and that file
 > is now applied on staging, which is what makes an already-drafted topic queueable again.
 > `generation_enabled` stays off and `approved_source_domains` empty between runs; the driver sets both and
-> restores them. Worker suite: **112/112** (57 of them in `content-automation.test.mjs`) and
-> `scripts/qa-content-check.sh` **198 probes / 0 failures** as of 2026-12-05.
+> restores them. Worker suite: **126/126** (57 of them in `content-automation.test.mjs`, 14 in
+> `public-rows.test.mjs`) and `scripts/qa-content-check.sh` **238 probes / 0 failures** as of 2026-12-05.
+> **The RN-S2/RN-S3 batch — the public property column allowlist and the admin gate on `/api/tables` — is
+> in code and in `CHANGELOG.md` on the same date, and is also not deployed.** It touches `worker/src/index.ts`
+> in the same file as the engine routes, so one Worker deploy carries both, and it requires the admin SPA
+> rebuild that repoints `fetchAdminProperties()` to `/admin/properties`.
 > **The 2026-12-05 reading-experience batch is in `CHANGELOG.md` and is not deployed.** Article bodies stay
 > Markdown in `content_articles.body` and become HTML only at the write seam; covers come from owned R2
 > property photography because `hermes proxy` refuses `/v1/images/generations`; `validateDraft` gained

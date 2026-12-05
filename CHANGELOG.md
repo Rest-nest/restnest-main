@@ -1,5 +1,107 @@
 # Changelog
 
+## 2026-12-05 — RN-S2 and RN-S3 closed in code: the public property API was `SELECT *`
+
+The two findings the register called the most urgent live exposures are now fixed
+server-side. Neither is deployed yet — this Worker bundle needs the operator's
+Cloudflare token — and the negative control below is the proof that the new
+assertions are about the deployed behaviour and not about the code I wrote.
+
+- **What was actually being served, measured before the change.** An anonymous
+  `GET /api/properties?limit=100` on the deployed Worker returned **42 rows: 40
+  `Published`, 2 `Draft`, and 7 with `hidden=true`** (33 rows survive the new
+  predicate). Every row carried 40 keys including `owner_name`, `owner_email`,
+  `owner_phone`, `owner_documents`, `street_address`, `postal_code`, `maps_link`
+  and `pid`. Only one row had a door address in it today — `catbird-house`,
+  "7190 Brent Rd" — and `maps_link` was populated on 21 rows, `license_number` on
+  16, `hostaway_listing_id` on 20. A draft also resolved by slug with a 200.
+- **A spot check could easily have missed this, and did.** The default `limit` is
+  20 and the first 20 rows in `display_order` happen to be public, so reading the
+  endpoint casually returns a clean-looking page. Worth writing down, because "I
+  looked at it and there were no drafts" is not evidence about a paginated route.
+- **The contract moved out of the handler into `worker/src/public-rows.mjs`:** a
+  31-column allowlist, an 8-column staff-only list, and
+  `status = 'Published' AND (hidden IS NULL OR hidden = 0)`. 31 + 8 = 39 = every
+  column in `migrations/0001_initial.sql`, and a test asserts the two lists are
+  disjoint *and* exhaustive against the DDL text — so a column added by a future
+  migration is invisible to anonymous callers until someone classifies it. The
+  NULL branch in `hidden IS NULL OR hidden = 0` is not decoration: the import left
+  NULLs, and `NULL = 0` is NULL, which would have emptied the route.
+- **`license_number` and `hostaway_listing_id` stay public, on purpose.** The
+  finding names `license_number` in its column list, and the temptation was to
+  drop the whole `owner_*`/address/registration cluster. It is not one decision: a
+  short-term-rental licence number is a registration the property page *shows* so
+  a guest can verify it (`properties/[slug]/page.tsx:561`), and
+  `hostaway_listing_id` is required to build the checkout quote
+  (`checkout-quote/route.ts:54,71`). Dropping either buys privacy nobody asked for
+  and costs a working page. `created_at`/`updated_at` stayed for the same reason —
+  the list sorts on one, `app/sitemap.ts:109` puts the other in `lastModified`.
+- **Before dropping a column, count who reads it.** Grep over
+  `restnest-nextjs/src` for all eight: 0 references each. That is what makes the
+  allowlist a hardening change rather than a breaking one, and it is the first
+  question the module header answers.
+- **The admin panel needed the columns back, not a bypass.** The Properties
+  manager, bookings form, SEO manager and dashboard all read properties through
+  `fetchAdminProperties()`, and narrowing the public route would have silently
+  emptied it of every draft and hidden listing and blanked the owner/street
+  fields. So this ships `GET /admin/properties` — `requireAdminUser` first, then
+  `SELECT *`, every row — with the relation attachment extracted into
+  `withPropertyRelations()` so the two endpoints cannot drift into different
+  shapes for `property_images`. One-line client change. **Order matters on
+  deploy: Worker first, then rebuild the SPA.** A new SPA against an old Worker
+  gets 404s; an old SPA against a new Worker gets a short list. Deploying the SPA
+  first is the worse of the two.
+- **`/api/tables` is a gate, not a payload tweak.** `handleAdminTables()` runs
+  `requireAdminUser` before the first query and reports a failing table as
+  `query_failed` instead of embedding D1's text. It could be gated rather than
+  narrowed because nothing calls it: grep finds the path in docs and the README
+  only. The counts themselves were the leak (117 owners, 404 guests, 104
+  inquiries, and the *membership* of the list telling a stranger that
+  `admin_user_roles` and `property_access_passwords` exist).
+- **Same class, seven more doors.** Every public handler interpolated
+  `error.message` — `listProperties`, `getPropertyDetail`, `listExperiences`,
+  `listBlogPosts`, `getBlogPostBySlug`, `listRows`, `listSeoSettings`, and the
+  router's own catch-all. All now answer `publicQueryError()`. Admin handlers keep
+  their detail on purpose: that passthrough is what made the
+  `content_generation_jobs` index bug in §13 of the review findable in one request,
+  and stripping it everywhere is a separate, uniform decision.
+- **Deleted: `getBySlug()`,** a second unguarded `SELECT * FROM properties
+  WHERE slug = ?` helper no route pointed at. Dead code that re-leaks the exact
+  data the section above closes is not dead, it is a live wire in a drawer. A test
+  now fails if it comes back.
+- **Verification.** `worker/scripts/public-rows.test.mjs` — 14 assertions,
+  including the predicate executed by SQLite against fixtures for Published /
+  hidden / NULL-hidden / Draft / lowercase-`published` / blank / NULL status, and
+  static guards on the handler text. Worker suite **126/126** (was 112), `tsc
+  --noEmit -p worker/tsconfig.json` clean. `scripts/qa-content-check.sh` — **238
+  probes, 0 failures** (was 198): it seeds a Draft *and* a Published row with all
+  eight private columns populated, because a probe that only excludes a row by
+  status would pass even with a broken column list. The sim's own `properties`
+  table is empty (`SELECT count(*)` → 0 in `worker/.wrangler/state`), which is
+  stated in the script rather than assumed — these probes assert the handler's
+  shape, not production data.
+- **The part that says the fix is real.** The same probe expressions run against
+  the **deployed** Worker today fail on all twelve counts (2 Draft, 7 hidden,
+  42/42 rows carrying each private key), and `SKIP_DEPLOY=1 bash
+  scripts/deploy-worker.sh` against staging prints 4 FAILs for exactly that
+  reason: a staff column in the payload, `/admin/properties` 404, `/api/tables`
+  200 with counts. Against the patched sim the same section prints 6 ok. Those
+  four flipping to green is the marker that the bundle shipped.
+- **Two bugs found by rehearsing, both pre-existing.** `deploy-worker.sh` runs
+  under `set -euo pipefail`, and its `grep -o … | wc -l` row-count guards abort
+  the whole suite between sections when the payload has no rows — the RN-S28
+  section died on an empty sim instead of reporting it. Wrapped in
+  `{ grep … || true; }`. And `worker/README.md` still described `/api/tables` as
+  public, with "Mutation routes are intentionally absent" above sixty routes.
+- **Not verified, stated plainly.** Nothing here is live: the deployed Worker is
+  unchanged, so staging still leaks until `scripts/deploy-worker.sh` runs with the
+  operator's token. The Properties manager's rendered behaviour against
+  `/admin/properties` has not been exercised in a browser — that needs the deploy
+  plus the user's own admin login. The Next preview on `:8443` was not rebuilt,
+  because its `RESTNEST_API_ORIGIN` points at the deployed Worker; the
+  public-site safety argument is the 0-reference grep plus the redundant
+  client-side filter at `restnest-api.ts:61`, not a rendered page.
+
 ## 2026-12-05 — Four content-quality asks, and the article typography had never been applied at all
 
 The request was about the reading experience: generated images on posts, well-formatted text, prose that
