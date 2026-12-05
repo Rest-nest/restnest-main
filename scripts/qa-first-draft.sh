@@ -19,10 +19,11 @@
 #   bash scripts/qa-first-draft.sh                          # staging D1 + deployed Worker
 #   CLOUDFLARE_API_TOKEN=… bash scripts/qa-first-draft.sh   # skip the prompt
 #   TARGET=sim bash scripts/qa-first-draft.sh               # local sim, this script is the runner
+#   DEPLOY=1 bash scripts/qa-first-draft.sh                 # push the Worker first, then run
 #   DRY_RUN=1 bash scripts/qa-first-draft.sh                # print the plan, change nothing
 #
 # Knobs: WAIT_SECONDS (420) POLL_SECONDS (10) WORD_COUNT (320) APPROVED_DOMAIN
-# (gov.bc.ca) SCRUB (0) KEEP_SETTINGS (0) KEEP_QA_USER (0) QA_BASE STAGING_D1.
+# (gov.bc.ca) SCRUB (0) KEEP_SETTINGS (0) KEEP_QA_USER (0) DEPLOY (0) QA_BASE STAGING_D1.
 #
 # Why TARGET=sim exists: the staging run costs a model call and leaves a draft in
 # the review queue. The sim walks the same routes against a throwaway copy of the
@@ -299,6 +300,18 @@ if [[ "$TARGET" == staging && "$DRY_RUN" != 1 && -z "${CLOUDFLARE_API_TOKEN:-}" 
   fi
 fi
 
+if [[ "${DEPLOY:-0}" == 1 && "$TARGET" == staging && "$DRY_RUN" != 1 ]]; then
+  # A queue that runs the old bundle proves nothing about the code in this repo.
+  # The token above is exported, so deploy-worker.sh publishes without asking
+  # twice, and its own probes decide whether the new bundle actually took.
+  head2 'deploy the Worker (DEPLOY=1)'
+  if ( cd "$REPO" && bash scripts/deploy-worker.sh ) 2>&1 | sed 's/^/  deploy| /'; then
+    say '  [ok  ] the deployed bundle passed its own probes'
+  else
+    refuse 'deploy-worker.sh failed — a draft from the old bundle would not test this code'
+  fi
+fi
+
 if [[ "$TARGET" == sim ]]; then
   head2 'sim: copy the local state and apply the content migration to the copy'
   [[ -d "$WORKER_DIR/.wrangler/state" ]] || refuse 'no worker/.wrangler/state to copy; run one `wrangler d1 execute --local` first'
@@ -497,7 +510,6 @@ if [[ "$TARGET" == sim && "$DRY_RUN" != 1 ]]; then
         RUNNER_WORK_DIR="$WORK/runner" node "$RUNNER_SCRIPT" --once ) 2>&1 | sed 's/^/  runner| /'
   done
 elif [[ "$DRY_RUN" != 1 ]]; then
-  head2 "wait for the installed runner (poll ${POLL_SECONDS}s, up to ${WAIT_SECONDS}s)"
   head2 "wait for the installed runner (poll ${POLL_SECONDS}s, up to ${WAIT_SECONDS}s)"
   deadline=$(( $(date +%s) + WAIT_SECONDS ))
   while :; do

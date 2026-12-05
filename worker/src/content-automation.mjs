@@ -20,7 +20,7 @@
 //            ported, because a mock that reaches READY_FOR_REVIEW is one careless
 //            approval away from becoming a published article on restnest.ca.
 
-export const PROMPT_VERSION = '2026-12-04'
+export const PROMPT_VERSION = '2026-12-04.2'
 
 /** Provider the runner uses when it does not report one. */
 export const DEFAULT_PROVIDER = 'hudsai'
@@ -442,7 +442,8 @@ export function buildGenerationPayload({ topic, settings = {}, sources = [], pro
     'Any figure, date or place that is not in the supplied sources must be left out.',
     'The draft is an input to human review, not a finished publication.',
     'Return strict JSON only: {"title":"","excerpt":"","body":"","metaTitle":"","metaDescription":""}.',
-    'body is Markdown. Do not wrap the JSON in prose or code fences if you can avoid it.',
+    'body is Markdown, and a Markdown line break inside a JSON string must be written as \\n (a backslash and an n), never as a real newline.',
+    'Do not wrap the JSON in prose or code fences.',
   ].join(' ')
 
   const user = JSON.stringify({
@@ -474,6 +475,71 @@ export function buildGenerationPayload({ topic, settings = {}, sources = [], pro
 }
 
 /**
+ * JSON forbids a raw control character inside a string literal, and a model that
+ * writes a Markdown body ignores that about a third of the time: it emits real
+ * newline bytes where `\\n` belongs, so the whole answer dies at the first blank
+ * line even though every field is there (measured on Hermes, 2026-12-04: three
+ * staging attempts at 2441/2455/2494 characters, all rejected as "not valid
+ * JSON" for exactly this reason).
+ *
+ * This repairs that one defect and nothing else. It walks the text with a string
+ * scanner, so whitespace *between* tokens stays legal and only characters inside
+ * a quoted value are escaped. Loose JSON (trailing commas, single quotes) is
+ * still invalid input, because accepting it would mean guessing at content.
+ */
+export function escapeControlCharsInStrings(value) {
+  let out = ''
+  let inString = false
+  let escaped = false
+  for (const char of value) {
+    if (!inString) {
+      if (char === '"') inString = true
+      out += char
+      continue
+    }
+    if (escaped) {
+      escaped = false
+      out += char
+      continue
+    }
+    if (char === '\\') {
+      escaped = true
+      out += char
+      continue
+    }
+    if (char === '"') {
+      inString = false
+      out += char
+      continue
+    }
+    const code = char.charCodeAt(0)
+    if (code < 0x20) {
+      out += code === 0x0a ? '\\n' : code === 0x0d ? '\\r' : code === 0x09 ? '\\t' : `\\u${code.toString(16).padStart(4, '0')}`
+      continue
+    }
+    out += char
+  }
+  return out
+}
+
+/** Strict first, then the control-character repair; null when neither parses. */
+function readJsonObject(candidate) {
+  try {
+    const parsed = JSON.parse(candidate)
+    return { parsed, repaired: false }
+  } catch {
+    // fall through to the repair
+  }
+  const repaired = escapeControlCharsInStrings(candidate)
+  if (repaired === candidate) return null
+  try {
+    return { parsed: JSON.parse(repaired), repaired: true }
+  } catch {
+    return null
+  }
+}
+
+/**
  * Pull a draft out of whatever the model returned. Hermes answers in the OpenAI
  * shape, and agents wrap JSON in prose or fences, so extraction is tolerant --
  * but the *result* is not: a draft that is not an object with a title and a body
@@ -490,18 +556,16 @@ export function parseDraft(rawContent) {
   if (start >= 0 && end > start) candidates.push(cleaned.slice(start, end + 1))
 
   for (const candidate of candidates) {
-    let parsed
-    try {
-      parsed = JSON.parse(candidate)
-    } catch {
-      continue
-    }
+    const read = readJsonObject(candidate)
+    if (!read) continue
+    const { parsed, repaired } = read
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
     const title = text(parsed.title, LIMITS.title)
     const body = typeof parsed.body === 'string' ? parsed.body.trim() : ''
     if (!title || !body) return { ok: false, error: 'provider JSON lacked a title or body' }
     return {
       ok: true,
+      repaired,
       draft: {
         title,
         excerpt: text(parsed.excerpt, LIMITS.excerpt),

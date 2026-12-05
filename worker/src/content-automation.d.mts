@@ -208,7 +208,7 @@ export interface TransitionInput {
 }
 
 export type DraftParseResult =
-  | { ok: true; draft: GeneratedDraft }
+  | { ok: true; draft: GeneratedDraft; repaired: boolean }
   | { ok: false; error: string }
 
 export const PROMPT_VERSION: string
@@ -295,6 +295,13 @@ export function buildGenerationPayload(input?: {
 }): GenerationPayload
 
 export function parseDraft(rawContent: unknown): DraftParseResult
+
+/**
+ * Escape control characters that appear inside JSON string literals, leaving the
+ * whitespace between tokens alone. parseDraft uses it as its second attempt; it
+ * is exported so the boundary stays visible to the tests.
+ */
+export function escapeControlCharsInStrings(value: string): string
 
 export function validateDraft(input?: {
   draft?: GeneratedDraft | RawRow | null

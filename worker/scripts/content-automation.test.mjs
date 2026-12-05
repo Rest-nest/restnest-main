@@ -11,6 +11,7 @@ import {
   buildGenerationPayload,
   canTransition,
   claimJobQuery,
+  escapeControlCharsInStrings,
   isApprovedUrl,
   isStale,
   jobRow,
@@ -302,6 +303,9 @@ test('the system message forbids invented figures and demands strict JSON', () =
   const system = payload.messages[0].content
   assert.match(system, /Never invent property details, prices, availability/)
   assert.match(system, /Return strict JSON only/)
+  // Hermes writes real newline bytes into the Markdown body often enough to matter,
+  // so the instruction that forbids them is part of the contract, not decoration.
+  assert.match(system, /never as a real newline/)
   assert.match(system, /about 900 words/)
   assert.match(system, /Warm and precise\./)
   assert.equal(payload.messages[1].role, 'user')
@@ -336,6 +340,55 @@ test('parseDraft fails rather than inventing a draft', () => {
   assert.equal(parseDraft('{"title":"Only a title"}').ok, false)
   assert.equal(parseDraft('{"title":"","body":"x"}').ok, false)
   assert.match(parseDraft('{"title":"Only a title"}').error, /lacked a title or body/)
+})
+
+// The staging run of 2026-12-04 lost three drafts this way: every field was
+// present, the body just held real newline bytes, and JSON.parse stopped at the
+// first one with "Bad control character in string literal".
+test('parseDraft recovers a body whose Markdown newlines were not escaped', () => {
+  const raw = [
+    '{"title":"Booking a longer stay in B.C.","excerpt":"What to settle up front.","body":"',
+    '## Why the agreement matters',
+    '',
+    'Decide who handles repairs before you commit.',
+    '## What to check',
+    '',
+    'Term, inclusions, upkeep, disputes."',
+    '}',
+  ].join('\n')
+  assert.throws(() => JSON.parse(raw), /control character/i, 'the fixture must stay invalid JSON')
+
+  const result = parseDraft(raw)
+  assert.equal(result.ok, true, result.error)
+  assert.equal(result.repaired, true)
+  assert.equal(result.draft.title, 'Booking a longer stay in B.C.')
+  assert.match(result.draft.body, /^## Why the agreement matters\n\nDecide who handles/)
+  assert.ok(result.draft.body.includes('\n\n'), 'the Markdown paragraph breaks survive')
+})
+
+test('the repair is a no-op on JSON the provider escaped correctly', () => {
+  const draft = {
+    title: 'Quotes "and" backslashes',
+    excerpt: 'A guide.',
+    body: 'Line one\nLine two\nTab\there\nWindows: C:\\path\\file\nEmoji and ünïcode are fine',
+    metaTitle: 'Quotes',
+    metaDescription: 'A guide.',
+  }
+  const result = parseDraft(JSON.stringify(draft))
+  assert.equal(result.ok, true)
+  assert.equal(result.repaired, false, 'a strict parse never reaches the repair')
+  assert.equal(result.draft.body, draft.body)
+
+  const pretty = `{\n  "title": "Pretty printed",\n  "body": "Newlines between keys are legal"\n}\n`
+  assert.equal(parseDraft(pretty).repaired, false)
+})
+
+test('escaping happens inside strings only, so loose JSON stays invalid', () => {
+  assert.equal(escapeControlCharsInStrings('{"a": "b\nc"}'), '{"a": "b\\nc"}')
+  assert.equal(escapeControlCharsInStrings('{"a":\n  "b"}'), '{"a":\n  "b"}', 'structural whitespace is untouched')
+  assert.equal(escapeControlCharsInStrings('"ends with a quote: \\""'), '"ends with a quote: \\""')
+  assert.equal(parseDraft('{"title":"T","body":"b",}').ok, false, 'a trailing comma is still not JSON')
+  assert.equal(parseDraft("{'title':'T','body':'b'}").ok, false, 'single quotes are still not JSON')
 })
 
 test('validateDraft passes a sourced draft and lists what a reviewer must still confirm', () => {

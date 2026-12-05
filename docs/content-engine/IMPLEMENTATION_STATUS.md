@@ -18,8 +18,14 @@
 > 295 words, 763 tokens, cost 0, accepted by `parseDraft`/`validateDraft`); see `CHANGELOG.md`
 > 2026-12-04 and `docs/security/SECURITY_REVIEW_2026-12.md` §13 for what that run did and did not cover.
 > The runner is **installed and running** on the VPS now (`restnest-content-runner.service` active as
-> `restnest-runner`, self test 4/4, token accepted by the deployed Worker), but the queue has still never
-> handed out a job: `generation_enabled` is off and `approved_source_domains` is empty.
+> `restnest-runner`, self test 4/4, token accepted by the deployed Worker), and **the deployed queue has
+> since handed out a real job** — `scripts/qa-first-draft.sh` queued one topic and the runner claimed it
+> within a poll. What the Worker rejected is the interesting part: Hermes answered with literal newlines
+> inside the Markdown body, which is invalid JSON, so all three attempts died before an article row
+> existed. `parseDraft()` now repairs that shape (`PROMPT_VERSION` `2026-12-04.2`), and a draft accepted
+> *by the deployed bundle* still waits on one deploy + re-run (`DEPLOY=1 bash scripts/qa-first-draft.sh`).
+> `generation_enabled` stays off and `approved_source_domains` empty between runs; the driver sets both and
+> restores them. Worker suite: **91/91** since the repair landed.
 > The `supabase/migrations/20261128000002_content_automation.sql` reference is historical — D1 has no
 > RLS, so nothing here enforces row-level policies on staging.
 >
