@@ -27,3 +27,9 @@ tsconfig.app.tsbuildinfo
 *.njsproj
 *.sln
 *.sw?
+
+# Cloudflare local simulation state (wrangler dev / miniflare): a whole D1
+# database, R2 blobs and a trace store, written on every run. It carried a
+# snapshot of real staging rows into the repository — see RN-S4 in
+# KNOWN_ISSUES.md. The files stay on disk for the sims; they never get tracked.
+.wrangler/
