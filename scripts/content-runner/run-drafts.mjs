@@ -89,18 +89,30 @@ async function claimJob(config) {
  */
 async function report(config, path, body, label) {
   let lastError = ''
+  let firstError = ''
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
       const result = await workerRequest(config, path, body, { timeoutMs: config.reportTimeoutMs })
       if (result.ok) return result.payload
       lastError = `status ${result.status} ${redact(JSON.stringify(result.payload).slice(0, 200), secrets)}`
+      // The reason the retry loop reports the *first* status too: a draft the Worker
+      // rejected as unparseable answers 422 and re-queues the job, so the follow-up
+      // attempt sees 409 job_is_not_running. Only that second one used to reach the
+      // journal, which read as "the claim expired" when the real story was the draft.
+      if (!firstError) firstError = lastError
       if (result.status === 409) break
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error)
+      if (!firstError) firstError = lastError
     }
     await sleep(1000 * attempt)
   }
-  log('error', `${label}_report_failed`, { path, error: lastError, note: 'the claim expires and the job is re-queued' })
+  log('error', `${label}_report_failed`, {
+    path,
+    error: lastError,
+    first_error: firstError === lastError ? undefined : firstError,
+    note: 'the claim expires and the job is re-queued',
+  })
   return null
 }
 
