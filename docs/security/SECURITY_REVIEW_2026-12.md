@@ -185,7 +185,7 @@ worker/.wrangler/state/v3/d1/miniflare-D1DatabaseObject/6bf359b3…ac634.sqlite 
 worker/.wrangler/state/v3/r2/**, state/v3/cache/**, state/v3/observability/miniflare-wobs-trace-store/**
 ```
 
-Status checks: tracked in HEAD (`git ls-files --error-unmatch`), introduced by `786c599 Merge: integrate D1 migration commits into main`, and **present on the pushed default branch** (`git cat-file -e origin/main:<path>` succeeds).
+Status checks: tracked in HEAD (`git ls-files --error-unmatch`), introduced by `d2812ae Merge: integrate D1 migration commits into main`, and **present on the pushed default branch** (`git cat-file -e origin/main:<path>` succeeds).
 
 Read-only inspection of that sqlite's auth tables — counts only, no values:
 
@@ -196,7 +196,7 @@ auth_sessions: 4 rows, 4 non-empty token_hash
 property_access_passwords: 0 rows
 ```
 
-plus 123 `guests`, 117 `owners`, 103 `inquiries`, 40 `accounting_invoices`, 11,934 `page_views`, 1,965 `property_images`. This falsifies two existing statements: `KNOWN_ISSUES.md` "Full source imported into canonical (`f98d651`) … **no `.env` files or secrets included**", and `SECURITY_AND_PRIVACY.md` §3 ("no secrets in source control") and §5 ("staging must not contain … production personal data"). A password hash and live session token hashes are credentials; a hashed password is only as safe as its entropy, and a token hash in a DB copy is equivalent to the token for a server that trusts the table.
+plus 123 `guests`, 117 `owners`, 103 `inquiries`, 40 `accounting_invoices`, 11,934 `page_views`, 1,965 `property_images`. This falsifies two existing statements: `KNOWN_ISSUES.md` "Full source imported into canonical (`4d41e47`) … **no `.env` files or secrets included**", and `SECURITY_AND_PRIVACY.md` §3 ("no secrets in source control") and §5 ("staging must not contain … production personal data"). A password hash and live session token hashes are credentials; a hashed password is only as safe as its entropy, and a token hash in a DB copy is equivalent to the token for a server that trusts the table.
 
 Remediation, in order:
 
@@ -206,9 +206,18 @@ Remediation, in order:
 4. Resolve the separate policy question: 17,633 rows imported from the production export are production personal data living in staging. Either record an explicit, dated exception or load a masked dataset.
 5. Add secret/state scanning to CI — `SECURITY_AND_PRIVACY.md` §3 already asks for it, and it would have caught this on day one.
 
+**Closed on this repository 2026-12-05 — steps 1–3, with step 3 unfinished on the server and a fourth thing left that no local command can do.**
+
+- **Steps 1–2, measured rather than assumed.** `.wrangler/` is ignored (a global rule, not `worker/.wrangler/`, because `restnest-nextjs` and `restnest-react` can grow their own) and the 28 files were untracked at `f9b4672` — deleted from the index only, so the local sims keep their state directory. `git filter-repo --path worker/.wrangler --invert-paths` then rewrote **111 of 184 commits**; `main` moved `2baa142` → `9697c40` by `--force-with-lease`, and all three `v0.2.x` tags moved with it because filter-repo re-serialized the annotated tag objects too. Four checks had to pass before that push was worth making: the path matches **0 objects** in `git rev-list --objects --all`; `git fsck` is clean; **all 184 commits are byte-identical outside `worker/.wrangler`**, proved by comparing each rewritten tree against a clone of a verified all-refs bundle rather than trusting the tool; and the merge that introduced the files kept both parents, so no history was flattened. `git log --full-history -- worker/.wrangler` prints nothing on the *served* branch, re-read after a fresh `git fetch`.
+- **The purge is not the end of the exposure, and the reason is worth stating plainly.** `git fetch origin 786c599eff85df3cead0fee669da9d37203d294f` **still succeeds** from this box and returns a tree containing all 28 files: GitHub serves an unreachable-but-referenced commit by SHA until its own garbage collection runs. "Purged from history" therefore means *no new reader finds it by browsing*, not *it cannot be downloaded*. Closing that needs a data-removal request naming `d2812ae` and its descendants, plus a fork check — `git ls-remote` advertises only `refs/heads/main` and three tags, which rules out PR refs but not a fork network, and `gh` is not authenticated on either host here. The refetch was cleaned afterwards (`FETCH_HEAD` dropped, reflog expired, `gc --prune=now` → 0 matching objects, pack back to 23.84 MiB), because verifying the leak had briefly put it back on disk.
+- **Step 3 became a script, and its first staging run is the reason it has guards.** `scripts/revoke-leaked-credentials.sh` reads the snapshot on this host, deletes the matching `auth_sessions` rows by `token_hash` equality, re-reads to prove none survive, and names the one account whose stored `password_hash` is still the leaked one so `set-user-password.sh` can rotate it. Counts and that address are the only values it prints. Its first staging run **reported a clean target without ever reading one**: the script had no token prompt, so wrangler failed, every `COUNT` came back empty, and empty compared equal to "0 leaked sessions live here" and "the password has moved on". That is the same vacuous-pass class as the earlier `/health` and RN-S28 probes. Fixed at `3b21b28`: the token is prompted for when `TARGET=staging`, and every count goes through `need_number`, which exits with *"nothing has been revoked"* rather than a green line. **Until that script is re-run with a token, the four sessions and the password hash must be treated as live.** `TARGET=sim` rehearses it on a throwaway copy — where the copied databases are deliberately overwritten with the snapshot, so the rehearsal matches 4, deletes 4, re-reads 0 and reaches the rotate handover instead of passing against an empty file.
+- **What the snapshot held was worse than the entry above said.** The auth tables were the headline; the body count is **317 email values and 209 phone values** across seven tables — 117 owners, 103 inquiries (98 with phones), 123 guests (75 emails, 107 phones), 5 users, 5 admin-role rows, 1 subscriber, 1 tenant — alongside 11,934 `page_views`, 1,910 `daily_page_stats`, 1,965 `property_images` and 40 accounting invoices. Rotating credentials addresses the hashes; nothing addresses the personal data, which is why the removal request and step 4 both matter.
+- **Step 4 is now measured, not hypothetical, and still unanswered.** The snapshot is a copy of the production export that staging was loaded from, so the personal data sitting in `restnest-staging` is the same data this file says staging should not hold. Either a dated exception or a masked dataset has to be recorded before the public cutover.
+- **Not done here:** step 5 (CI secret/state scanning), the removal request, the staging revocation, and deleting the two local copies that still hold the snapshot — `/root/backups/restnest-main-all-refs-2026-12-05.bundle`, which is the rollback for the rewrite and contains the leak, and `/root/backups/wrangler-state-pre-rns4`. Both are artifacts of this remediation and should go once the revocation passes.
+
 ### RN-S14 — gitignore gap (Medium, → PROD)
 
-`.gitignore:14` contains `.env`, which matches only a file named exactly `.env`. It does not match `.env.production`, which **is tracked** (added by `2077176`, mode 644). Today it holds one benign key (`VITE_ENV`), so nothing is leaked; the finding is that the rule is wrong and the next credential written there will be committed and pushed silently. Fix:
+`.gitignore:14` contains `.env`, which matches only a file named exactly `.env`. It does not match `.env.production`, which **is tracked** (added by `cb6cc7f`, mode 644). Today it holds one benign key (`VITE_ENV`), so nothing is leaked; the finding is that the rule is wrong and the next credential written there will be committed and pushed silently. Fix:
 
 ```
 .env*
@@ -286,9 +295,9 @@ What still depends on the retired platform, and what each dependency costs.
 
 The spec has no checklist line for this, but it matters for security: several findings are *regressions* of code that was already deleted, and the repo still carries shadow copies a contributor can copy back. This section is the record.
 
-### RN-D1 — Admin upload duplication, removed in `e598c43`
+### RN-D1 — Admin upload duplication, removed in `84aa10c`
 
-Before `e598c43 Route admin uploads through Worker /admin/media to R2`, seven admin components each hand-rolled the same Supabase Storage block — 111 deletions against 124 insertions across 11 files: `PropertyForm.tsx` (−32), `BlogForm.tsx` (−20), `PhotoManager.tsx` (−17), `accounting/InvoicesTab.tsx` (−17), `ExperiencePhotoManager.tsx` (−17), `OwnerForm.tsx` (−16), `GuidePhotoField.tsx` (−10).
+Before `84aa10c Route admin uploads through Worker /admin/media to R2`, seven admin components each hand-rolled the same Supabase Storage block — 111 deletions against 124 insertions across 11 files: `PropertyForm.tsx` (−32), `BlogForm.tsx` (−20), `PhotoManager.tsx` (−17), `accounting/InvoicesTab.tsx` (−17), `ExperiencePhotoManager.tsx` (−17), `OwnerForm.tsx` (−16), `GuidePhotoField.tsx` (−10).
 
 Verbatim from the diff:
 
@@ -308,7 +317,7 @@ Replacement: `src/lib/media-upload.ts` is the single entry point; it posts to `P
 
 The Worker side supplies what the deleted code never had: `requireAdminUser` before the bucket is touched, a 10 MB rejection (`index.ts:575`), per-segment filename sanitisation with `.`/`..` dropped and a 4-segment folder cap (`:580-592`), and a UUID prefix on every key. Its remaining weakness is RN-S5 (unauthenticated read, uploader-controlled content type), not the routing.
 
-### RN-D2 — Duplicated admin content API, removed in `83146a3`
+### RN-D2 — Duplicated admin content API, removed in `24d08cc`
 
 `git log --diff-filter=D` shows four Next.js route files deleted when the content engine moved behind the admin-owned server:
 
@@ -330,7 +339,7 @@ This was a real authorization defect, not tidiness: privileged content endpoints
 | Two media-binding aliases | `index.ts:621` `env.restnest_staging_media ?? env.MEDIA` | staging-specific name baked into shared code; production needs the same fallback or a rename |
 | Duplicate allowlist for one host | `restnest-nextjs/next.config.js` `remotePatterns` + `layout.tsx` preconnects | two places must change together — the 2026-12-03 image outage was exactly this drift |
 | Repo hygiene | 8 `IMG-20251029-WA000*.jpg` at root, `README.original.md`, `README.source.md`, `task.md`, `checklist.html`, `csv-export/` (6 MB), loose `fix_null_featured_images.sql`, `SQL/`, `.git` 53 MB, 3.1 MB PNG and 2.7 MB JPG duplicated between `restnest-nextjs/public` and `restnest-react/public` | not a leak; inflates clone size and the cost of the RN-S4 history purge. The unreviewed photo exports warrant an EXIF glance before any repo is made public |
-| Already-clean superseded tooling | `scripts/setup-staging-tls.sh` deleted in `07d6086` (−99 lines), replaced by `scripts/install-origin-cert.sh`; `40a0924` removed a hard-coded analytics pixel from the legacy site | recorded so deleted scripts are not restored from habit |
+| Already-clean superseded tooling | `scripts/setup-staging-tls.sh` deleted in `0888ac6` (−99 lines), replaced by `scripts/install-origin-cert.sh`; `dfbd2c5` removed a hard-coded analytics pixel from the legacy site | recorded so deleted scripts are not restored from habit |
 
 ---
 
@@ -352,7 +361,7 @@ This was a real authorization defect, not tidiness: privileged content endpoints
 ## 11. Priority order for remediation
 
 1. **RN-S1** — `SameSite=Lax` plus an `Origin` check on mutating routes. Smallest diff, closes an admin-takeover path.
-2. **RN-S4** — untrack `worker/.wrangler`, purge history, invalidate the sessions and password in that snapshot, correct the two `KNOWN_ISSUES.md` claims it falsifies.
+2. **RN-S4** — untrack `worker/.wrangler`, purge history, invalidate the sessions and password in that snapshot, correct the two `KNOWN_ISSUES.md` claims it falsifies. **Untracked, purged and force-pushed 2026-12-05; the two claims are corrected. Left: the revocation run against staging, and a GitHub removal request, because the old commit is still fetchable by SHA.**
 3. **RN-S2 / RN-S3** — server-side predicates and explicit column lists for public routes; admin-gate `/api/tables`.
 4. **RN-S21** — move revalidation out of `VITE_*` before it is ever enabled.
 5. **RN-S14** — `.gitignore` fix, then secret and state scanning in CI so §3 of the spec is enforced rather than asserted.
@@ -377,7 +386,7 @@ Items 1-5 are the ones I would not carry into a production cutover.
 | Secure cookie and CORS configuration verified per environment | **NOT met** | RN-S1, RN-S6, RN-S13, §3 matrix |
 | Public API tested for draft/admin-data leakage | **NOT met** | RN-S2, RN-S3 — Draft and `hidden=true` rows returned live |
 | Analytics payload reviewed for personal identifiers | **not reviewed** | out of scope this pass; the client-controlled limit keys are noted (RN-S17) |
-| Backup/restore and rollback runbook verified | met previously | `docs/database/D1_ROLLBACK_TEST.md` — note RN-S4 means one snapshot is also sitting in git |
+| Backup/restore and rollback runbook verified | met previously | `docs/database/D1_ROLLBACK_TEST.md` — RN-S4's snapshot *was* also sitting in git until 2026-12-05; the rollback bundle for that rewrite is itself a copy of it and is listed for deletion |
 | Findings and residual risks recorded in `KNOWN_ISSUES.md` | **now recorded** | this document plus the entries added to `KNOWN_ISSUES.md` alongside it |
 
 Additional controls the spec requires that this pass confirms **missing outright**: §4 CSRF defenses for cookie auth (RN-S1), §3 CI secret scanning (RN-S4), §5 staging must not hold production personal data (RN-S4), §2 server-side authorization as the sole boundary since D1 has no RLS (§1).
@@ -430,7 +439,7 @@ Still open in this item:
 
 ### Not a finding, but it changed the picture in §8 — D1 JSON columns (2026-12-04)
 
-`Uncaught TypeError: l.tags.map is not a function` in the Blog manager came from the type system, not from the migration's auth or transport layers: D1 stores `blog_posts.tags` as JSON TEXT, the Worker serialises on write and returned the raw string on read, and a string inside `.map()` throws during render — which unmounts the entire admin tree, the same failure mode as the null-Supabase crash fixed in `6c4b8d8`.
+`Uncaught TypeError: l.tags.map is not a function` in the Blog manager came from the type system, not from the migration's auth or transport layers: D1 stores `blog_posts.tags` as JSON TEXT, the Worker serialises on write and returned the raw string on read, and a string inside `.map()` throws during render — which unmounts the entire admin tree, the same failure mode as the null-Supabase crash fixed in `b1e3669`.
 
 `worker/src/row-codec.mjs` now owns that conversion (one column map, decoded on admin list, create/PATCH echo and the three public normalizers), with `parseJsonArray`/`fetchAdminRows({ jsonFields })` mirroring it client-side so the crash clears with the SPA deploy alone. Two consequences for this register:
 
@@ -506,7 +515,7 @@ What changed in code, and why each item is a security change rather than a prefe
 - **Model resolution moved to the runner.** `resolveHermesModel()` makes `RUNNER_HERMES_MODEL` authoritative, because the Worker's `payload.model` is the constant `hermes-agent` (`buildGenerationPayload` default, no caller overrides it) — a persona label, not an upstream id. Sent as-is it would fail every job identically; the row then records the model the response names, so `content_articles.model` is what actually wrote the draft.
 - **The installer is now testable without touching the host.** `scripts/content-runner/dry-run-installer.sh` drives the real script through both shapes with `useradd`/`chown`/`systemctl`/`systemd-run`/`curl` stubbed and `ENV_FILE`/`INSTALL_DIR`/`WORK_DIR`/`UNIT_FILE`/`PROXY_UNIT_FILE`/`RUN_SYSTEMD_DIR` redirected to a temp dir: **40 checks** — both templates render with no `@PLACEHOLDER@`, the EnvironmentFile is `0600` with exactly the intended keys, a re-run keeps the token and the bearer (rotating either on reinstall would break the Worker secret and the queue), cli mode records no proxy URL and wants no proxy unit, an invalid `RUNNER_MODE` exits non-zero having written nothing, and two consecutive installs get self-test units they can actually start. The `systemd-run` stub enforces the one-fragment-per-name rule and is seeded with both leak shapes (the legacy fixed name, a pid/epoch leftover), so the purge and the unique name are tested rather than asserted in prose. Cases take the service user as an argument and use a synthetic `dryrun-runner`, because `id` is deliberately not stubbed and the create-user question — which shifts every later answer by one — only exists on a host where the account is missing.
 
-- **The catalogue the proxy serves is now read at install time, not discovered at generation time.** `inspectModelCatalogue()` turns the `/v1/models` response the self test already fetches into three facts: is the configured id offered, is it priced, and which ids cost nothing. Measured against the live proxy: the default that shipped in `a9945f5` (`qwen/qwen4-35b-a3b`) answers `404 {"code":"insufficient_credits_for_paid",…}` on this account's balance, and of **416** catalogue entries exactly **two** carry zero-priced prompt and completion. So the default is now a free-path id, an unknown id **fails** the self test with the free ids named, and a priced id passes with a warning that it needs credits — a typo in `RUNNER_HERMES_MODEL` becomes an install-time sentence instead of three burned attempts and a `last_error` nobody can act on.
+- **The catalogue the proxy serves is now read at install time, not discovered at generation time.** `inspectModelCatalogue()` turns the `/v1/models` response the self test already fetches into three facts: is the configured id offered, is it priced, and which ids cost nothing. Measured against the live proxy: the default that shipped in `ae13500` (`qwen/qwen4-35b-a3b`) answers `404 {"code":"insufficient_credits_for_paid",…}` on this account's balance, and of **416** catalogue entries exactly **two** carry zero-priced prompt and completion. So the default is now a free-path id, an unknown id **fails** the self test with the free ids named, and a priced id passes with a warning that it needs credits — a typo in `RUNNER_HERMES_MODEL` becomes an install-time sentence instead of three burned attempts and a `last_error` nobody can act on.
 - **An answer with no text says which fix applies.** `describeEmptyResponse()` distinguishes the case measured on `stepfun/step-3.7-flash:free` — `finish_reason: "length"`, `content: null`, the entire budget spent in `reasoning_content` — from plain truncation and from a contract change, because the first two need a bigger `max_tokens` and the third needs code.
 
 Verification: `node --test scripts/content-runner/runner-core.test.mjs` → **23/23** (6 new since the last entry: proxy defaults, model precedence, catalogue URL, free-path default, catalogue inspection, empty-answer diagnosis); `node --experimental-sqlite --test worker/scripts/*.test.mjs` → **88/88** unchanged; `bash -n` clean on both scripts; the dry-run suite green on the box.
