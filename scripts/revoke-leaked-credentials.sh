@@ -56,7 +56,24 @@ if [[ "$TARGET" == sim ]]; then
   D1_ARGS=(--local --persist-to "$STATE_DIR")
 else
   D1_ARGS=(--remote)
+  # Staging D1 is read through wrangler, and wrangler needs a token this script must
+  # never look for on disk. Without it wrangler fails and every count comes back empty,
+  # which reads as "nothing was live" unless the reads are treated as load-bearing.
+  if [[ "$DRY_RUN" != 1 && -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+    read -rsp "Cloudflare API token (D1 execute on $DATABASE, input hidden): " CLOUDFLARE_API_TOKEN
+    printf '\n'
+  fi
+  [[ -n "${CLOUDFLARE_API_TOKEN:-}" || "$DRY_RUN" == 1 ]] || refuse 'no token, so no read of auth_sessions is possible'
+  [[ -n "${CLOUDFLARE_API_TOKEN:-}" ]] && export CLOUDFLARE_API_TOKEN
 fi
+
+# A read that does not answer is not a zero. Refuse rather than report a clean target.
+# Statement, not a substitution: `refuse` has to exit this shell, not a subshell.
+need_number() { # <label> <value>
+  [[ "$2" =~ ^[0-9]+$ ]] && return 0
+  [[ "$DRY_RUN" == 1 && "$2" == dry ]] && return 0
+  refuse "$1 did not answer a number (got '${2:-empty}'): wrangler could not read $DATABASE — nothing has been revoked"
+}
 
 d1() { # <sql> — one statement, output discarded unless it fails
   if [[ "$DRY_RUN" == 1 ]]; then printf '  [dry ] d1 %s\n' "${1:0:96}"; return 0; fi
@@ -142,25 +159,35 @@ fi
 # --- 2. the sessions ----------------------------------------------------------
 head2 "auth_sessions on $TARGET"
 BEFORE=$(d1val "SELECT COUNT(*) FROM auth_sessions")
+need_number 'sessions on the target before' "$BEFORE"
 observe 'sessions on the target before' "$BEFORE"
 
 if [[ ${#SESSIONS[@]} -gt 0 ]]; then
   LIST="$(sql_list "${SESSIONS[@]}")"
   MATCH=$(d1val "SELECT COUNT(*) FROM auth_sessions WHERE token_hash IN ($LIST)")
+  need_number 'the leaked-session count' "$MATCH"
   observe 'of those, live on the target' "$MATCH"
   if [[ "$MATCH" == 0 ]]; then
     say '  none of the leaked hashes are current sessions: they expired, were rotated, or never reached this database'
   else
-    d1 "DELETE FROM auth_sessions WHERE token_hash IN ($LIST)" >/dev/null
-    check 'the leaked sessions are gone' 0 "$(d1val "SELECT COUNT(*) FROM auth_sessions WHERE token_hash IN ($LIST)")"
+    OUT=$(d1 "DELETE FROM auth_sessions WHERE token_hash IN ($LIST)")
+    printf '%s' "$OUT" | grep -qiE 'not authorized|Command failed|error' && say "  the delete answered: $(printf '%s' "$OUT" | tail -1)"
+    GONE=$(d1val "SELECT COUNT(*) FROM auth_sessions WHERE token_hash IN ($LIST)")
+    need_number 'the re-read after the delete' "$GONE"
+    check 'the leaked sessions are gone' 0 "$GONE"
   fi
 fi
 
 if [[ "$REVOKE_ALL" == 1 ]]; then
   head2 'REVOKE_ALL: every session goes, so a token copied from the snapshot cannot be hiding behind a rotation'
   d1 "DELETE FROM auth_sessions" >/dev/null
-  check 'no session survives on the target' 0 "$(d1val "SELECT COUNT(*) FROM auth_sessions")"
-  [[ "$TARGET" == staging ]] && d1 "DELETE FROM rate_limits" >/dev/null && say '  rate_limits cleared too, so a locked account is not left locked'
+  LEFT=$(d1val "SELECT COUNT(*) FROM auth_sessions")
+  need_number 'the session count after REVOKE_ALL' "$LEFT"
+  check 'no session survives on the target' 0 "$LEFT"
+  if [[ "$TARGET" == staging ]]; then
+    d1 "DELETE FROM rate_limits" >/dev/null
+    say '  rate_limits cleared too, so a locked account is not left locked'
+  fi
 fi
 
 # --- 3. the password ----------------------------------------------------------
@@ -172,7 +199,8 @@ if [[ ${#CRED_HASHES[@]} -gt 0 ]]; then
     [[ "$h" == *[[:space:]]* ]] && continue          # never interpolate anything but the expected shape
     case "$h" in pbkdf2-sha256\$*) : ;; *) continue ;; esac
     c=$(d1val "SELECT COUNT(*) FROM user_credentials WHERE password_hash='$h'")
-    [[ "$c" =~ ^[0-9]+$ ]] && LIVE=$((LIVE + c))
+    need_number 'the credential count' "$c"
+    LIVE=$((LIVE + c))
   done
   observe 'accounts still holding that exact hash' "$LIVE"
   if [[ "$LIVE" == 0 ]]; then
