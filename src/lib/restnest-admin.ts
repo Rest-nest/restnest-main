@@ -179,6 +179,28 @@ export async function fetchAdminBookingsAll() {
   return rows;
 }
 
+/**
+ * Every row of an admin table, paged. Same shape as fetchAdminBookingsAll, for the
+ * generic `/admin/rows/{table}` surface: the Dashboard counts and buckets rows
+ * client-side, so it needs the whole table rather than a page of it.
+ *
+ * The cap is deliberate — a runaway loop in an admin panel is worse than a
+ * truncated count, and 100 000 rows is far past anything these tables hold.
+ */
+export async function fetchAdminRowsAll<T = any>(
+  table: string,
+  options: { order?: string; direction?: 'asc' | 'desc'; jsonFields?: string[] } = {},
+): Promise<T[]> {
+  const rows: T[] = [];
+  const pageSize = 500;
+  for (let offset = 0; offset <= 100000; offset += pageSize) {
+    const page = await fetchAdminRows<T>(table, { limit: pageSize, offset, ...options });
+    rows.push(...page.rows);
+    if (page.rows.length < pageSize) break;
+  }
+  return rows;
+}
+
 export function fetchAdminInvoices(options: { limit?: number; offset?: number; type?: string; status?: string; ownerId?: string; houseId?: string } = {}) {
   const params = new URLSearchParams();
   if (options.limit !== undefined) params.set('limit', String(options.limit));

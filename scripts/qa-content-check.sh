@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end probe for the content-automation surface on a LOCAL miniflare sim
-# (never --remote). It applies worker/migrations/0008 to the local D1 copy,
+# (never --remote). It applies worker/migrations/0008 and 0009 to the local D1 copy,
 # creates disposable qa-* identities and qa-prefixed content rows, walks a draft
 # through the whole editorial path the panel offers, then deletes everything it
 # inserted and stops the sim it started.
@@ -122,17 +122,29 @@ run_api() { # <method> <path> <token> <json|""> -> CODE, BODY for a runner (Bear
 
 code() { req "$1" "$2" "$3" "${@:4}"; printf '%s' "$CODE"; }
 
-echo "==> copy the local sim state and apply the content migration to it"
+# The claim payload stamps the prompt version, and the value is read out of the
+# module rather than written here: bumping it (as the newline repair did) must not
+# turn this probe red, while a missing or null stamp still fails.
+PROMPT_VERSION="$(sed -n "s/^export const PROMPT_VERSION = '\\([^']*\\)'.*/\\1/p" src/content-automation.mjs | head -1)"
+
+echo "==> copy the local sim state and apply the content migrations to it"
 [[ -d .wrangler/state ]] || {
   echo '  [FAIL] no .wrangler/state to copy; run `npx wrangler d1 execute restnest-staging --local --command "SELECT 1"` once'
   exit 1
 }
 cp -a .wrangler/state "$STATE_DIR" || { echo '  [FAIL] could not copy the local state'; exit 1; }
-npx wrangler d1 execute restnest-staging --local --persist-to "$STATE_DIR" \
-  --file=migrations/0008_content_automation.sql >/dev/null 2>&1 \
-  || { echo '  [FAIL] the copied database refused migration 0008'; exit 1; }
+for migration in 0008_content_automation.sql 0009_content_job_requeue.sql; do
+  npx wrangler d1 execute restnest-staging --local --persist-to "$STATE_DIR" \
+    --file="migrations/$migration" >/dev/null 2>&1 \
+    || { echo "  [FAIL] the copied database refused migration $migration"; exit 1; }
+done
 check 'content tables present locally' 9 \
   "$(scalar "SELECT count(*) FROM sqlite_master WHERE type='table' AND name LIKE 'content_%'")"
+# The index predicate is what the 500 on a second Generate came from, so the
+# shipped schema is asserted here rather than only in the migration text.
+INDEX_SQL=$(scalar "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_content_jobs_idempotency'" | tr -s ' \n' ' ')
+check 'the key is unique only while pending' True \
+  "$([[ "$INDEX_SQL" == *"'queued', 'running'"* ]] && echo True || echo False)"
 # The status CHECK, exercised against the real database rather than the migration
 # text: the failed insert leaves no row behind, so there is nothing to clean up.
 if npx wrangler d1 execute restnest-staging --local --persist-to "$STATE_DIR" --command \
@@ -313,7 +325,7 @@ check 'brand voice reaches the model'  True "$(printf '%s' "$BODY" | pick '"qa b
 check 'brief carries the topic title'  True "$(printf '%s' "$BODY" | pick '"Kelowna" in d["prompt"]["messages"][1]["content"]')"
 check 'approved URL reaches the model' True "$(printf '%s' "$BODY" | pick '"gov.bc.ca" in d["prompt"]["messages"][1]["content"]')"
 check 'held URL does not'              True "$(printf '%s' "$BODY" | pick '"random-forum.test" not in json.dumps(d["prompt"]["messages"][1]["content"])')"
-check 'prompt version is stamped' 2026-12-04 "$(printf '%s' "$BODY" | pick 'd["prompt"]["prompt_version"]')"
+check 'prompt version is stamped' "${PROMPT_VERSION:-UNREADABLE}" "$(printf '%s' "$BODY" | pick 'd["prompt"]["prompt_version"]')"
 check 'stale window is published'         900 "$(printf '%s' "$BODY" | pick 'd["contract"]["stale_after_seconds"]')"
 run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
 check 'a second claim takes nothing'    None "$(printf '%s' "$BODY" | pick 'd["job"]')"
@@ -380,6 +392,25 @@ anon GET "/api/blog-posts/$SLUG" ''
 check 'draft slug is 404 anonymously'     404 "$CODE"
 check 'an admin may see drafts'         True "$(curl -s -m 25 -b "$JAR" -H "Origin: $ORIGIN" "$BASE/api/blog-posts?limit=200" | pick 'd["drafts_included"]')"
 check 'blog_posts row stays Draft'     Draft "$(scalar "SELECT status FROM blog_posts WHERE slug='$SLUG'")"
+
+echo "==> a finished job frees its key so the topic can be drafted again"
+# The 500 on the panel's second press: the key was unique over *every* row, while
+# the reuse query only looked at queued/running. A finished job matched neither,
+# so the insert hit the index and enqueue_failed was all the caller could see.
+# migrations/0009 makes the index partial, which is the same rule the query uses.
+req POST /admin/content/generate "{\"topicId\":\"$TOPIC_ID\"}"
+check 'a finished topic queues again'   202 "$CODE"
+JOB2_ID=$(printf '%s' "$BODY" | pick 'd["jobId"]')
+check 'a fresh job, not the old one' False "$(printf '%s' "$BODY" | pick 'd["reused"]')"
+check 'a new job id'                True "$( [[ -n "$JOB2_ID" && "$JOB2_ID" != "$JOB_ID" ]] && echo True || echo False )"
+check 'the old job stays as history'   1 "$(scalar "SELECT count(*) FROM content_generation_jobs WHERE topic_id='$TOPIC_ID' AND status='success'")"
+KEY_OF_JOB=$(scalar "SELECT idempotency_key FROM content_generation_jobs WHERE id='$JOB_ID'")
+check 'two rows share one key'         2 "$(scalar "SELECT count(*) FROM content_generation_jobs WHERE idempotency_key='$KEY_OF_JOB'")"
+req POST /admin/content/generate "{\"topicId\":\"$TOPIC_ID\"}"
+check 'while pending a press reuses'   200 "$CODE"
+check 'reuses the new job'      "$JOB2_ID" "$(printf '%s' "$BODY" | pick 'd["jobId"]')"
+d1 "DELETE FROM content_generation_jobs WHERE id='$JOB2_ID';"
+check 'the probe leaves no pending job'  0 "$(scalar "SELECT count(*) FROM content_generation_jobs WHERE topic_id='$TOPIC_ID' AND status='queued'")"
 
 echo "==> the editorial path a human walks"
 req POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"submit","actor":"human"}'
@@ -472,6 +503,12 @@ for table in content_articles content_topics content_generation_jobs content_aut
     "$(curl -s -m 25 -b "$JAR" -H "Origin: $ORIGIN" "$BASE/admin/rows/$table" | pick 'd.get("error")')"
 done
 check 'blog_posts stays an admin table'   200 "$(code GET /admin/rows/blog_posts '')"
+# The Dashboard now reads these two through the generic surface (useInquiries
+# rebuilds Supabase's properties(title) join from both, useDashboardStats buckets
+# inquiries by created_at). Neither is a content table, so this is the check that
+# they are in ADMIN_TABLES and the cards therefore have something to count.
+check 'GET /admin/rows/inquiries'         200 "$(code GET '/admin/rows/inquiries?limit=1' '')"
+check 'GET /admin/rows/properties'        200 "$(code GET '/admin/rows/properties?limit=1' '')"
 
 echo "==> a plain user session is refused"
 rm -f "$JAR"; JAR=$(mktemp)

@@ -1815,6 +1815,11 @@ async function queueGenerationJob(
   now: string,
 ): Promise<{ jobId: string; reused: boolean; status: string }> {
   const key = jobIdempotencyKey(String(topic.id))
+  // This predicate and the partial unique index in migrations/0009 are the same
+  // rule written twice, and they have to stay equal: the index makes a duplicate
+  // *pending* job impossible, and this query is what turns that case into a reuse
+  // instead of an insert. A terminal job (success/failed) is outside both, which
+  // is what lets a topic be queued again after its draft ended.
   const existing = await db.first<Record<string, unknown>>(
     `SELECT "id", "status" FROM "content_generation_jobs" WHERE "idempotency_key" = ? AND "status" IN ('queued', 'running')
       ORDER BY "created_at" DESC LIMIT 1`,
@@ -1823,12 +1828,25 @@ async function queueGenerationJob(
   if (existing) return { jobId: String(existing.id), reused: true, status: String(existing.status) }
 
   const jobId = crypto.randomUUID()
-  await db.run(
-    `INSERT INTO "content_generation_jobs" ("id", "topic_id", "status", "provider", "model", "prompt_version",
-       "attempt_count", "idempotency_key", "created_at", "updated_at")
-     VALUES (?, ?, 'queued', 'hudsai', ?, ?, 0, ?, ?, ?)`,
-    [jobId, String(topic.id), 'hermes-agent', PROMPT_VERSION, key, now, now],
-  )
+  try {
+    await db.run(
+      `INSERT INTO "content_generation_jobs" ("id", "topic_id", "status", "provider", "model", "prompt_version",
+         "attempt_count", "idempotency_key", "created_at", "updated_at")
+       VALUES (?, ?, 'queued', 'hudsai', ?, ?, 0, ?, ?, ?)`,
+      [jobId, String(topic.id), 'hermes-agent', PROMPT_VERSION, key, now, now],
+    )
+  } catch (error) {
+    // Two clicks can both pass the read above before either insert lands. The
+    // index is the arbiter, and its answer is the job the other click queued, so
+    // the loser returns that id rather than a 500 the panel cannot use.
+    const raced = await db.first<Record<string, unknown>>(
+      `SELECT "id", "status" FROM "content_generation_jobs" WHERE "idempotency_key" = ? AND "status" IN ('queued', 'running')
+        ORDER BY "created_at" DESC LIMIT 1`,
+      [key],
+    )
+    if (!raced) throw error
+    return { jobId: String(raced.id), reused: true, status: String(raced.status) }
+  }
   if (topic.status === 'IDEA') {
     await db.run(`UPDATE "content_topics" SET "status" = 'PLANNED', "updated_at" = ? WHERE "id" = ?`, [now, String(topic.id)])
   }

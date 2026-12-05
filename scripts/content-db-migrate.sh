@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Apply worker/migrations/0008_content_automation.sql to the *staging* D1
-# database and read the schema back, so the content panel is known to have its
-# tables before an admin opens it. Production is never a target: the database is
-# hard-coded to restnest-staging and a name that looks like production is refused.
+# Apply the content-automation schema (worker/migrations/0008 + 0009) to the
+# *staging* D1 database and read the schema back, so the content panel is known to
+# have its tables before an admin opens it. Production is never a target: the
+# database is hard-coded to restnest-staging and a name that looks like production
+# is refused.
 #
 # Usage: bash scripts/content-db-migrate.sh
 #   The Cloudflare API token is prompted for, never read from a file, never echoed.
@@ -11,14 +12,27 @@
 # Why not `wrangler d1 migrations apply`: restnest-staging was populated from a
 # Supabase export, and 0001-0007 were never recorded in wrangler's d1_migrations
 # table. `migrations apply` would replay 0001 from scratch and abort on the first
-# table that already exists, so this script runs exactly one file — which is
-# idempotent (CREATE TABLE IF NOT EXISTS, INSERT … ON CONFLICT DO NOTHING) and so
-# is safe to re-run.
+# table that already exists, so this script runs the content files by name — both
+# are idempotent (CREATE … IF NOT EXISTS, DROP INDEX IF EXISTS, INSERT … ON
+# CONFLICT DO NOTHING) and so are safe to re-run.
 set -euo pipefail
 
 WORKER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../worker" && pwd)"
 DATABASE="${STAGING_D1:-restnest-staging}"
-MIGRATION="${MIGRATION_FILE:-$WORKER_DIR/migrations/0008_content_automation.sql}"
+# MIGRATION_FILE applies one named file only (it was the original contract, and
+# re-running 0008 alone is still how a partial apply is repaired). By default both
+# content migrations run in order, because 0009 changes an index 0008 creates and
+# a database with only 0008 applied is a database where Generate 500s on retry.
+if [[ -n "${MIGRATION_FILE:-}" ]]; then
+  # Absolute, or relative to wherever the operator invoked the script — the apply
+  # below happens inside worker/, so a repo-root path would otherwise vanish.
+  case "$MIGRATION_FILE" in
+    /*) MIGRATIONS=("$MIGRATION_FILE") ;;
+    *) MIGRATIONS=("$PWD/$MIGRATION_FILE") ;;
+  esac
+else
+  MIGRATIONS=("$WORKER_DIR/migrations/0008_content_automation.sql" "$WORKER_DIR/migrations/0009_content_job_requeue.sql")
+fi
 TABLES=(content_topics content_generation_jobs content_articles content_research_sources
   content_reviews content_article_revisions content_publication_jobs content_media
   content_automation_settings)
@@ -28,7 +42,9 @@ if [[ "${DATABASE,,}" == *prod* || "${DATABASE,,}" == *"restnest-ca"* ]]; then
   echo "refusing to migrate $DATABASE: this script is staging-only" >&2
   exit 1
 fi
-[[ -f "$MIGRATION" ]] || { echo "migration not found: $MIGRATION" >&2; exit 1; }
+for migration in "${MIGRATIONS[@]}"; do
+  [[ -f "$migration" ]] || { echo "migration not found: $migration" >&2; exit 1; }
+done
 # Every wrangler call below runs inside worker/ so it reads the same
 # wrangler.toml the deploy does — the D1 binding is resolved by name here, and a
 # stray cwd could resolve a different account.
@@ -70,13 +86,15 @@ if [[ "$EXISTING" == "${#TABLES[@]}" ]]; then
 fi
 
 if [[ -z "${SKIP_APPLY:-}" ]]; then
-  echo "==> apply $(basename "$MIGRATION")"
-  # Wrangler prints the statements it runs; a non-zero exit is the only signal
-  # used here, because the transcript can contain nothing the panel depends on.
-  if ! (cd "$WORKER_DIR" && npx wrangler d1 execute "$DATABASE" --remote --file="$MIGRATION"); then
-    echo "  [FAIL] wrangler refused the migration" >&2
-    exit 1
-  fi
+  for migration in "${MIGRATIONS[@]}"; do
+    echo "==> apply $(basename "$migration")"
+    # Wrangler prints the statements it runs; a non-zero exit is the only signal
+    # used here, because the transcript can contain nothing the panel depends on.
+    if ! (cd "$WORKER_DIR" && npx wrangler d1 execute "$DATABASE" --remote --file="$migration"); then
+      echo "  [FAIL] wrangler refused $migration" >&2
+      exit 1
+    fi
+  done
 else
   echo "==> SKIP_APPLY set: verifying only"
 fi
@@ -94,6 +112,12 @@ done
 # and a missing one turns every claim into a table scan.
 INDEX_COUNT=$(d1 "SELECT count(*) AS n FROM sqlite_master WHERE type='index' AND name LIKE 'idx_content_%'" | head -1)
 check 'content indexes exist' 1 "$([[ "${INDEX_COUNT:-0}" -ge 6 ]] && echo 1 || echo 0)"
+# 0009 is an index *change*, so a table count cannot prove it ran. Without this
+# predicate a topic that has already produced one job can never be queued again.
+INDEX_SQL=$(d1 "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_content_jobs_idempotency'" | tr '\n' ' ')
+check 'the job key is unique only while pending' 1 \
+  "$(printf '%s' "$INDEX_SQL" | grep -qE "IS NOT NULL AND .status. IN \('queued', 'running'\)" && echo 1 || echo 0)"
+printf '  index: %s\n' "${INDEX_SQL:0:150}"
 
 echo "==> the seeded settings row"
 SEED=$(d1 "SELECT weekly_target, approval_required, generation_enabled, default_language FROM content_automation_settings WHERE id='default'" | head -1)

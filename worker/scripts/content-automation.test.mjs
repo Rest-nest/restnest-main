@@ -34,11 +34,13 @@ import {
 } from '../src/content-automation.mjs'
 
 const MIGRATION = readFileSync(new URL('../migrations/0008_content_automation.sql', import.meta.url), 'utf8')
+const REQUEUE_MIGRATION = readFileSync(new URL('../migrations/0009_content_job_requeue.sql', import.meta.url), 'utf8')
 const NOW = '2026-12-04T12:00:00.000Z'
 
 function db() {
   const database = new DatabaseSync(':memory:')
   database.exec(MIGRATION)
+  database.exec(REQUEUE_MIGRATION)
   return database
 }
 
@@ -527,6 +529,42 @@ test('a duplicate idempotency key cannot queue the same topic twice', () => {
   topic(database)
   queued(database, 'job-5', { key: 'same' })
   assert.throws(() => queued(database, 'job-6', { key: 'same' }), /UNIQUE constraint failed/)
+})
+
+// The panel's Generate button died with 500 enqueue_failed on any topic it had
+// drafted once, because a finished job kept the key reserved forever.
+test('a finished job frees its key, so a topic can be queued again', () => {
+  const database = db()
+  topic(database)
+  queued(database, 'job-first', { key: 'retry-me' })
+  database.prepare(`UPDATE content_generation_jobs SET status = 'failed', last_error = 'provider output was not valid JSON' WHERE id = 'job-first'`).run()
+
+  assert.doesNotThrow(() => queued(database, 'job-second', { key: 'retry-me' }))
+  const failed = database.prepare('SELECT status, last_error, attempt_count FROM content_generation_jobs WHERE id = ?').get('job-first')
+  // node:sqlite rows are null-prototype, so deepEqual needs a plain copy.
+  assert.deepEqual({ ...failed }, { status: 'failed', last_error: 'provider output was not valid JSON', attempt_count: 0 }, 'the old row stays as history')
+  // …and while the new attempt is live the key is reserved again.
+  assert.throws(() => queued(database, 'job-third', { key: 'retry-me' }), /UNIQUE constraint failed/)
+
+  const other = db()
+  topic(other)
+  queued(other, 'job-done', { key: 'won' })
+  other.prepare(`UPDATE content_generation_jobs SET status = 'success' WHERE id = 'job-done'`).run()
+  assert.doesNotThrow(() => queued(other, 'job-again', { key: 'won' }), 'a published draft must not lock the topic either')
+})
+
+test('the unique index and the reuse query agree on what pending means', () => {
+  const database = db()
+  const index = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_content_jobs_idempotency'")
+    .get()
+  assert.match(index.sql, /"idempotency_key" IS NOT NULL AND "status" IN \('queued', 'running'\)/)
+  // worker/src/index.ts queueGenerationJob() filters on the same two states; if
+  // either list changes alone, a re-queue is either a 500 or a duplicate job.
+  const handler = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
+  const reuse = handler.match(/FROM "content_generation_jobs" WHERE "idempotency_key" = \? AND "status" IN \(([^)]*)\)/)
+  assert.ok(reuse, 'queueGenerationJob no longer reads its reuse query the way this test expects')
+  assert.equal(reuse[1].replace(/\s/g, ''), "'queued','running'", 'the index predicate drifted away from the handler')
 })
 
 test('jobs are capped at 3 attempts, so a poisoned brief cannot loop forever', () => {

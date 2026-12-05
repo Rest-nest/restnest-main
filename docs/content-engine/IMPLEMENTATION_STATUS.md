@@ -10,10 +10,10 @@
 > `CHANGELOG.md` 2026-12-04, `KNOWN_ISSUES.md` §AI content and `docs/security/SECURITY_REVIEW_2026-12.md` §13.
 >
 > The verification figures below are superseded too: `npm test` for the engine is now
-> `node --experimental-sqlite --test worker/scripts/*.test.mjs` → **88/88** (33 content cases), plus
+> `node --experimental-sqlite --test worker/scripts/*.test.mjs` → **93/93** (see the 2026-12-05 note below), plus
 > `node --test scripts/content-runner/runner-core.test.mjs` → **23/23** and
 > `sudo bash scripts/content-runner/dry-run-installer.sh` → **40 checks** on the installer itself, and
-> `scripts/qa-content-check.sh` → **152 probes / 0 failures** against a copy of the local simulation.
+> `scripts/qa-content-check.sh` → **163 probes / 0 failures** against a copy of the local simulation.
 > The runner's model call has since been exercised against a live `hermes proxy` end to end (one draft:
 > 295 words, 763 tokens, cost 0, accepted by `parseDraft`/`validateDraft`); see `CHANGELOG.md`
 > 2026-12-04 and `docs/security/SECURITY_REVIEW_2026-12.md` §13 for what that run did and did not cover.
@@ -23,9 +23,14 @@
 > within a poll. What the Worker rejected is the interesting part: Hermes answered with literal newlines
 > inside the Markdown body, which is invalid JSON, so all three attempts died before an article row
 > existed. `parseDraft()` now repairs that shape (`PROMPT_VERSION` `2026-12-04.2`), and a draft accepted
-> *by the deployed bundle* still waits on one deploy + re-run (`DEPLOY=1 bash scripts/qa-first-draft.sh`).
+> *by the deployed bundle* still waits on one migrate + deploy + re-run (`bash scripts/content-db-migrate.sh`,
+> then `DEPLOY=1 bash scripts/qa-first-draft.sh`). A second press of Generate also used to answer **500**:
+> the idempotency index was unique over finished jobs while the handler only reuses pending ones, so
+> `worker/migrations/0009_content_job_requeue.sql` scopes it to `('queued','running')` — staging's D1 has
+> 0008 only until that script runs.
 > `generation_enabled` stays off and `approved_source_domains` empty between runs; the driver sets both and
-> restores them. Worker suite: **91/91** since the repair landed.
+> restores them. Worker suite: **93/93** and `scripts/qa-content-check.sh` **163 probes / 0 failures** as of
+> 2026-12-05.
 > The `supabase/migrations/20261128000002_content_automation.sql` reference is historical — D1 has no
 > RLS, so nothing here enforces row-level policies on staging.
 >

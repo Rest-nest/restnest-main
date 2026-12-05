@@ -316,9 +316,13 @@ if [[ "$TARGET" == sim ]]; then
   head2 'sim: copy the local state and apply the content migration to the copy'
   [[ -d "$WORKER_DIR/.wrangler/state" ]] || refuse 'no worker/.wrangler/state to copy; run one `wrangler d1 execute --local` first'
   cp -a "$WORKER_DIR/.wrangler/state" "$STATE_DIR" || refuse 'could not copy the local sim state'
-  ( cd "$WORKER_DIR" && npx wrangler d1 execute "$DATABASE" --local --persist-to "$STATE_DIR" \
-      --file=migrations/0008_content_automation.sql ) >/dev/null 2>&1 \
-    || refuse 'the copied database refused migration 0008'
+  # Both content files: 0009 is the index change that lets a topic whose job
+  # already ended be queued again, and a sim without it cannot show that.
+  for migration in 0008_content_automation.sql 0009_content_job_requeue.sql; do
+    ( cd "$WORKER_DIR" && npx wrangler d1 execute "$DATABASE" --local --persist-to "$STATE_DIR" \
+        --file="migrations/$migration" ) >/dev/null 2>&1 \
+      || refuse "the copied database refused migration $migration"
+  done
   check 'content tables in the copy' 9 "$(d1val "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'content_%'")"
   # Two runners cannot race for one queued job: if the installed service is alive it
   # would claim the sim's job and post a draft built from the sim's prompt. Stopping
@@ -580,6 +584,27 @@ if [[ "$DRY_RUN" != 1 ]]; then
       "$(d1val "SELECT COALESCE(publish_date,'') FROM blog_posts WHERE id=(SELECT blog_post_id FROM content_articles WHERE id='$ARTICLE_ID')")"
     check 'nothing approved the article' '' "$(d1val "SELECT COALESCE(approved_by,'') FROM content_articles WHERE id='$ARTICLE_ID'")"
     check 'the topic did not run past PLANNED' 'PLANNED' "$(d1val "SELECT status FROM content_topics WHERE id='$TOPIC_ID'")"
+  fi
+
+  # 0009's reason for existing: before it, a topic with one finished job answered
+  # 500 enqueue_failed to every further Generate click, because the idempotency key
+  # stayed reserved by a row that was never going to move again.
+  head2 'the same topic can be queued a second time'
+  INDEX_SQL="$(d1val "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_content_jobs_idempotency'")"
+  case "$INDEX_SQL" in
+    *"'queued', 'running'"*) check 'the key is unique only while pending' 1 1 ;;
+    *) check 'the key is unique only while pending' 1 "0 — $INDEX_SQL" ;;
+  esac
+  if [[ "$TARGET" == sim ]]; then
+    req POST /admin/content/generate "{\"topicId\":\"$TOPIC_ID\"}"
+    check 'a finished job does not answer 500' ok "$( [[ "$CODE" == 200 || "$CODE" == 202 ]] && echo ok || echo "$CODE" )"
+    SECOND_JOB_ID="$(printf '%s' "$BODY" | pick 'd["jobId"]')"
+    [[ -n "$SECOND_JOB_ID" ]] && d1 "DELETE FROM content_generation_jobs WHERE id='$(sqlq "$SECOND_JOB_ID")'" >/dev/null
+  else
+    # Deliberately not POSTed on staging: a second accepted queue entry is claimed
+    # by the live runner inside one poll and spends a model call on a draft nobody
+    # asked for. The index predicate above is the same fact, read from storage.
+    say '  [note] the POST itself is left untested here: the installed runner would claim that job and spend a second draft'
   fi
 
   if [[ "$TARGET" == staging ]]; then
