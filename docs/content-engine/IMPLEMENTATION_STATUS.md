@@ -23,11 +23,14 @@
 > within a poll. What the Worker rejected is the interesting part: Hermes answered with literal newlines
 > inside the Markdown body, which is invalid JSON, so all three attempts died before an article row
 > existed. `parseDraft()` now repairs that shape (`PROMPT_VERSION` `2026-12-04.2`), and a draft accepted
-> *by the deployed bundle* still waits on one migrate + deploy + re-run (`bash scripts/content-db-migrate.sh`,
-> then `DEPLOY=1 bash scripts/qa-first-draft.sh`). A second press of Generate also used to answer **500**:
+> *by the deployed bundle* happened on 2026-12-05: `content-db-migrate.sh` applied 0009 to
+> `restnest-staging`, `DEPLOY=1 bash scripts/qa-first-draft.sh` published Worker
+> `0b34712c-1d70-48db-bac1-5d7d9c16f015` (26/26 probes) and the queue returned
+> `success` on attempt 1 — article `4b92ba89`, 254 words, READY_FOR_REVIEW, `blog_posts` left `Draft`.
+> A second press of Generate also used to answer **500**:
 > the idempotency index was unique over finished jobs while the handler only reuses pending ones, so
-> `worker/migrations/0009_content_job_requeue.sql` scopes it to `('queued','running')` — staging's D1 has
-> 0008 only until that script runs.
+> `worker/migrations/0009_content_job_requeue.sql` scopes it to `('queued','running')` — and that file
+> is now applied on staging, which is what makes an already-drafted topic queueable again.
 > `generation_enabled` stays off and `approved_source_domains` empty between runs; the driver sets both and
 > restores them. Worker suite: **93/93** and `scripts/qa-content-check.sh` **163 probes / 0 failures** as of
 > 2026-12-05.

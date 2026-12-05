@@ -478,8 +478,16 @@ else
   observe 'jobId' "$JOB_ID"
   check 'the topic moved IDEA -> PLANNED' PLANNED \
     "$(d1val "SELECT status FROM content_topics WHERE id='$TOPIC_ID'")"
-  check 'the job sits in the queue' queued \
-    "$(d1val "SELECT status FROM content_generation_jobs WHERE id='$JOB_ID'")"
+  # The job has to be *live* — queued, or already claimed. On the box with the
+  # runner installed the second reading regularly wins: the unit polls every 20 s
+  # and this D1 read happens a statement later, so the job can already be `running`
+  # here. That is the outcome the wait below is working towards, so failing it would
+  # turn a healthy queue into a red run — which is exactly what happened on the
+  # first staging draft. Anything else means the row never entered the queue.
+  JOB_NOW="$(d1val "SELECT status FROM content_generation_jobs WHERE id='$JOB_ID'")"
+  case "$JOB_NOW" in queued|running) JOB_LIVE=1 ;; *) JOB_LIVE=0 ;; esac
+  check 'the job is live in the queue' 1 "$JOB_LIVE"
+  [[ "$JOB_NOW" == running ]] && say "            it is already $JOB_NOW: the runner claimed it before this read"
   # The runner takes the oldest queued job, so anything already in the queue on this
   # database is served before ours and eats into WAIT_SECONDS. Say so rather than
   # letting a slow wait look like a broken runner.
