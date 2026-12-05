@@ -56,7 +56,7 @@ Status convention used below: `[x]` means the code exists and was verified local
 
 ### 2.2 Repository and documentation foundation
 
-- [x] `Rest-nest/restnest-main` cloned to `/root/restnest-main`; initial tree clean, one commit `8bb1c5e`, only a one-line README.
+- [x] `Rest-nest/restnest-main` cloned to `/root/restnest-main`; initial tree clean, one commit `ce11d1a`, only a one-line README.
 - [x] Specification package copied from `/root/PRD-DOCS` into the canonical repo root, preserving structure.
 - [x] Original one-line README preserved as `README.original.md`.
 - [x] Three specs referenced by `README.md` but absent from the package were authored as drafts:
@@ -129,13 +129,13 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 
 ### 2.6 Canonical source import and CI foundation
 
-- [x] All 560 tracked source files imported into `Rest-nest/restnest-main` from the repaired local commit `d309765` (commit `f98d651`). Canonical `README.md` preserved; source README saved as `README.source.md`. No `.env` files or secrets included.
+- [x] All 560 tracked source files imported into `Rest-nest/restnest-main` from the repaired local commit `d309765` (commit `4d41e47`). Canonical `README.md` preserved; source README saved as `README.source.md`. No `.env` files or secrets included.
 - [x] Verified the imported tree in its canonical location: root admin build exit 0, legacy Vite build exit 0, Next.js build exit 0 with placeholder env, Next.js `npm test` exit 0 (22/22 tests pass).
 - [x] Added `.github/workflows/ci.yml` with blocking install/build for all three apps, blocking Next.js tests, advisory lint, and secret-hygiene checks. CI never pings search engines.
 - [x] Added a `test` script to the Next.js package so the existing 22 tests run in CI.
 - [x] CI workflow published and **active** on GitHub (`.github/workflows/ci.yml`); post-fix run `46171646831` completed **success** (4/4 jobs). Token scopes now include `workflow`.
 - [x] Admin lint scoped to `eslint src --ext .ts,.tsx`: 211 problems (193 errors, 18 warnings) across 53 files. The earlier 370/309 figure came from unscoped `eslint .` covering all three app trees; Next.js lint is 33 problems (29 errors, 4 warnings).
-- [x] First CI run `46171349028` caught a real defect: the legacy app imported `lucide-react` without declaring it and only built locally because the root admin `node_modules` resolved it. Fixed in `2b8b23e`; rerun `46171646831` completed **success** with all four jobs green.
+- [x] First CI run `46171349028` caught a real defect: the legacy app imported `lucide-react` without declaring it and only built locally because the root admin `node_modules` resolved it. Fixed in `bdb010f`; rerun `46171646831` completed **success** with all four jobs green.
 
 ---
 
@@ -242,12 +242,12 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 ### Phase 2 — Repository foundation and CI
 
 - [x] Establish consistent scripts and checks across apps — `test` script added to Next.js.
-- [x] Replace broken Next.js `next lint` script with a working ESLint command (commit `f98d651`).
-- [x] Repair legacy Vite `PropertyGallery.tsx` syntax errors so its build passes (commit `f98d651`).
+- [x] Replace broken Next.js `next lint` script with a working ESLint command (commit `4d41e47`).
+- [x] Repair legacy Vite `PropertyGallery.tsx` syntax errors so its build passes (commit `4d41e47`).
 - [x] Gate IndexNow notifications behind an explicit flag so builds cannot ping production search engines.
-- [x] Import verified source into the canonical repo (commit `f98d651`).
-- [x] Add CI: install, test, build, advisory lint, secret scan (commit `b0add50`, published and active).
-- [x] Scope admin lint to its own source tree (commit `220f004`).
+- [x] Import verified source into the canonical repo (commit `4d41e47`).
+- [x] Add CI: install, test, build, advisory lint, secret scan (commit `accda39`, published and active).
+- [x] Scope admin lint to its own source tree (commit `154d495`).
 - [ ] Reduce/triage the remaining 182 admin lint errors; Next.js lint is clean with 0 errors and 0 warnings. Add rules only where justified rather than blanket suppression.
 - [ ] Configure staging deployment workflow to `restnestnew.clubemkt.digital`.
 - [ ] Centralize environment-specific configuration.
@@ -413,7 +413,7 @@ A feature is complete only when:
 | Date | Command / action | Result |
 |---|---|---|
 | 2026-11-28 | `ssh root@77.216.136.111 'whoami; hostname; ls -la'` | `root`, `vmi3794435`, root folders listed |
-| 2026-11-28 | `git clone https://github.com/Rest-nest/restnest-main.git /root/restnest-main` | Clean `main`, HEAD `8bb1c5e` |
+| 2026-11-28 | `git clone https://github.com/Rest-nest/restnest-main.git /root/restnest-main` | Clean `main`, HEAD `ce11d1a` |
 | 2026-11-28 | `cp -R /root/PRD-DOCS/. /root/restnest-main/` | Spec package placed in repo root |
 | 2026-11-28 | Device-code flow with `gh` CLI | Logged in as `hudsonargollo`, scope `repo` |
 | 2026-11-28 | `git clone https://github.com/RestNestHQ/restnest.git /root/restnest-app` | Private repo cloned, HEAD `8755f5f` |
@@ -426,16 +426,16 @@ A feature is complete only when:
 | 2026-11-28 | ADR-001..005 authored from source evidence | Drafted in `docs/adr/`, linked from `DECISIONS.md` |
 | 2026-11-28 | Patched `PropertyGallery.tsx`, `package.json`, `ping-search-engines.mjs` | Local commit `d309765`; legacy build exit 0; lint script executes; IndexNow gated |
 | 2026-11-28 | Source-repo push attempted | Not required — private repo is reference-only; all commits go to canonical |
-| 2026-11-28 | `git archive d309765` imported into canonical | Commit `f98d651`: 560 files, 100,167 insertions; no `.env` files |
+| 2026-11-28 | `git archive d309765` imported into canonical | Commit `4d41e47`: 560 files, 100,167 insertions; no `.env` files |
 | 2026-11-28 | `npm ci && npm run build` in canonical for all three apps | Exit 0 for all builds |
 | 2026-11-28 | `npm test` in canonical Next.js app | 22 tests, 22 pass |
-| 2026-11-28 | Added `.github/workflows/ci.yml` | Commit `b0add50`; GitHub reports workflow active |
+| 2026-11-28 | Added `.github/workflows/ci.yml` | Commit `accda39`; GitHub reports workflow active |
 | 2026-11-28 | `gh auth refresh --hostname github.com -s workflow` | Token scopes: `gist`, `read:org`, `repo`, `workflow` |
-| 2026-11-28 | Pushed CI and scoped admin lint | Commits `b0add50`, `220f004`; CI run `46171349028` started |
+| 2026-11-28 | Pushed CI and scoped admin lint | Commits `accda39`, `154d495`; CI run `46171349028` started |
 | 2026-11-28 | CI run `46171349028` result | Admin/Next.js/secrets pass; legacy fails on undeclared `lucide-react` |
-| 2026-11-28 | Declared `lucide-react` in legacy app | Commit `2b8b23e`; isolated legacy build exit 0 |
+| 2026-11-28 | Declared `lucide-react` in legacy app | Commit `bdb010f`; isolated legacy build exit 0 |
 | 2026-11-28 | CI run `46171646831` result | **Success** — admin, legacy, Next.js and secret-hygiene jobs all green |
-| 2026-11-28 | Docs-only commit `a7b0d55` | CI run `46172049917` also green (4/4 jobs) |
+| 2026-11-28 | Docs-only commit `9cc6754` | CI run `46172049917` also green (4/4 jobs) |
 
 | 2026-11-28 | `npm test` after analytics/content implementation | 37 tests, 37 pass (22 existing + 15 new) |
 | 2026-11-28 | `npm test` after consent hardening | 41 tests, 41 pass (+4 consent/deduplication) |
@@ -443,19 +443,19 @@ A feature is complete only when:
 | 2026-11-28 | `npm run build` in canonical admin app | Exit 0; Content Studio and First-party panel chunks emitted |
 | 2026-11-28 | `npm run build` in canonical Next.js app (placeholder env) | Exit 0; analytics/content API routes and `proxy` compiled |
 | 2026-11-28 | Automation routes inspected for authorization | All `/api/admin/*` require a Supabase admin Bearer token; CORS origin allow-list present |
-| 2026-11-28 | CI run `46175631562` for commit `4edb9a7` | **Success** — admin, legacy, Next.js and secret-hygiene jobs all green (4/4) |
-| 2026-11-28 | CI run `46177469466` for commit `42f9512` | **Success** — consent hardening verified, 4/4 jobs green |
-| 2026-11-28 | CI run `46177800706` for commit `40a0924` | **Success** — legacy pixel removal verified, 4/4 jobs green |
-| 2026-11-28 | CI run `46178916417` for commit `90af816` | **Success** — lint fixes verified, 4/4 jobs green |
-| 2026-11-28 | CI run `46183001840` for commit `955bf6c` | **Success** — gallery lint cleanup verified, 4/4 jobs green |
-| 2026-11-28 | CI run `46189079653` for commit `e3cdb11` | **Success** — sitemap hardening verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46175631562` for commit `d25a08e` | **Success** — admin, legacy, Next.js and secret-hygiene jobs all green (4/4) |
+| 2026-11-28 | CI run `46177469466` for commit `1c53969` | **Success** — consent hardening verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46177800706` for commit `dfbd2c5` | **Success** — legacy pixel removal verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46178916417` for commit `1301dd9` | **Success** — lint fixes verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46183001840` for commit `49c5ed5` | **Success** — gallery lint cleanup verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46189079653` for commit `eac479b` | **Success** — sitemap hardening verified, 4/4 jobs green |
 | 2026-12-01 | Read-only Supabase MCP export | 10 schemas, 37 public tables, 17,628 rows, 5 safe auth users, 2 storage bucket metadata records |
 | 2026-12-01 | `wrangler whoami` and `wrangler d1 list` | ClubeMKT account verified; 22 D1 databases, no RestNest database before this phase |
 | 2026-12-01 | `wrangler d1 create restnest-staging` | Staging D1 created in `ENAM`; no production resource changed |
 | 2026-12-01 | Generator unit tests / Worker typecheck / Wrangler dry-run | 5/5 tests pass; typecheck pass; bundle dry-run pass; no deployment |
 | 2026-12-01 | Local and remote schema/seed load | 156 schema queries and 17,633 row inserts executed in each environment |
 | 2026-12-01 | Staging row-count and integrity verification | 38/38 tables match; 17,633 rows; foreign-key check clean; exported snapshot integrity check `ok` |
-| 2026-12-01 | Commit `58c81db` pushed to canonical `main` | CI run `46608585535` completed **success**, 5/5 jobs |
+| 2026-12-01 | Commit `9ad74ef` pushed to canonical `main` | CI run `46608585535` completed **success**, 5/5 jobs |
 | 2026-12-01 | ADR-008 and rewrite plan drafted | Plan only; no implementation, Cloudflare write or production change |
 
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
@@ -465,7 +465,7 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 ## 6. Open questions, blockers and decisions required
 
 - [!] Real Supabase URLs/keys and other provider credentials are required for a truthful Next.js build and runtime verification.
-- [x] CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green. Latest run `46608585535` for `58c81db` is **success, 5/5 jobs** including the new D1 Worker job.
+- [x] CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green. Latest run `46608585535` for `9ad74ef` is **success, 5/5 jobs** including the new D1 Worker job.
 - [!] ADR-002 requires client approval before public-site consolidation. ADR-007 is accepted for staging and supersedes ADR-001 for target direction.
 - [!] 182 admin lint errors remain; Next.js lint is clean (0 errors, 0 warnings). Fix code and types first, then adjust rules deliberately.
 - [x] Cloudflare account verified read-only and staging D1 created; production DNS/hosting topology remains unverified.
@@ -487,8 +487,8 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [x] `docs/database/D1_STAGING.md`, `docs/database/D1_APPLICATION_REWRITE.md` and `worker/` — staging D1 scaffold, schema generator, parity evidence and proposed rewrite plan.
 - [x] Specification package in the repo root, including the three newly authored draft specs.
 - [x] Commit pushed to `Rest-nest/restnest-main` on `main`.
-- [x] Source imported into canonical (`f98d651`) with all repairs.
-- [x] CI workflow published and active (`b0add50`); admin lint scoped (`220f004`); dependency fix and green CI (`2b8b23e`, run `46171646831`).
+- [x] Source imported into canonical (`4d41e47`) with all repairs.
+- [x] CI workflow published and active (`accda39`); admin lint scoped (`154d495`); dependency fix and green CI (`bdb010f`, run `46171646831`).
 - [x] Analytics and blog automation implementation, documented in `docs/analytics/IMPLEMENTATION_STATUS.md` and `docs/content-engine/IMPLEMENTATION_STATUS.md` (code verified locally; staging pending).
 
 **Client acceptance items:**
@@ -520,12 +520,12 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 ### Phase 2 — Repository foundation and CI
 
 - [x] Establish consistent scripts and checks across apps — `test` script added to Next.js.
-- [x] Replace broken Next.js `next lint` script with a working ESLint command (commit `f98d651`).
-- [x] Repair legacy Vite `PropertyGallery.tsx` syntax errors so its build passes (commit `f98d651`).
+- [x] Replace broken Next.js `next lint` script with a working ESLint command (commit `4d41e47`).
+- [x] Repair legacy Vite `PropertyGallery.tsx` syntax errors so its build passes (commit `4d41e47`).
 - [x] Gate IndexNow notifications behind an explicit flag so builds cannot ping production search engines.
-- [x] Import verified source into the canonical repo (commit `f98d651`).
-- [x] Add CI: install, test, build, advisory lint, secret scan (commit `b0add50`, published and active).
-- [x] Scope admin lint to its own source tree (commit `220f004`).
+- [x] Import verified source into the canonical repo (commit `4d41e47`).
+- [x] Add CI: install, test, build, advisory lint, secret scan (commit `accda39`, published and active).
+- [x] Scope admin lint to its own source tree (commit `154d495`).
 - [ ] Reduce/triage the remaining 182 admin lint errors; Next.js lint is clean with 0 errors and 0 warnings. Add rules only where justified rather than blanket suppression.
 - [ ] Configure staging deployment workflow to `restnestnew.clubemkt.digital`.
 - [ ] Centralize environment-specific configuration.
@@ -691,7 +691,7 @@ A feature is complete only when:
 | Date | Command / action | Result |
 |---|---|---|
 | 2026-11-28 | `ssh root@77.216.136.111 'whoami; hostname; ls -la'` | `root`, `vmi3794435`, root folders listed |
-| 2026-11-28 | `git clone https://github.com/Rest-nest/restnest-main.git /root/restnest-main` | Clean `main`, HEAD `8bb1c5e` |
+| 2026-11-28 | `git clone https://github.com/Rest-nest/restnest-main.git /root/restnest-main` | Clean `main`, HEAD `ce11d1a` |
 | 2026-11-28 | `cp -R /root/PRD-DOCS/. /root/restnest-main/` | Spec package placed in repo root |
 | 2026-11-28 | Device-code flow with `gh` CLI | Logged in as `hudsonargollo`, scope `repo` |
 | 2026-11-28 | `git clone https://github.com/RestNestHQ/restnest.git /root/restnest-app` | Private repo cloned, HEAD `8755f5f` |
@@ -704,16 +704,16 @@ A feature is complete only when:
 | 2026-11-28 | ADR-001..005 authored from source evidence | Drafted in `docs/adr/`, linked from `DECISIONS.md` |
 | 2026-11-28 | Patched `PropertyGallery.tsx`, `package.json`, `ping-search-engines.mjs` | Local commit `d309765`; legacy build exit 0; lint script executes; IndexNow gated |
 | 2026-11-28 | Source-repo push attempted | Not required — private repo is reference-only; all commits go to canonical |
-| 2026-11-28 | `git archive d309765` imported into canonical | Commit `f98d651`: 560 files, 100,167 insertions; no `.env` files |
+| 2026-11-28 | `git archive d309765` imported into canonical | Commit `4d41e47`: 560 files, 100,167 insertions; no `.env` files |
 | 2026-11-28 | `npm ci && npm run build` in canonical for all three apps | Exit 0 for all builds |
 | 2026-11-28 | `npm test` in canonical Next.js app | 22 tests, 22 pass |
-| 2026-11-28 | Added `.github/workflows/ci.yml` | Commit `b0add50`; GitHub reports workflow active |
+| 2026-11-28 | Added `.github/workflows/ci.yml` | Commit `accda39`; GitHub reports workflow active |
 | 2026-11-28 | `gh auth refresh --hostname github.com -s workflow` | Token scopes: `gist`, `read:org`, `repo`, `workflow` |
-| 2026-11-28 | Pushed CI and scoped admin lint | Commits `b0add50`, `220f004`; CI run `46171349028` started |
+| 2026-11-28 | Pushed CI and scoped admin lint | Commits `accda39`, `154d495`; CI run `46171349028` started |
 | 2026-11-28 | CI run `46171349028` result | Admin/Next.js/secrets pass; legacy fails on undeclared `lucide-react` |
-| 2026-11-28 | Declared `lucide-react` in legacy app | Commit `2b8b23e`; isolated legacy build exit 0 |
+| 2026-11-28 | Declared `lucide-react` in legacy app | Commit `bdb010f`; isolated legacy build exit 0 |
 | 2026-11-28 | CI run `46171646831` result | **Success** — admin, legacy, Next.js and secret-hygiene jobs all green |
-| 2026-11-28 | Docs-only commit `a7b0d55` | CI run `46172049917` also green (4/4 jobs) |
+| 2026-11-28 | Docs-only commit `9cc6754` | CI run `46172049917` also green (4/4 jobs) |
 
 | 2026-11-28 | `npm test` after analytics/content implementation | 37 tests, 37 pass (22 existing + 15 new) |
 | 2026-11-28 | `npm test` after consent hardening | 41 tests, 41 pass (+4 consent/deduplication) |
@@ -721,19 +721,19 @@ A feature is complete only when:
 | 2026-11-28 | `npm run build` in canonical admin app | Exit 0; Content Studio and First-party panel chunks emitted |
 | 2026-11-28 | `npm run build` in canonical Next.js app (placeholder env) | Exit 0; analytics/content API routes and `proxy` compiled |
 | 2026-11-28 | Automation routes inspected for authorization | All `/api/admin/*` require a Supabase admin Bearer token; CORS origin allow-list present |
-| 2026-11-28 | CI run `46175631562` for commit `4edb9a7` | **Success** — admin, legacy, Next.js and secret-hygiene jobs all green (4/4) |
-| 2026-11-28 | CI run `46177469466` for commit `42f9512` | **Success** — consent hardening verified, 4/4 jobs green |
-| 2026-11-28 | CI run `46177800706` for commit `40a0924` | **Success** — legacy pixel removal verified, 4/4 jobs green |
-| 2026-11-28 | CI run `46178916417` for commit `90af816` | **Success** — lint fixes verified, 4/4 jobs green |
-| 2026-11-28 | CI run `46183001840` for commit `955bf6c` | **Success** — gallery lint cleanup verified, 4/4 jobs green |
-| 2026-11-28 | CI run `46189079653` for commit `e3cdb11` | **Success** — sitemap hardening verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46175631562` for commit `d25a08e` | **Success** — admin, legacy, Next.js and secret-hygiene jobs all green (4/4) |
+| 2026-11-28 | CI run `46177469466` for commit `1c53969` | **Success** — consent hardening verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46177800706` for commit `dfbd2c5` | **Success** — legacy pixel removal verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46178916417` for commit `1301dd9` | **Success** — lint fixes verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46183001840` for commit `49c5ed5` | **Success** — gallery lint cleanup verified, 4/4 jobs green |
+| 2026-11-28 | CI run `46189079653` for commit `eac479b` | **Success** — sitemap hardening verified, 4/4 jobs green |
 | 2026-12-01 | Read-only Supabase MCP export | 10 schemas, 37 public tables, 17,628 rows, 5 safe auth users, 2 storage bucket metadata records |
 | 2026-12-01 | `wrangler whoami` and `wrangler d1 list` | ClubeMKT account verified; 22 D1 databases, no RestNest database before this phase |
 | 2026-12-01 | `wrangler d1 create restnest-staging` | Staging D1 created in `ENAM`; no production resource changed |
 | 2026-12-01 | Generator unit tests / Worker typecheck / Wrangler dry-run | 5/5 tests pass; typecheck pass; bundle dry-run pass; no deployment |
 | 2026-12-01 | Local and remote schema/seed load | 156 schema queries and 17,633 row inserts executed in each environment |
 | 2026-12-01 | Staging row-count and integrity verification | 38/38 tables match; 17,633 rows; foreign-key check clean; exported snapshot integrity check `ok` |
-| 2026-12-01 | Commit `58c81db` pushed to canonical `main` | CI run `46608585535` completed **success**, 5/5 jobs |
+| 2026-12-01 | Commit `9ad74ef` pushed to canonical `main` | CI run `46608585535` completed **success**, 5/5 jobs |
 | 2026-12-01 | ADR-008 and rewrite plan drafted | Plan only; no implementation, Cloudflare write or production change |
 
 Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/tmp/next-lint.log`, `/tmp/next-build.log`, `/tmp/next-build-placeholder.log`, `/tmp/react-build.log`, `/tmp/react-build-final.log` and `/tmp/next-lint-final.log` on the server during the session.
@@ -743,7 +743,7 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 ## 6. Open questions, blockers and decisions required
 
 - [!] Real Supabase URLs/keys and other provider credentials are required for a truthful Next.js build and runtime verification.
-- [x] CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green. Latest run `46608585535` for `58c81db` is **success, 5/5 jobs** including the new D1 Worker job.
+- [x] CI run `46171646831` completed **success**: admin, legacy, Next.js and secret-hygiene jobs all green. Latest run `46608585535` for `9ad74ef` is **success, 5/5 jobs** including the new D1 Worker job.
 - [!] ADR-002 requires client approval before public-site consolidation. ADR-007 is accepted for staging and supersedes ADR-001 for target direction.
 - [!] 182 admin lint errors remain; Next.js lint is clean (0 errors, 0 warnings). Fix code and types first, then adjust rules deliberately.
 - [x] Cloudflare account verified read-only and staging D1 created; production DNS/hosting topology remains unverified.
@@ -765,8 +765,8 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [x] `docs/database/D1_STAGING.md`, `docs/database/D1_APPLICATION_REWRITE.md` and `worker/` — staging D1 scaffold, schema generator, parity evidence and proposed rewrite plan.
 - [x] Specification package in the repo root, including the three newly authored draft specs.
 - [x] Commit pushed to `Rest-nest/restnest-main` on `main`.
-- [x] Source imported into canonical (`f98d651`) with all repairs.
-- [x] CI workflow published and active (`b0add50`); admin lint scoped (`220f004`); dependency fix and green CI (`2b8b23e`, run `46171646831`).
+- [x] Source imported into canonical (`4d41e47`) with all repairs.
+- [x] CI workflow published and active (`accda39`); admin lint scoped (`154d495`); dependency fix and green CI (`bdb010f`, run `46171646831`).
 - [x] Analytics and blog automation implementation, documented in `docs/analytics/IMPLEMENTATION_STATUS.md` and `docs/content-engine/IMPLEMENTATION_STATUS.md` (code verified locally; staging pending).
 
 **Client acceptance items:**

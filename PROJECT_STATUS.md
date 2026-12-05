@@ -22,7 +22,7 @@
 
 ## Verified during 2026-11-28 setup
 
-- [x] `Rest-nest/restnest-main` is publicly readable; `HEAD` = `8bb1c5e9740386fb644b7b6e2ff67fe0079e185c`. Cloned to `/root/restnest-main`; initial tree was clean with only a one-line README.
+- [x] `Rest-nest/restnest-main` is publicly readable; `HEAD` = `ce11d1a455032bd66a16ce219277753387e52dea`. Cloned to `/root/restnest-main`; initial tree was clean with only a one-line README.
 - [x] Copied the specification package from `/root/PRD-DOCS` into the repository root. Original README preserved as `README.original.md`.
 - [x] Added the three specs referenced by `README.md` but missing from the package: `docs/database/DATABASE_AND_MIGRATION.md`, `docs/infrastructure/INFRASTRUCTURE_AND_DEPLOYMENT.md`, `docs/security/SECURITY_AND_PRIVACY.md`. Drafts only, not verified implementations.
 - [x] GitHub CLI installed on the server and authenticated as `hudsonargollo` (scopes: `gist`, `read:org`, `repo`, `workflow`). Git operations configured for HTTPS.
@@ -90,7 +90,7 @@ Local reference commit `d309765` in `/root/restnest-app` (`main` ahead of `origi
 
 Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.js lint command now runs but still reports pre-existing errors; they are not suppressed or claimed fixed.
 
-## Canonical source import and CI (Phase 2, commit `f98d651` + `b0add50`)
+## Canonical source import and CI (Phase 2, commit `4d41e47` + `accda39`)
 
 - [x] All 560 tracked source files imported into `Rest-nest/restnest-main` from source commit `d309765`, including the three repairs. Canonical `README.md` preserved; source README saved as `README.source.md`. No `.env` files or secrets included.
 - [x] Verified the imported tree in its canonical location:
@@ -108,8 +108,8 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Added `.github/workflows/ci.yml`: blocking install/build for all three apps, blocking Next.js tests, advisory lint while debt is triaged, and secret hygiene checks (reject tracked `.env`, scan common secret patterns). CI never pings search engines.
 - [x] Added `"test": "node --test src/lib/guest-portal/*.test.mjs"` to the Next.js package.
 - [x] Granted `workflow` scope and published CI: GitHub reports the workflow as **active** at `.github/workflows/ci.yml`. Post-fix run `46171646831` completed **success** with all four jobs green; a later docs-only commit also stayed green (`46172049917`). Token scopes now `gist`, `read:org`, `repo`, `workflow`.
-- [x] Scoped the admin lint script to `eslint src --ext .ts,.tsx` (commit `220f004`). Before the source import, root `eslint .` reported 370 problems because it covered all three app trees; the admin-only figure is **211 problems (193 errors, 18 warnings) across 53 files**. Dominant rules: `no-explicit-any` 113, `no-unused-vars` 72, `exhaustive-deps` 13, `react-refresh` 5. Next.js lint is **33 problems (29 errors, 4 warnings)** across 4 files.
-- [x] First CI run `46171349028` completed: admin, Next.js and secret-hygiene jobs passed; the legacy job failed with `TS2307: Cannot find module 'lucide-react'` in `src/components/PropertyCard.tsx`. The import was undeclared in `restnest-react/package.json` and had resolved locally from the root admin `node_modules`. Fixed in commit `2b8b23e` by declaring `lucide-react@^0.446.0` and updating the lockfile. Second run `46171646831` completed **success** with all four jobs green (admin, legacy, Next.js, secret hygiene).
+- [x] Scoped the admin lint script to `eslint src --ext .ts,.tsx` (commit `154d495`). Before the source import, root `eslint .` reported 370 problems because it covered all three app trees; the admin-only figure is **211 problems (193 errors, 18 warnings) across 53 files**. Dominant rules: `no-explicit-any` 113, `no-unused-vars` 72, `exhaustive-deps` 13, `react-refresh` 5. Next.js lint is **33 problems (29 errors, 4 warnings)** across 4 files.
+- [x] First CI run `46171349028` completed: admin, Next.js and secret-hygiene jobs passed; the legacy job failed with `TS2307: Cannot find module 'lucide-react'` in `src/components/PropertyCard.tsx`. The import was undeclared in `restnest-react/package.json` and had resolved locally from the root admin `node_modules`. Fixed in commit `bdb010f` by declaring `lucide-react@^0.446.0` and updating the lockfile. Second run `46171646831` completed **success** with all four jobs green (admin, legacy, Next.js, secret hygiene).
 
 ## Analytics and blog automation implementation (2026-11-28, code verified locally)
 
@@ -124,12 +124,12 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Added admin UI: Analytics → First-party tab and a Content Studio section with review queue, editor, topics and settings. `VITE_AUTOMATION_API_ORIGIN` must be set explicitly so staging never targets production by accident.
 - [x] Verification: `npm test` 45/45 pass; admin build exit 0; Next.js build exit 0 with placeholder Supabase env (15 API routes compiled).
 - [x] Hardened sitemap generation: published properties, experiences and blog posts use safe slug/date handling and deduplication; `NEXT_PUBLIC_SITE_URL` drives sitemap, robots and metadata with a production fallback.
-- [x] CI run `46175631562` for commit `4edb9a7` completed **success** with all four jobs green (admin, legacy, Next.js, secret hygiene).
-- [x] CI run `46177469466` for commit `42f9512` completed **success** with all four jobs green (consent hardening).
-- [x] CI run `46177800706` for commit `40a0924` completed **success** with all four jobs green (legacy pixel removal).
-- [x] CI run `46178916417` for commit `90af816` completed **success** with all four jobs green (lint fixes).
-- [x] CI run `46183001840` for commit `955bf6c` completed **success** with all four jobs green (gallery lint cleanup).
-- [x] CI run `46189079653` for commit `e3cdb11` completed **success** with all four jobs green (sitemap hardening).
+- [x] CI run `46175631562` for commit `d25a08e` completed **success** with all four jobs green (admin, legacy, Next.js, secret hygiene).
+- [x] CI run `46177469466` for commit `1c53969` completed **success** with all four jobs green (consent hardening).
+- [x] CI run `46177800706` for commit `dfbd2c5` completed **success** with all four jobs green (legacy pixel removal).
+- [x] CI run `46178916417` for commit `1301dd9` completed **success** with all four jobs green (lint fixes).
+- [x] CI run `46183001840` for commit `49c5ed5` completed **success** with all four jobs green (gallery lint cleanup).
+- [x] CI run `46189079653` for commit `eac479b` completed **success** with all four jobs green (sitemap hardening).
 - [ ] No Supabase migration has been applied to a live database; Supabase runtime credentials remain unavailable; editorial inputs are placeholders; legal consent requirements and retention schedule are unconfirmed.
 
 ## D1 staging implementation (2026-12-01, approved phase)
@@ -141,7 +141,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [x] Generated `worker/migrations/0001_initial.sql` from the export: schema only, 38 tables including the first-party `users` table; 0 `INSERT` statements committed.
 - [x] Row-data seed SQL was generated only in a local `700`/`600` temporary export directory; it is not in source control.
 - [x] Generator unit tests: 5/5 pass. Worker typecheck passed. `wrangler deploy --dry-run` succeeded; no Worker was deployed.
-- [x] Commit `58c81db` pushed to canonical `main`; CI run `46608585535` completed **success** with 5/5 jobs, including the new D1 Worker job.
+- [x] Commit `9ad74ef` pushed to canonical `main`; CI run `46608585535` completed **success** with 5/5 jobs, including the new D1 Worker job.
 - [x] Dry run: local D1 schema load executed 156 commands; local seed load executed 17,633 inserts.
 - [x] Remote staging load: schema executed 156 queries; seed executed 17,633 queries.
 - [x] Parity: 38/38 table row counts matched the export; total 17,633 rows loaded.
@@ -199,7 +199,7 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | D1 cutover readiness | Plan, rollback drill, parity and reconciliation evidence | `docs/database/D1_PARITY_VERIFICATION.md`, `D1_ROLLBACK_TEST.md`, `D1_RECONCILIATION.md`, `D1_ADMIN_API.md`, `D1_PRODUCTION_CUTOVER_PLAN.md` | Browser E2E, remaining client migration, explicit production approval |
 | CI and staging | CI green, staging pending | `.github/workflows/ci.yml` active; run `46171646831` success (4/4 jobs); first run caught and fixed undeclared dependency | Cloudflare access, real secrets |
 | Public website | Ready for parity audit | Next.js 16 and legacy Vite apps imported into canonical; builds verified | Feature-parity matrix; pre-existing lint errors |
-| Source tooling repairs | Imported | Canonical commit `f98d651` contains all three repairs | None |
+| Source tooling repairs | Imported | Canonical commit `4d41e47` contains all three repairs | None |
 | Admin application | Builds; automation UI added | Vite React admin with First-party tab and Content Studio; build exit 0 | 182 admin lint errors (scoped) |
 | Core integrations | Not started | Hostaway/Twilio/Mailgun/Resend references found | Credentials and runtime verification |
 | Analytics | Code complete, staging pending | Consent-gated collector, migrations, adapters and admin panel; 45/45 tests pass | No live DB or provider credentials; retention policy unconfirmed |
