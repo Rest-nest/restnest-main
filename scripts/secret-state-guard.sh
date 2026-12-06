@@ -109,7 +109,10 @@ case "$MODE" in
   *)      READ=disk ;;
 esac
 TARGET_FILE="${2:-}"
-CI="${GITHUB_ACTIONS:-}"
+# Named, not `CI`: this script's own `CI` variable used to shadow the `CI=true` every runner sets, and
+# the flag actually means "emit GitHub Actions workflow commands too". GITHUB_ACTIONS is what GitHub
+# exports; the human-readable markers below are printed regardless, because the controls grep them.
+ANNOTATE="${GITHUB_ACTIONS:-}"
 FINDINGS=0
 WARNINGS=0
 MUTED=0
@@ -200,7 +203,11 @@ baseline_match() { # $1=finding rule $2=path -> 0 if an entry covers it
   return 1
 }
 
-# Annotate for GitHub Actions when running there; plain otherwise.
+# Annotate for GitHub Actions *in addition to* the human line, never instead of it. This was an `if CI
+# then ::error else [FAIL]` switch, and it broke the first CI run of --self-test: the controls decide
+# with `grep '\[FAIL\]'`, which matches nothing once the marker becomes `::error file=…`, so every
+# "must refuse" fixture read as a pass and the job exited 1 while the guard itself was working. A
+# detector whose output changes shape with the environment is the vacuous pass again, one level up.
 report() { # $1=fail|warn $2=rule $3=path $4=detail
   local level="$1" rule="$2" path="$3" detail="$4"
   if [[ "$level" == fail ]]; then
@@ -211,18 +218,18 @@ report() { # $1=fail|warn $2=rule $3=path $4=detail
         detail="${detail} — baseline ${BASE_REASON}"
       else
         WARNINGS=$((WARNINGS + 1)); MUTED=$((MUTED + 1))
-        if [[ -n "$CI" ]]; then echo "::warning file=${path}::[${rule}] BASELINE: ${detail} — ${BASE_REASON}"
-        else echo "  [warn] ${rule}: ${path} — ${detail} [baseline: ${BASE_REASON}]"; fi
+        echo "  [warn] ${rule}: ${path} — ${detail} [baseline: ${BASE_REASON}]"
+        [[ -n "$ANNOTATE" ]] && echo "::warning file=${path}::[${rule}] BASELINE: ${detail} — ${BASE_REASON}"
         return
       fi
     fi
     FINDINGS=$((FINDINGS + 1))
-    if [[ -n "$CI" ]]; then echo "::error file=${path}::[${rule}] ${detail}"
-    else echo "  [FAIL] ${rule}: ${path} — ${detail}"; fi
+    echo "  [FAIL] ${rule}: ${path} — ${detail}"
+    [[ -n "$ANNOTATE" ]] && echo "::error file=${path}::[${rule}] ${detail}"
   else
     WARNINGS=$((WARNINGS + 1))
-    if [[ -n "$CI" ]]; then echo "::warning file=${path}::[${rule}] ${detail}"
-    else echo "  [warn] ${rule}: ${path} — ${detail}"; fi
+    echo "  [warn] ${rule}: ${path} — ${detail}"
+    [[ -n "$ANNOTATE" ]] && echo "::warning file=${path}::[${rule}] ${detail}"
   fi
 }
 
@@ -406,6 +413,13 @@ self_test() {
   local repo="$tmp/repo" here
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
+  # A control that fails in CI has to be readable without the job log. `[BAD]` is for whoever is
+  # watching the run; `::error::` is what GitHub turns into an annotation, which is the only channel an
+  # operator (or this repository's own history of the fix) can read back afterwards. The first CI run of
+  # this suite failed with exit 1 and left nothing but 13 findings-as-annotations behind, because every
+  # [BAD] echo was plain text. Both channels, always.
+  mark_bad() { printf '  [BAD]  %s\n' "$1"; printf '::error::self-test control failed: %s\n' "$1"; rc=1; }
+
   # $1=label $2=want(fail|pass) $3=file $4=rule substring
   expect() {
     local label="$1" want="$2" f="$3" rule="$4" got
@@ -416,8 +430,8 @@ self_test() {
     if [[ "$got" == "$want" ]] && { [[ "$want" == pass ]] || printf '%s' "$out" | grep -q "$rule"; }; then
       echo "  [ok]   ${label} -> ${got} (${rule})"
     else
-      echo "  [BAD]  ${label} -> wanted ${want} ${rule}; got:"; printf '%s\n' "$out" | sed 's/^/         /'
-      rc=1
+      printf '%s\n' "$out" | sed 's/^/         /'
+      mark_bad "${label} -> wanted ${want} ${rule}"
     fi
     git -C "$repo" reset -q >/dev/null 2>&1
     rm -rf "$repo/$f" 2>/dev/null
@@ -490,9 +504,22 @@ self_test() {
   if printf '%s' "$out" | grep -q '\[FAIL\].*STATE-PATH'; then
     echo "  [ok]   dirty index with a clean worktree still refuses"
   else
-    echo "  [BAD]  the guard read the worktree instead of the index"; rc=1
+    mark_bad "the guard read the worktree instead of the index"
   fi
   rm -rf "$repo/worker"; git -C "$repo" reset -q >/dev/null 2>&1
+
+  echo "  --- a refusal still looks like a refusal on a GitHub Actions runner ---"
+  mkdir -p "$repo/state"
+  printf 'database bytes' > "$repo/state/x.sqlite"
+  git -C "$repo" add -A -- state/x.sqlite >/dev/null 2>&1
+  out=$( cd "$repo" && env GITHUB_ACTIONS=true "$here/scripts/secret-state-guard.sh" --staged 2>&1 ); rc2=$?
+  if (( rc2 != 0 )) && printf '%s' "$out" | grep -q '\[FAIL\]' && printf '%s' "$out" | grep -q '::error file='; then
+    echo "  [ok]   CI mode keeps the human marker and adds the annotation"
+  else
+    printf '%s\n' "$out" | sed 's/^/         /'
+    mark_bad "with GITHUB_ACTIONS set the [FAIL] marker disappeared (rc=$rc2) — a control that greps it reads a refusal as a pass"
+  fi
+  git -C "$repo" reset -q >/dev/null 2>&1; rm -rf "$repo/state"
 
   echo "  --- --all refuses what --staged refuses ---"
   mkdir -p "$repo/worker/.wrangler/state/v3/d1"
@@ -503,7 +530,7 @@ self_test() {
   if (( rc2 != 0 )) && printf '%s' "$out" | grep -q 'STATE-PATH' && ! printf '%s' "$out" | grep -q ' 0 file(s)'; then
     echo "  [ok]   --all on a committed leak refuses: $(printf '%s' "$out" | tail -1)"
   else
-    echo "  [BAD]  --all did not refuse a committed leak (rc=$rc2):"; printf '%s\n' "$out" | sed 's/^/         /'; rc=1
+    printf '%s\n' "$out" | sed 's/^/         /'; mark_bad "--all did not refuse a committed leak (rc=$rc2)"
   fi
 
   echo "  --- --check-file needs no index ---"
@@ -511,13 +538,13 @@ self_test() {
   if (( rc2 != 0 )) && printf '%s' "$out" | grep -q 'STATE-PATH'; then
     echo "  [ok]   --check-file refuses the same file"
   else
-    echo "  [BAD]  --check-file did not refuse (rc=$rc2):"; printf '%s\n' "$out" | sed 's/^/         /'; rc=1
+    printf '%s\n' "$out" | sed 's/^/         /'; mark_bad "--check-file did not refuse (rc=$rc2)"
   fi
   out=$( cd "$tmp" && "$here/scripts/secret-state-guard.sh" --check-file "$tmp/does-not-exist" 2>&1 ); rc2=$?
   if (( rc2 == 2 )); then
     echo "  [ok]   --check-file on a missing file exits 2, not 0"
   else
-    echo "  [BAD]  --check-file accepted a file it could not read (rc=$rc2)"; rc=1
+    mark_bad "--check-file accepted a file it could not read (rc=$rc2)"
   fi
 
   echo "  --- a baseline mutes once, then expires, then fails when stale ---"
@@ -526,21 +553,21 @@ self_test() {
   if (( rc2 == 0 )) && printf '%s' "$out" | grep -q 'baseline'; then
     echo "  [ok]   a live baseline downgrades the finding to a warning"
   else
-    echo "  [BAD]  baseline did not mute (rc=$rc2):"; printf '%s\n' "$out" | sed 's/^/         /'; rc=1
+    printf '%s\n' "$out" | sed 's/^/         /'; mark_bad "baseline did not mute (rc=$rc2)"
   fi
   printf 'STATE-PATH\tworker/.wrangler/state/v3/d1/cafebabe.sqlite\t2000-01-01\texpired on purpose\n' > "$tmp/base.tsv"
   out=$( cd "$repo" && GUARD_BASELINE="$tmp/base.tsv" "$here/scripts/secret-state-guard.sh" --all 2>&1 ); rc2=$?
   if (( rc2 != 0 )) && printf '%s' "$out" | grep -q 'EXPIRED'; then
     echo "  [ok]   an expired baseline fails again by itself"
   else
-    echo "  [BAD]  expired baseline still muting (rc=$rc2):"; printf '%s\n' "$out" | sed 's/^/         /'; rc=1
+    printf '%s\n' "$out" | sed 's/^/         /'; mark_bad "expired baseline still muting (rc=$rc2)"
   fi
   printf 'STATE-PATH\tsome/other/file.sqlite\t2999-01-01\tno finding matches this\n' > "$tmp/base.tsv"
   out=$( cd "$repo" && GUARD_BASELINE="$tmp/base.tsv" "$here/scripts/secret-state-guard.sh" --all 2>&1 ); rc2=$?
   if (( rc2 != 0 )) && printf '%s' "$out" | grep -q 'BASELINE-STALE'; then
     echo "  [ok]   a baseline entry that mutes nothing is itself a failure"
   else
-    echo "  [BAD]  a stale baseline went unnoticed (rc=$rc2):"; printf '%s\n' "$out" | sed 's/^/         /'; rc=1
+    printf '%s\n' "$out" | sed 's/^/         /'; mark_bad "a stale baseline went unnoticed (rc=$rc2)"
   fi
 
   echo "  --- the real tree must pass --all ---"
@@ -555,9 +582,20 @@ self_test() {
     echo "  [skip] no repository at $here — the --all pass check did not run"
   fi
 
+  if (( rc != 0 )); then
+    # When a control fails, say what it failed on. CI logs are not readable without repo admin rights,
+    # so the toolchain versions travel as annotations alongside the control names above, and the fixture
+    # repository is left on disk instead of being cleaned up behind the evidence.
+    printf '::error::self-test environment: %s | %s | %s | %s\n' \
+      "$(grep --version 2>/dev/null | head -1)" "$(git --version 2>/dev/null)" \
+      "$(bash --version 2>/dev/null | head -1)" "$(locale 2>/dev/null | head -1)"
+    printf '::error::self-test scratch kept for inspection: %s\n' "$tmp"
+    echo "self-test: FAIL (kept $tmp — it holds the fixture repository)"
+    return 1
+  fi
   rm -rf "$tmp"
-  if (( rc == 0 )); then echo "self-test: PASS (0 failures)"; else echo "self-test: FAIL"; fi
-  return "$rc"
+  echo "self-test: PASS (0 failures)"
+  return 0
 }
 
 case "$MODE" in

@@ -34,8 +34,19 @@ changed to match what exists.
   would have failed CI's `--all` on the day it landed. The fix builds the fixture strings at write time
   from pieces instead of exempting the file: a path exemption is a hole in the one file whose job is to
   notice values, and anyone could put a key behind it. All four fixed, each with its own control now.
-  This is why the CI job runs `--self-test` as a gate rather than only the scan: a rule that stops
-  firing looks exactly like a clean repository.
+  **Then the real runner found a fifth, which no local run could have surfaced:** `report()` emitted
+  `::error file=…` *instead of* `[FAIL] RULE: path` whenever GitHub's `GITHUB_ACTIONS` was set, and every
+  control decides with `grep '\[FAIL\]'` — so on the runner all seven "must refuse" fixtures read as
+  passes and the job exited 1, while "Guard every tracked file" passed green on that very commit because
+  the scanner was fine and only the output shape had moved. The switch is additive now (human line
+  always, workflow command additionally) and the variable behind it is called `ANNOTATE`, because it
+  shadowed the `CI` every runner exports while meaning something narrower. A detector whose output
+  changes shape with the environment is the vacuous pass one level up. `--self-test` has a control for it
+  — 19 now, run with `GITHUB_ACTIONS=true`, requiring both markers — and a failing control emits
+  `::error::` so CI names the control instead of leaving exit 1 behind an unreadable log: job logs on a
+  public repository need admin rights to download, so this was diagnosed through the annotations API,
+  from the findings the `[BAD]` branch had echoed. This is why the CI job runs `--self-test` as a gate
+  rather than only the scan: a rule that stops firing looks exactly like a clean repository.
 - **Muting is possible, dated and loud.** `scripts/secret-state-guard.baseline` takes
   `rule⇥path⇥expiry⇥reason`. A past date turns the finding back into a failure; an entry that stops
   matching anything fails as `BASELINE-STALE`; the summary prints how many findings were muted. The
@@ -57,8 +68,9 @@ changed to match what exists.
   inside a hook, so the hook is the fast local half and CI is the part nobody can skip by pushing. The
   guard is a shape detector, not an entropy model: a short or unusual credential can still pass, which
   is why the path and density rules carry the weight RN-S4 needed.
-- **Verified, this session:** `--all` on the repository → **837 files, 0 findings, 3 warnings, 2 muted by
-  baseline** (exit 0); `--self-test` → **PASS, 18 controls, 0 failures** (exit 0); `--check-file` refuses
+- **Verified, this session:** `--all` on the repository → **841 files, 0 findings, 3 warnings, 2 muted by
+  baseline** (exit 0, re-run after the gate was committed); `--self-test` → **PASS, 19 controls, 0
+  failures** (exit 0); `--check-file` refuses
   the real snapshot and accepts the PNG (above); `.github/workflows/ci.yml` parses with the replaced
   job; and the hook was proven end to end in a throwaway clone — **17 checks, 0 failures**
   (`/root/scratch/rn-s5/hookproof-final.log`): a force-added `.wrangler` snapshot, `backups/*.sql.gz`,
@@ -74,6 +86,10 @@ changed to match what exists.
   (`secret-state-guard[staged]: 9 file(s), 0 finding(s)`) — pushed to `main`, and re-read through GitHub's
   own API: 1,002 tree entries, not truncated, **841 blobs**, `hooks/pre-commit` mode **100755** in the
   served tree, **0** objects under `worker/.wrangler`, and `.claude/settings.local.json` gone from the tip.
+  **The first CI run of the new job failed, and it failed honestly:** at `06efa3b` (run 47684149764) step
+  3 "Guard every tracked file" completed green while step 4 "--self-test" exited 1, which is how the
+  `GITHUB_ACTIONS` output switch above was found — the scanner was never in question on that commit, only
+  the controls' ability to read its output.
 
 ## 2026-12-06 — the #54 removal request is drafted, and drafting it corrected four of our own numbers
 
