@@ -56,10 +56,16 @@ changed to match what exists.
   characters** — the length §7 of the review records for the publishable `NEXT_PUBLIC_SUPABASE_ANON_KEY`
   (`restnest-react/vite.config.ts:152`, `restnest-react/scripts/generate-sitemap-routes.mjs:9`,
   `.claude/settings.local.json:17`). Two of them are the same value; the third is a **different** key,
-  so there are two keys in source, not one. The claim is shape and length only — decoding the payload to
-  confirm the role is an owner action, and reading the operator's env files to compare was refused.
-  `.claude/settings.local.json` is now untracked (machine-local agent config, referenced by nothing,
-  still on disk); the legacy pair sits in the baseline until that dead tree goes with RN-S15/RN-S25.
+  so there are two keys in source, not one. §7 had called that shape the anon key **on length alone**, so
+  the claim was checked rather than repeated: `role=anon, alg=HS256, iss=supabase, exp 2125-11-26`, read
+  from the base64url payload of both tracked occurrences by a script that prints the claims and never the
+  token (`/root/scratch/rn-s5/rn-s33-role-check.py`, one line of output, run outside the repository). It
+  is the publishable key, not a service-role secret, so no rotation follows — and the far-future `exp` is
+  why deleting the dead tree is the fix rather than swapping the value. The third key stays **unconfirmed
+  by me**: it lives in machine-local agent config, off-limits by standing rule, and its owner can read the
+  role with the one command recorded in `KNOWN_ISSUES.md`.
+  `.claude/settings.local.json` is now untracked (referenced by nothing, still on disk); the legacy pair
+  sits in the baseline until that dead tree goes with RN-S15/RN-S25.
   Widening the rule to `**/.claude/settings.local.json` then exposed a second tracked copy —
   `restnest-react/.claude/settings.local.json`, 608 bytes, `--check-file` → **0 findings**, so not a
   second leak but still agent state in source — because a gitignore pattern with an interior slash is
@@ -89,7 +95,15 @@ changed to match what exists.
   **The first CI run of the new job failed, and it failed honestly:** at `06efa3b` (run 47684149764) step
   3 "Guard every tracked file" completed green while step 4 "--self-test" exited 1, which is how the
   `GITHUB_ACTIONS` output switch above was found — the scanner was never in question on that commit, only
-  the controls' ability to read its output.
+  the controls' ability to read its output. **The run after the fix is green:** at `b2aa916` (run
+  47702898194, job 146250766166) the conclusion is `success` with all three checks completed — step 3
+  scan, step 4 self-test, step 5 hook-mode (which had been `skipped` behind step 4's failure). Read back
+  through the API because the job log needs admin rights: 4 annotations, of which one is GitHub's own
+  Node 20 deprecation notice for `actions/checkout@v4` and three are the guard's baseline mutes naming
+  `.env.production` and the two `restnest-react/` JWTs. No error annotation. The three other failing jobs
+  on that commit (legacy, admin-advisory, nextjs) fail identically at the previous tip `06efa3b` and the
+  D1 Worker job is `success` on both, which is the comparison that makes "unrelated to this change" a
+  statement about evidence rather than about intent.
 
 ## 2026-12-06 — the #54 removal request is drafted, and drafting it corrected four of our own numbers
 
