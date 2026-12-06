@@ -37,6 +37,10 @@ tsconfig.app.tsbuildinfo
 # Agent-local settings. `.claude/settings.local.json` was committed in the initial import (4d41e47)
 # and carried a 169-character JWT inside an allowlisted command line — the shape and length §7 of the
 # security review records for NEXT_PUBLIC_SUPABASE_ANON_KEY. Its role was not decoded (that is the
-# operator's call, RN-S33), and it is a different value from the two in `restnest-react/`. Shared agent
-# config (`.agent/rules/**`) stays tracked; a `*.local.json` is machine state, not source.
-.claude/settings.local.json
+# operator's call, RN-S33), and it is a different value from the two in `restnest-react/`.
+# Shared agent config (`.agent/rules/**`) stays tracked; a `*.local.json` is machine state, not source.
+# `**/` matters: a pattern containing an interior slash is anchored to this file's directory, so
+# `.claude/settings.local.json` alone would not cover `restnest-react/.claude/settings.local.json`,
+# which is still tracked (608 bytes, 0 findings from the guard — no credential shape) and goes with that
+# dead tree under RN-S15/RN-S25. Ignore rules never untrack, so that one needs a `git rm --cached`.
+**/.claude/settings.local.json

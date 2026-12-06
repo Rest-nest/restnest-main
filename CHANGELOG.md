@@ -49,6 +49,10 @@ changed to match what exists.
   confirm the role is an owner action, and reading the operator's env files to compare was refused.
   `.claude/settings.local.json` is now untracked (machine-local agent config, referenced by nothing,
   still on disk); the legacy pair sits in the baseline until that dead tree goes with RN-S15/RN-S25.
+  Widening the rule to `**/.claude/settings.local.json` then exposed a second tracked copy —
+  `restnest-react/.claude/settings.local.json`, 608 bytes, `--check-file` → **0 findings**, so not a
+  second leak but still agent state in source — because a gitignore pattern with an interior slash is
+  anchored to the repository root. RN-S14, in a different filename.
 - **Not claimed.** `core.hooksPath` is per-clone and `git commit --no-verify` is not preventable from
   inside a hook, so the hook is the fast local half and CI is the part nobody can skip by pushing. The
   guard is a shape detector, not an entropy model: a short or unusual credential can still pass, which
