@@ -1,5 +1,59 @@
 # Changelog
 
+## 2026-12-06 — the #54 removal request is drafted, and drafting it corrected four of our own numbers
+
+RN-S4's last open item is a letter, and a letter has to be right about the data it names. Everything in
+it was re-measured today against GitHub's public API and the surviving local snapshot rather than copied
+from the register. **Nothing has been sent: filing it through the privacy portal is an owner action**, and
+until GitHub confirms the objects are gone, #54 stays open.
+
+- **What is actually still retrievable, measured without credentials.** The repository is **public**
+  (`id 1474828391`, `R_kgDOV-gYZw`, `forks_count: 0`, `network_count: 0`), the commit page for
+  `786c599eff85df3cead0fee669da9d37203d294f` answers **200**, and `GET …/git/commits/` for `786c599…`,
+  `2baa142e…` and `16ec9c98…` answer **200** — after a rewrite that left `git ls-remote` advertising
+  only the current `refs/heads/main` and three tags. The fork question that `gh` could not answer on
+  either host is closed by the same unauthenticated call, and Software Heritage returns **404** for the
+  origin, so there is no third-party git mirror to chase. The branch is clean by the same reading: the
+  recursive tree of the served `860f88d…` holds 999 objects, not truncated, **0** under
+  `worker/.wrangler`. Only the objects are left.
+- **"45 files" was wrong and the docs were right.** My first inventory indexed that recursive listing by
+  SHA, so it counted the 17 subtree (directory) objects as files, collapsed eight byte-identical
+  `metadata.sqlite` files into one SHA, and reported 45 files at 13.3 MB. Counted by path: **28 files,
+  21 distinct blob SHAs, 13,285,403 bytes**, which is the "28 files" the register already said. The
+  letter now distinguishes them — 45 *git objects*, 28 *files* — and `github-removal/blobs.tsv` was
+  regenerated from the tree rather than from a local `find`, with `trees.tsv` added for the 17 subtree
+  objects that have to be pruned with them.
+- **317 emails does not reproduce; 307 does.** Re-counting the snapshot through `PRAGMA table_info` plus
+  value-shape checks gives owners 117, inquiries 103, guests 75, users 5, admin_user_roles 5, subscribers
+  1, tenants 1 = **307**, which is what the per-table breakdown in `KNOWN_ISSUES.md` has always summed to.
+  The original sweep hit a SQLite trap worth remembering: in a WHERE clause, `"email"` is the *string
+  literal* `'email'` when the table has no such column, so a column-name sweep reports every row of that
+  table as a match. The phone total, 209, reproduced exactly. Corrected in `KNOWN_ISSUES.md` (both the
+  import line and RN-S4) and §RN-S4 of the review, each with the old figure quoted alongside it rather
+  than quietly removed.
+- **The inventory measures the served object, not a look-alike.** `git hash-object` over the local
+  `worker/.wrangler/state/v3/d1/miniflare-D1DatabaseObject/6bf359b3…sqlite` returns
+  **`7fc8b12ea4f368d8101bccc2fdbf4f98b0bda83c`** — the SHA that tree lists for that same path at
+  `786c599…` — so the letter's data counts are byte-identical to what GitHub still hands out. Re-counted
+  read-only, per column, from `PRAGMA table_info` (`github-removal/count-snapshot.py` on the operator's
+  machine; values never printed): **44 tables / 17,648 rows**, emails **307**, phones **209**,
+  `password_hash` 1, `token_hash` 4, `ip_hash` 4, `identifier_hash` 11, `inquiries.message` 72,
+  `owners.mailing_address` 105, `owners.postal_code` 88, `page_views` 11,934, `daily_page_stats` 1,910,
+  `property_images` 1,965, `accounting_invoices` 40. Two more register figures did not survive that: the
+  request's draft said **49 tables** (44 is what `type='table'`, excluding `sqlite_%`, counts — I did not
+  recover where the 49 came from, so it is gone rather than explained) and **"5 owner notes"** (there is no populated owner-note column; the only non-empty `note` values are 2 invoice
+  notes). Both were fixed before the letter reads as final.
+- **Two other things the draft forced into the open.** `2baa142e…` is the *untrack* commit — its own tree
+  measures 0 objects under the path — so the request names `786c599…` and its ancestors as the leaking
+  trees rather than the tip. And the review's "not done here" list still said the revocation and the two
+  backups were outstanding; that is now marked with its 2026-12-06 status instead of reading as current.
+- **What the request asks for.** Forced pruning of those objects, confirmation that the commit page and
+  the `git/commits`/`codeload`/`raw` routes stop serving them, an answer on GitHub-side caches and any
+  Actions/Codespaces artifact built from a pre-rewrite commit, a ticket number for our incident record,
+  and — if the platform cannot prune on request — which of private/delete-and-recreate/escalation they
+  can do instead. Framed as personal data under BC's PIPA, as the data controller, not as a copyright
+  takedown: **DMCA is the wrong form and will close this as out of scope.**
+
 ## 2026-12-06 — RN-S2 and RN-S3 are live on staging, and the negative control went green
 
 `scripts/deploy-worker.sh` published the bundle the operator ran it against, then
@@ -294,7 +348,7 @@ no-op.
 
 RN-S4 was the one item on the list that was still bleeding. It is closed on this repository, and the interesting part is how much the finding itself had understated the file.
 
-- **What `worker/.wrangler/state/v3/d1/6bf359b3…ac634.sqlite` actually turned out to be.** The register said "1 password hash, 4 session token hashes, 123 guests and 117 owners", which is the auth-table view of it. Reading every table with counts only gives: 4 `auth_sessions` rows with 64-hex `token_hash` **and** `ip_hash`, 1 `user_credentials` `pbkdf2-sha256` hash, 11 `property_access_attempts.identifier_hash`, **317 email values and 209 phone values** across seven tables (117 owners, 103 inquiries of which 98 have phones, 123 guests with 75 emails and 107 phones, 5 users, 5 admin-role rows, 1 subscriber, 1 tenant), plus 11,934 `page_views`, 1,910 `daily_page_stats`, 1,965 `property_images`, 40 accounting invoices and an R2 blob. Credentials can be rotated; the personal data cannot, which is why step 4 of the finding — staging holding a production export — is now a measured question rather than a hypothetical one.
+- **What `worker/.wrangler/state/v3/d1/6bf359b3…ac634.sqlite` actually turned out to be.** The register said "1 password hash, 4 session token hashes, 123 guests and 117 owners", which is the auth-table view of it. Reading every table with counts only gives: 4 `auth_sessions` rows with 64-hex `token_hash` **and** `ip_hash`, 1 `user_credentials` `pbkdf2-sha256` hash, 11 `property_access_attempts.identifier_hash`, **317 email values and 209 phone values** (re-counted 2026-12-06 against the blob itself: **307** emails — the list in parentheses below has always summed to 307; see the entry at the top of this file) across seven tables (117 owners, 103 inquiries of which 98 have phones, 123 guests with 75 emails and 107 phones, 5 users, 5 admin-role rows, 1 subscriber, 1 tenant), plus 11,934 `page_views`, 1,910 `daily_page_stats`, 1,965 `property_images`, 40 accounting invoices and an R2 blob. Credentials can be rotated; the personal data cannot, which is why step 4 of the finding — staging holding a production export — is now a measured question rather than a hypothetical one.
 - **The churn stopped first, because it was also the reason the file kept changing.** `.gitignore` gained a global `.wrangler/` rule — not `worker/.wrangler/`, since `restnest-nextjs` and `restnest-react` can grow their own — and the 28 files went out of the index while staying on disk, where `qa-content-check.sh` and `qa-first-draft.sh` copy them for every sim run. `git status --porcelain` has been quiet on this box since, for the first time in three days.
 - **History was rewritten against four gates, not against the tool's exit code.** `git filter-repo --path worker/.wrangler --invert-paths` rewrote **111 of 184 commits**; before pushing, the checks that had to hold were: the path matching **0 objects** in `git rev-list --objects --all`, `git fsck` clean, the introducing merge still carrying **two** parents so nothing was flattened, and — the one that actually proves the rewrite is lossless — **all 184 commits byte-identical outside `worker/.wrangler`**, compared per commit against a clone of a verified all-refs bundle rather than taken on trust. The store went 46.25 MiB → 23.84 MiB. `main` then moved `2baa142` → `9697c40` by `--force-with-lease`, with the three `v0.2.x` tags forced too, because filter-repo re-serialized the annotated tag objects along with the commits.
 - **145 commit references in the docs were dead the moment that push landed.** Every markdown file in the repo was remapped through `filter-repo`'s own commit map (`scripts` excluded, six files changed), preserving each author's abbreviation length. The guard that mattered is the delimiter: a bare `[0-9a-f]{7,40}` match would have rewritten fragments of job UUIDs and CI run ids, so a token is only remapped when it is bounded by non-hex, non-hyphen characters and resolves to exactly one commit. Zero ambiguous cases.
