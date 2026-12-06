@@ -43,7 +43,8 @@ export async function syncHostawayCrmBooking(db: Store, booking: GuestReservatio
     && booking.departureDate < new Date().toISOString().slice(0, 10)
   const { cancelled, paymentStatus, status } = hostawayCrmStatus(booking, departurePassed)
   const { error } = await db.from('bookings').upsert({
-    hostaway_reservation_id: booking.id, managed_by_hostaway: true, guest_id: guestId, property_id: propertyId,
+    hostaway_reservation_id: booking.id, hostaway_status: booking.status ?? null, managed_by_hostaway: true,
+    guest_id: guestId, property_id: propertyId,
     check_in_date: booking.arrivalDate, check_out_date: booking.departureDate,
     guests_adults: booking.adults ?? booking.numberOfGuests ?? 1, guests_children: booking.children ?? 0,
     base_price: finance(booking, 'baseRate'), cleaning_fee: finance(booking, 'cleaningFee'),

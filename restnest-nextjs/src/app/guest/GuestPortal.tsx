@@ -7,6 +7,7 @@ import GuestImage from './GuestImage'
 import GuestSkeleton from './GuestSkeleton'
 import { demoBookings } from '@/lib/guest-portal/catalog'
 import GuestAccountMenu from './GuestAccountMenu'
+import GuestStayPaymentSummary from './GuestStayPaymentSummary'
 import type { GuestGuideData } from './GuestGuideExperience'
 
 const GuestRewards = dynamic(() => import('./GuestRewards'), { loading: () => <GuestSkeleton label="Loading your rewards" /> })
@@ -190,7 +191,9 @@ function BookingHistory({ bookings, busy, loading, error, onOpen }: {
 export default function GuestPortal({ initialEmail = '', initialReservation = '', returnTo, openPayments }: { initialEmail?: string; initialReservation?: string; returnTo?: string; openPayments?: boolean }) {
   const sessionVersion = useRef(0)
   const guideRequest = useRef<{ version: number; promise: Promise<void> } | null>(null)
+  const paymentRequest = useRef<{ version: number; promise: Promise<void> } | null>(null)
   const pageStart = useRef<HTMLElement>(null)
+  const paymentHeading = useRef<HTMLHeadingElement>(null)
   const [step, setStep] = useState<'loading' | 'identify' | 'verify' | 'stay' | 'account' | 'demo'>('loading')
   const [email, setEmail] = useState(initialEmail)
   const [reservationNumber, setReservationNumber] = useState(initialReservation)
@@ -201,6 +204,9 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
   const [accountName, setAccountName] = useState('Guest')
   const [activeView, setActiveView] = useState<'stay' | 'guide' | 'payments' | 'history' | 'rewards' | 'invoices' | 'experiences' | 'help'>('stay')
   const [payment, setPayment] = useState<PaymentSummary | null>(null)
+  const [paymentLoading, setPaymentLoading] = useState(false)
+  const [paymentError, setPaymentError] = useState('')
+  const [openPaymentForm, setOpenPaymentForm] = useState(false)
   const [bookings, setBookings] = useState<BookingSummary[] | null>(null)
   const [sectionError, setSectionError] = useState('')
   const [sectionLoading, setSectionLoading] = useState(false)
@@ -217,6 +223,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
     if (step === 'loading') return
     const frame = requestAnimationFrame(() => {
       pageStart.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
+      if (activeView === 'payments') paymentHeading.current?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(frame)
   }, [activeView, step, stay?.number])
@@ -419,32 +426,54 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
     finally { if (guideRequest.current?.promise === promise) guideRequest.current = null }
   }
 
-  async function openSection(destination: 'payments' | 'history' | 'invoices', refresh = false) {
-    const view = destination === 'invoices' ? 'payments' : destination
+  const loadPayment = useCallback(async () => {
     const version = sessionVersion.current
+    if (paymentRequest.current?.version === version) return paymentRequest.current.promise
+    setPaymentError('')
+    setPaymentLoading(true)
+    const promise = (async () => {
+      try {
+        const response = await fetch('/api/guest/payments', { cache: 'no-store' })
+        const result = await response.json() as { payment?: PaymentSummary; error?: string }
+        if (!response.ok || !result.payment) throw new Error(result.error || 'Payment details are temporarily unavailable.')
+        if (version === sessionVersion.current) setPayment(result.payment)
+      } catch {
+        if (version === sessionVersion.current) setPaymentError('Payment details are temporarily unavailable.')
+      } finally {
+        if (version === sessionVersion.current) setPaymentLoading(false)
+      }
+    })()
+    paymentRequest.current = { version, promise }
+    try { await promise }
+    finally { if (paymentRequest.current?.promise === promise) paymentRequest.current = null }
+  }, [])
+
+  const paymentsAvailable = step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true'
+  const stayNumber = stay?.number
+  useEffect(() => {
+    setOpenPaymentForm(false)
+    if (step === 'stay' && stayNumber && paymentsAvailable) void loadPayment()
+    if (step === 'demo' && stayNumber) {
+      const booking = demoBookings.find(item => item.number === stayNumber) ?? demoBookings[0]
+      setPayment({ currency: 'CAD', total: booking.total, balance: booking.balance })
+    }
+  }, [step, stayNumber, paymentsAvailable, loadPayment])
+
+  async function openSection(destination: 'payments' | 'history' | 'invoices', refresh = false, finalize = false) {
+    const view = destination === 'invoices' ? 'payments' : destination
     setActiveView(destination)
     setSectionError('')
+    setOpenPaymentForm(finalize)
     if (view === 'payments' && !paymentsAvailable) return
     if (step === 'demo') {
-      if (view === 'payments') { const booking = demoBookings.find(item => item.number === stay?.number) ?? demoBookings[0]; setPayment({ currency: 'CAD', total: booking.total, balance: booking.balance }) }
-      else setBookings([
+      if (view === 'history') setBookings([
         { number: 'DEMO-2604', listingName: 'Ch?teau Okanagan', checkIn: '2026-11-12', checkOut: '2026-11-17', current: true, status: 'upcoming' },
         { number: 'DEMO-2508', listingName: 'Whistler Retreat', checkIn: '2025-08-02', checkOut: '2025-08-09', current: false, status: 'past' },
       ])
       return
     }
     if (view === 'history') return loadAccountHistory()
-    if (payment && !refresh) return
-    setSectionLoading(true)
-    try {
-      const response = await fetch('/api/guest/payments', { cache: 'no-store' })
-      const result = await response.json()
-      if (version !== sessionVersion.current) return
-      if (!response.ok) throw new Error(result.error || 'Details are temporarily unavailable.')
-      setPayment(result.payment as PaymentSummary)
-    } catch (cause) {
-      setSectionError(cause instanceof Error ? cause.message : 'Details are temporarily unavailable.')
-    } finally { setSectionLoading(false) }
+    if (!payment || refresh) await loadPayment()
   }
 
   function formatMoney(amount: number | null, currency: string): string {
@@ -471,6 +500,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
       setStay(data.reservation)
       setActiveView('stay')
       setStep('stay')
+      if (process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true') void loadPayment()
     } catch (cause) {
       setSectionError(cause instanceof Error ? cause.message : 'Could not open this booking.')
     } finally { setBusy(false) }
@@ -478,7 +508,6 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
 
   const canOpenGuide = step === 'demo' || (process.env.NEXT_PUBLIC_GUEST_GUIDES_ENABLED === 'true' && stay?.status !== 'inquiry' && stay?.status !== 'cancelled')
   const servicesAvailable = step === 'demo' || process.env.NEXT_PUBLIC_GUEST_SERVICES_ENABLED === 'true'
-  const paymentsAvailable = step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true'
   const guideUnavailableReason = stay?.status === 'inquiry'
     ? 'Your property guide will be available once your booking is confirmed.'
     : stay?.status === 'cancelled'
@@ -513,8 +542,8 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
               <button type="button" className={activeView === 'help' ? styles.activeNav : ''} onClick={() => setActiveView('help')} aria-current={activeView === 'help' ? 'page' : undefined}>Help</button>
             </nav>
             <div className={styles.workspaceContent}>
-            {activeView === 'invoices' || (activeView === 'experiences' && servicesAvailable) || activeView === 'help' ? <PortalExtras key={`${stay.number}-${step}`} view={activeView} demo={step === 'demo'} supportEnabled={process.env.NEXT_PUBLIC_GUEST_SUPPORT_ENABLED === 'true'} paymentsEnabled={step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true'} stay={stay} payment={payment} paymentLoading={sectionLoading} paymentError={activeView === 'invoices' ? sectionError : ''} onPayments={() => { void openSection('payments') }} /> : null}
-            {activeView === 'stay' ? <section className={styles.stayCard} aria-label="Your reservation">
+            {activeView === 'invoices' || (activeView === 'experiences' && servicesAvailable) || activeView === 'help' ? <PortalExtras key={`${stay.number}-${step}`} view={activeView} demo={step === 'demo'} supportEnabled={process.env.NEXT_PUBLIC_GUEST_SUPPORT_ENABLED === 'true'} paymentsEnabled={paymentsAvailable} stay={stay} payment={payment} paymentLoading={paymentLoading} paymentError={activeView === 'invoices' ? paymentError : ''} onPayments={() => { void openSection('payments') }} /> : null}
+            {activeView === 'stay' ? <section className={`${styles.stayCard}${paymentsAvailable ? ` ${styles.stayCardWithPayment}` : ''}`} aria-label="Your reservation">
               <div className={styles.stayTop}>
                 {stay.listingImageUrl ? <GuestImage src={stay.listingImageUrl} alt="" aria-hidden="true" className={styles.stayImage} fill sizes="(max-width: 700px) 100vw, (max-width: 1400px) 90vw, 1240px" loading="eager" fetchPriority="high" /> : null}
                 <div className={styles.stayTopCopy}>
@@ -527,10 +556,16 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
                 <div><p className={styles.eyebrow}>Check-in</p><p>{formatDate(stay.checkIn)}</p></div>
                 <div><p className={styles.eyebrow}>Check-out</p><p>{formatDate(stay.checkOut)}</p></div>
               </div>
+              {paymentsAvailable ? <GuestStayPaymentSummary
+                payment={payment} error={paymentError} loading={!payment && !paymentError}
+                showPaymentAction={step !== 'demo' && !['inquiry', 'cancelled'].includes(stay.status ?? '')}
+                onDetails={() => { void openSection('payments') }}
+                onFinalize={() => { void openSection('payments', false, true) }}
+                onRetry={() => { void loadPayment() }}
+              /> : null}
               <div className={styles.stayActions}>
                 {canOpenGuide ? <button type="button" className={styles.signOut} onClick={() => { void openGuide() }}>Open stay guide</button> : null}
                 {(step === 'demo' || process.env.NEXT_PUBLIC_GUEST_SERVICES_ENABLED === 'true') ? <button type="button" className={styles.signOut} onClick={() => setActiveView('experiences')}>Add to your stay</button> : null}
-                {(step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true') ? <button type="button" className={styles.signOut} onClick={() => openSection('payments')}>View payment details</button> : null}
                 <button type="button" className={styles.signOut} onClick={() => setActiveView('help')}>Contact RestNest</button>
               </div>
             </section> : null}
@@ -546,11 +581,11 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
             </section> : null}
             {activeView === 'payments' && !paymentsAvailable ? <section className={styles.detailSection} aria-label="Payments"><p className={styles.eyebrow}>Your reservation</p><h2>Payments</h2><p>Online payment details are not available yet. Contact RestNest to confirm your balance and payment options.</p><button type="button" className={styles.primaryAction} onClick={() => setActiveView('help')}>Contact RestNest</button></section> : null}
             {activeView === 'payments' && paymentsAvailable ? <section className={styles.detailSection} aria-label="Payments">
-              <p className={styles.eyebrow}>Your reservation</p><h2>Payments & invoices</h2>
+              <p className={styles.eyebrow}>Your reservation</p><h2 ref={paymentHeading} tabIndex={-1}>Payments & invoices</h2>
               <p className={styles.sectionLead}>Review your balance, payment activity and booking documents.</p>
-              {sectionLoading && !payment ? <GuestSkeleton variant="payments" label="Loading payment details" /> : null}
-              {sectionError ? <p role="alert" className={styles.error}>{sectionError}</p> : null}
-              {payment ? <GuestPaymentsOverview key={stay.number} payment={payment} demo={step === 'demo'} onHelp={() => setActiveView('help')} onRefresh={() => { void openSection('payments', true) }} /> : null}
+              {paymentLoading && !payment ? <GuestSkeleton variant="payments" label="Loading payment details" /> : null}
+              {paymentError ? <div><p role="alert" className={styles.error}>{paymentError}</p><button type="button" className={styles.signOut} onClick={() => { void loadPayment() }}>Retry</button></div> : null}
+              {payment ? <GuestPaymentsOverview key={stay.number} payment={payment} demo={step === 'demo'} initiallyFinalizing={openPaymentForm} onHelp={() => setActiveView('help')} onRefresh={() => { void openSection('payments', true) }} /> : null}
               {payment?.addOns?.length ? <div className={styles.addOnSection}><div><h3>Available booking add-ons</h3><p>{payment.paymentUrl ? 'Choose an add-on to check availability and complete your purchase in Hostaway.' : 'These add-ons are listed for reference. Contact RestNest to check availability.'}</p></div><div className={styles.addOnGrid}>{payment.addOns.map(addOn => <article key={addOn.id} className={styles.addOnCard}><div><strong>{addOn.title}</strong>{addOn.description ? <p>{addOn.description}</p> : null}{payment.paymentUrl ? <a className={`${styles.signOut} ${styles.addOnLink}`} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer" aria-label={`View ${addOn.title} in Hostaway (opens in a new tab)`}>View in Hostaway <span aria-hidden="true">↗</span></a> : null}</div><span>{addOn.amountType?.toLowerCase().includes('percent') ? `${addOn.amount}%` : formatMoney(addOn.amount, addOn.currency)}{addOn.appliedPer ? ` · ${addOn.appliedPer}` : ''}</span></article>)}</div></div> : null}
               {payment && payment.addOnsAvailable === false ? <p className={styles.stayNote}>Booking add-ons could not be loaded from Hostaway. Open the secure Hostaway portal or contact your host to confirm availability.</p> : null}
               {payment?.rentalAgreementUrl ? <a className={styles.signOut} href={payment.rentalAgreementUrl} target="_blank" rel="noopener noreferrer">Download signed rental agreement</a> : payment?.rentalAgreementStatus === 'not_signed' ? <p className={styles.stayNote}>Your rental agreement is awaiting signature. Contact RestNest for the signing link.</p> : null}

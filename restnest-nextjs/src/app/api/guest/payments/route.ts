@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGuestCharges, getListingFeeSettings, getVerifiedReservation } from '@/lib/guest-portal/hostaway'
+import { guestChargeDate, isCancelledGuestCharge } from '@/lib/guest-portal/payment-activity'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { normalizeFinancials } from '@/lib/checkout/financials'
 import { directCardCheckoutOrigin } from '@/lib/checkout/config'
@@ -55,7 +56,8 @@ export async function GET(request: NextRequest) {
       const records = chargeResult.value
       charges = records.flatMap(charge => {
         const amount = charge.amount
-        if (typeof amount !== 'number' || !Number.isFinite(amount)) return []
+        const status = charge.status?.trim() || 'unknown'
+        if (typeof amount !== 'number' || !Number.isFinite(amount) || isCancelledGuestCharge(status)) return []
         return [{
           id: charge.id,
           type: charge.type ?? 'charge',
@@ -63,8 +65,8 @@ export async function GET(request: NextRequest) {
           amount,
           currency: currencyCode(charge.currency, currency),
           paymentMethod: charge.paymentMethod?.trim() || 'Not specified',
-          status: charge.status?.trim() || 'unknown',
-          date: charge.chargeDate ?? charge.scheduledDate ?? null,
+          status,
+          date: guestChargeDate(status, charge.chargeDate, charge.scheduledDate),
         }]
       })
     } else {

@@ -8,6 +8,7 @@ export interface PortalBookingRow {
   start: string; end: string; adults: number; children: number; total: number;
   currency: string; payment: Booking['payment_status']; status: Booking['status'];
   platform: string; paymentMethod?: string; notes: string; deposit: number; depositPaid: boolean;
+  hostawayId?: number; hostawayStatus?: string | null;
 }
 
 export function PortalBookingDialog({ booking, preview, transferPending, onClose, onSave, onRequestTransferResolution }: {

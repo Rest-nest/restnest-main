@@ -373,6 +373,7 @@ export interface Booking {
   guest_review?: string;
   created_by?: string;
   hostaway_reservation_id?: number;
+  hostaway_status?: string | null;
   managed_by_hostaway?: boolean;
   guest?: Guest;
   property?: Property;

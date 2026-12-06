@@ -1,14 +1,17 @@
 import dynamic from 'next/dynamic'
 import { useState } from 'react'
 import type { PaymentSummary } from './GuestPortal'
+import GuestPaymentActivity from './GuestPaymentActivity'
 import GuestSavedCards from './GuestSavedCards'
 import styles from './guest.module.css'
 
 const money = (value: number | null | undefined, currency: string) => value == null ? 'Unavailable' : new Intl.NumberFormat('en-CA', { style: 'currency', currency }).format(value)
 const GuestBalancePayment = dynamic(() => import('./GuestBalancePayment'))
 
-export default function GuestPaymentsOverview({ payment, demo, onHelp, onRefresh }: { payment: PaymentSummary; demo: boolean; onHelp: () => void; onRefresh: () => void }) {
-  const [finalizing, setFinalizing] = useState(false)
+export default function GuestPaymentsOverview({ payment, demo, initiallyFinalizing = false, onHelp, onRefresh }: {
+  payment: PaymentSummary; demo: boolean; initiallyFinalizing?: boolean; onHelp: () => void; onRefresh: () => void
+}) {
+  const [finalizing, setFinalizing] = useState(initiallyFinalizing)
   const paid = payment.paid ?? (payment.total != null && payment.balance != null ? Math.max(0, payment.total - payment.balance) : null)
   const settled = payment.balance === 0 && paid != null && paid > 0
   const balanceDeadline = payment.balanceDueDate && paid != null && paid > 0 && payment.balance != null && payment.balance > 0
@@ -25,15 +28,16 @@ export default function GuestPaymentsOverview({ payment, demo, onHelp, onRefresh
             pending={payment.directBalancePending} onClose={() => setFinalizing(false)} onPaid={() => { setFinalizing(false); onRefresh() }} />
           : <button type="button" className={styles.primaryAction} onClick={() => setFinalizing(true)}>{payment.directBalancePending ? 'Check payment status' : 'Finalize payment'}</button>
           : null}
-        <h4 className={styles.paymentActivityTitle}>Payment activity</h4>
-        {payment.charges?.map(charge => <div key={charge.id} className={styles.paymentActivityRow}><div><strong>{charge.title}</strong><p>{charge.paymentMethod.replaceAll('_', ' ')} · {charge.status}{charge.date ? ` · ${charge.date.slice(0, 10)}` : ''}</p></div><strong>{money(charge.amount, charge.currency)}</strong></div>)}
-        {payment.chargesAvailable && !payment.charges?.length ? <p className={styles.paymentHint}>No transactions are recorded for this booking yet.</p> : null}
-        {payment.chargesAvailable === false ? <p className={styles.paymentHint}>Payment activity is temporarily unavailable. Your reservation balance is shown above.</p> : null}
+        {payment.paymentUrl && (payment.balance ?? 0) > 0 && !payment.directBalanceAvailable && !payment.directBalancePending ? (
+          <a className={`${styles.primaryAction} ${styles.guestHostedPayment}`} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">
+            Continue to payment in Hostaway <span aria-hidden="true">↗</span>
+          </a>
+        ) : null}
+        <GuestPaymentActivity charges={payment.charges} available={payment.chargesAvailable} />
       </article>
       <article className={styles.paymentPanel}><p className={styles.eyebrow}>Here when you need us</p><h3>Payment assistance</h3>
         <p className={styles.paymentHint}>{payment.paymentUrl ? 'Complete outstanding payments and view official documents through your secure booking portal.' : 'Contact your host for payment arrangements or help with your booking documents.'}</p>
         <div className={styles.paymentPanelActions}>
-          {payment.paymentUrl && payment.balance != null && payment.balance > 0 && !payment.directBalanceAvailable && !payment.directBalancePending ? <a className={styles.primaryAction} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">Continue to secure payment ↗</a> : null}
           {payment.paymentUrl ? <a className={styles.signOut} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">Official documents & add-ons ↗</a> : null}
           <button type="button" className={styles.signOut} onClick={onHelp}>Contact RestNest</button>
         </div>

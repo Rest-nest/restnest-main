@@ -2,7 +2,7 @@
 
 import { Elements } from '@stripe/react-stripe-js'
 import { loadStripe } from '@stripe/stripe-js'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import CheckoutCardForm from '@/components/CheckoutCardForm'
 import type { HostawayCheckoutAccess } from '@/lib/checkout/hostaway-browser'
 import styles from './guest.module.css'
@@ -24,12 +24,13 @@ export default function GuestBalancePayment({ amountCents, due, deadline, pendin
 }) {
   const [setup, setSetup] = useState<Setup | null>(null)
   const [submitted, setSubmitted] = useState(Boolean(pending))
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(!pending)
   const [error, setError] = useState('')
   const running = useRef(false)
+  const started = useRef(false)
   const stripe = useMemo(() => setup ? loadStripe(setup.publishableKey) : null, [setup])
 
-  async function submit(action: 'setup' | 'capture' | 'status') {
+  const submit = useCallback(async (action: 'setup' | 'capture' | 'status') => {
     if (running.current) return
     running.current = true
     setBusy(true)
@@ -49,7 +50,13 @@ export default function GuestBalancePayment({ amountCents, due, deadline, pendin
       }
     } catch (err) { setError(err instanceof Error ? err.message : 'Payment is temporarily unavailable.') }
     finally { setBusy(false); running.current = false }
-  }
+  }, [amountCents, setup, onPaid])
+
+  useEffect(() => {
+    if (pending || started.current) return
+    started.current = true
+    void submit('setup')
+  }, [pending, submit])
 
   return <section className={styles.paymentPanel} aria-label="Finalize payment">
     <h4>Finalize payment</h4>
@@ -61,7 +68,8 @@ export default function GuestBalancePayment({ amountCents, due, deadline, pendin
       <button type="button" className={styles.primaryAction} disabled={busy} onClick={() => void submit('status')}>Check payment status</button>
     </> : stripe && setup ? <Elements stripe={stripe} options={{ clientSecret: setup.clientSecret, customerSessionClientSecret: setup.customerSessionClientSecret }}>
       <CheckoutCardForm due={due} direct balanceOnly onVerified={() => submit('capture')} />
-    </Elements> : <button type="button" className={styles.primaryAction} disabled={busy} onClick={() => void submit('setup')}>Continue to card details</button>}
+    </Elements> : busy || !error ? <p role="status" className={styles.paymentHint}>Loading secure card details…</p>
+      : <button type="button" className={styles.primaryAction} onClick={() => void submit('setup')}>Retry loading card details</button>}
     <button type="button" className={styles.signOut} disabled={busy} onClick={onClose}>{submitted ? 'Close' : 'Cancel'}</button>
   </section>
 }
