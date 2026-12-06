@@ -50,6 +50,11 @@ until GitHub confirms the objects are gone, #54 stays open.
   measures 0 objects under the path — so the request names `786c599…` and its ancestors as the leaking
   trees rather than the tip. And the review's "not done here" list still said the revocation and the two
   backups were outstanding; that is now marked with its 2026-12-06 status instead of reading as current.
+- **The draft lives outside the repository, deliberately.** `github-removal/request.md` (plus
+  `blobs.tsv`, `trees.tsv`, `oldshas.txt`, `count-snapshot.py`) stays on the operator's machine: this is a
+  **public** repository, and an incident letter that enumerates its own PII inventory — table by table,
+  blob by blob — is exactly the document that must not become a tracked file in the repo it describes. It
+  is attached to the support ticket, not committed. Nothing in it prints a value.
 - **What the request asks for.** Forced pruning of those objects, confirmation that the commit page and
   the `git/commits`/`codeload`/`raw` routes stop serving them, an answer on GitHub-side caches and any
   Actions/Codespaces artifact built from a pre-rewrite commit, a ticket number for our incident record,
