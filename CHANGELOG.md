@@ -66,7 +66,10 @@ changed to match what exists.
   "refusals" came from `.gitignore`, not the hook, and the second cleaned up with an unconditional
   `git reset --hard HEAD~1` that deleted the commit holding the hook, after which every case "passed"
   because nothing ran. One local command can still bypass all of it, and that command is documented
-  rather than hidden.
+  rather than hidden. **Landed as `94367b4`** — the commit itself ran through the new hook for real
+  (`secret-state-guard[staged]: 9 file(s), 0 finding(s)`) — pushed to `main`, and re-read through GitHub's
+  own API: 1,002 tree entries, not truncated, **841 blobs**, `hooks/pre-commit` mode **100755** in the
+  served tree, **0** objects under `worker/.wrangler`, and `.claude/settings.local.json` gone from the tip.
 
 ## 2026-12-06 — the #54 removal request is drafted, and drafting it corrected four of our own numbers
 
