@@ -13,9 +13,12 @@ until GitHub confirms the objects are gone, #54 stays open.
   `2baa142e…` and `16ec9c98…` answer **200** — after a rewrite that left `git ls-remote` advertising
   only the current `refs/heads/main` and three tags. The fork question that `gh` could not answer on
   either host is closed by the same unauthenticated call, and Software Heritage returns **404** for the
-  origin, so there is no third-party git mirror to chase. The branch is clean by the same reading: the
-  recursive tree of the served `860f88d…` holds 999 objects, not truncated, **0** under
-  `worker/.wrangler`. Only the objects are left.
+  origin, so there is no third-party git mirror to chase. The branch is clean on both sides of the
+  measurement: the recursive tree of `860f88d…` through the anonymous API holds 999 objects, not
+  truncated, **0** under `worker/.wrangler`, and at the current tip `5858138…` the local tree is 838 files
+  with 0 under that path and `git rev-list --objects HEAD` matching it 0 times. Those readings exhausted
+  the unauthenticated 60/hour REST quota, which is worth knowing before anyone re-checks them. Only the
+  unreachable objects are left.
 - **"45 files" was wrong and the docs were right.** My first inventory indexed that recursive listing by
   SHA, so it counted the 17 subtree (directory) objects as files, collapsed eight byte-identical
   `metadata.sqlite` files into one SHA, and reported 45 files at 13.3 MB. Counted by path: **28 files,
