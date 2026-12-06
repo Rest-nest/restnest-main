@@ -99,21 +99,29 @@ jobs:
         run: npx --yes wrangler@4.169.1 deploy --dry-run --config wrangler.toml --outdir /tmp/restnest-worker-dry-run
 
   secret-hygiene:
-    name: Secret hygiene
+    name: Secret, state and personal-data guard (RN-S4 step 5)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Reject tracked .env files
+      # This job used to be two greps: one for files named exactly `.env`, one for key-shaped strings
+      # with `*.md` excluded. RN-S4 leaked through as a 12 MB SQLite state directory — not named .env,
+      # not key-shaped, and its personal data was binary, so neither grep could have fired. The job now
+      # runs the same script the pre-commit hook runs, over every tracked file, plus that script's own
+      # negative controls, so a rule that stops working fails the build instead of passing quietly.
+      # Findings reviewed and not yet fixed are listed in scripts/secret-state-guard.baseline with an
+      # expiry date; an expired or unused baseline entry is itself a failure.
+      - name: Guard every tracked file
+        run: bash scripts/secret-state-guard.sh --all
+      - name: Prove the guard still refuses the shapes it exists for
+        run: bash scripts/secret-state-guard.sh --self-test
+      # CI cannot assert that every clone installed the hook, but it can assert the hook is shippable:
+      # a pre-commit file committed as 100644 is silently never run, which is how a local gate becomes
+      # fiction without anyone editing it.
+      - name: The pre-commit hook is tracked and executable in the tree
         run: |
-          if git ls-files | grep -E '(^|/)\.env$'; then
-            echo "::error::A .env file is tracked in source control"
+          mode=$(git ls-tree HEAD hooks/pre-commit | awk '{print $1}')
+          if [[ "$mode" != "100755" ]]; then
+            echo "::error::hooks/pre-commit is '${mode:-absent}' in the tree; a hook git will not run is not a gate"
             exit 1
           fi
-          echo "No tracked .env files"
-      - name: Scan for common secret patterns
-        run: |
-          if git grep -nIE '(sk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{30,}|SG\.[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' -- ':!*.md' ':!package-lock.json'; then
-            echo "::error::Potential hardcoded secret found"
-            exit 1
-          fi
-          echo "No common secret patterns found"
+          echo "hooks/pre-commit: 100755 in HEAD"

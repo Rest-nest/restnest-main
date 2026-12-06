@@ -1,5 +1,73 @@
 # Changelog
 
+## 2026-12-06 — RN-S4 step 5 ships, because the #54 letter promised CI scanning and it was not yet true
+
+The removal request says *"we are adding secret/state scanning to CI."* That sentence was a promise
+about work not yet done, so the work came before the send. **RN-S4 step 5 is now closed** as
+`scripts/secret-state-guard.sh` + a `pre-commit` hook + a CI gate, and the letter's tense has been
+changed to match what exists.
+
+- **The old job could not have caught RN-S4, and said so in its own design.** `secret-hygiene` grepped
+  five key-shaped strings with `*.md` excluded, plus files named exactly `.env`, and printed matched
+  lines into the log. The leak was a 12 MB binary SQLite state directory: not named `.env`, not
+  key-shaped, and its personal data was not text. The replacement checks **path, size, personal-data
+  density and credential shape** in one pass over every tracked file and prints only path, rule id,
+  match count and first line — a scanner that echoes secrets turns a CI log into a second copy of the
+  leak, which is the mistake it exists to prevent.
+- **Thresholds are measurements.** Busiest tracked text file: 17 address-shaped strings → fail at 40.
+  The binary rule is **conjunctive** (addresses *and* numbers) because `waterfront-park-generated.png`
+  measures 84 digit runs with 5 address shapes — numbers alone would have failed a legitimate asset,
+  addresses alone would have missed a dump. Calibrated against the real thing without re-downloading
+  it: `--check-file` on the surviving snapshot (`worker/.wrangler/…6bf359b3….sqlite`, 11,943,936 bytes,
+  the same content as served blob `7fc8b12e…`) reports **934 address shapes and 70,311 phone-shaped
+  runs** and refuses it on three independent rules. The trace-store and R2 metadata databases refuse
+  too; the PNG passes. That is the end-to-end proof the letter's claim rests on.
+- **The guard reproduced the exact bug class it was written to stop — three times, all caught.** First
+  run: `--all` printed *"0 file(s), 0 finding(s)"* as a clean result, because `MODE` held `--all` while
+  every reader compared against `all`; the same vacuous pass as the 2026-12-05 revocation run. Then
+  `--self-test` failed twice more: the env rule matched only basenames *starting* with `.env`, so
+  `config/deploy.env` scanned clean, and **`PEM-PRIVATE-KEY` never fired at all** because a pattern
+  beginning with `-` is handed to grep as an option — a silently dead credential rule in a script whose
+  whole purpose is credential rules. A fourth arrived on the first hook run: the guard refused **its own
+  source** — `CREDENTIAL:PEM-PRIVATE-KEY` and `CREDENTIAL:ASSIGNED-SECRET` fired on the two `--self-test`
+  lines that spell the fixture data, which made the gate uncommittable through the hook it installs and
+  would have failed CI's `--all` on the day it landed. The fix builds the fixture strings at write time
+  from pieces instead of exempting the file: a path exemption is a hole in the one file whose job is to
+  notice values, and anyone could put a key behind it. All four fixed, each with its own control now.
+  This is why the CI job runs `--self-test` as a gate rather than only the scan: a rule that stops
+  firing looks exactly like a clean repository.
+- **Muting is possible, dated and loud.** `scripts/secret-state-guard.baseline` takes
+  `rule⇥path⇥expiry⇥reason`. A past date turns the finding back into a failure; an entry that stops
+  matching anything fails as `BASELINE-STALE`; the summary prints how many findings were muted. The
+  first version reported every live mute as stale, because the match helper ran inside a command
+  substitution and lost its "used" flag in the subshell — caught by the same controls.
+- **RN-S33: what it found on the real tree.** Three tracked files carry a JWT of exactly **169
+  characters** — the length §7 of the review records for the publishable `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+  (`restnest-react/vite.config.ts:152`, `restnest-react/scripts/generate-sitemap-routes.mjs:9`,
+  `.claude/settings.local.json:17`). Two of them are the same value; the third is a **different** key,
+  so there are two keys in source, not one. The claim is shape and length only — decoding the payload to
+  confirm the role is an owner action, and reading the operator's env files to compare was refused.
+  `.claude/settings.local.json` is now untracked (machine-local agent config, referenced by nothing,
+  still on disk); the legacy pair sits in the baseline until that dead tree goes with RN-S15/RN-S25.
+- **Not claimed.** `core.hooksPath` is per-clone and `git commit --no-verify` is not preventable from
+  inside a hook, so the hook is the fast local half and CI is the part nobody can skip by pushing. The
+  guard is a shape detector, not an entropy model: a short or unusual credential can still pass, which
+  is why the path and density rules carry the weight RN-S4 needed.
+- **Verified, this session:** `--all` on the repository → **837 files, 0 findings, 3 warnings, 2 muted by
+  baseline** (exit 0); `--self-test` → **PASS, 18 controls, 0 failures** (exit 0); `--check-file` refuses
+  the real snapshot and accepts the PNG (above); `.github/workflows/ci.yml` parses with the replaced
+  job; and the hook was proven end to end in a throwaway clone — **17 checks, 0 failures**
+  (`/root/scratch/rn-s5/hookproof-final.log`): a force-added `.wrangler` snapshot, `backups/*.sql.gz`,
+  `config/.dev.vars`, `worker/tmp.sqlite`, `deploy.env`, a 60-row address export and a private key are
+  each refused with no commit created, a plain documentation edit commits, `hooks/pre-commit` is
+  **100755 in the tree** (and staging the same file from a 644 upload reproduces the 100644 that makes a
+  hook silent, which is why CI asserts the tree mode), and a `--no-verify` bypass lands locally and is
+  then refused by the `--all` mode CI runs. Getting that proof honest cost two invalid runs: the first
+  "refusals" came from `.gitignore`, not the hook, and the second cleaned up with an unconditional
+  `git reset --hard HEAD~1` that deleted the commit holding the hook, after which every case "passed"
+  because nothing ran. One local command can still bypass all of it, and that command is documented
+  rather than hidden.
+
 ## 2026-12-06 — the #54 removal request is drafted, and drafting it corrected four of our own numbers
 
 RN-S4's last open item is a letter, and a letter has to be right about the data it names. Everything in
