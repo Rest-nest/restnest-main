@@ -34,11 +34,14 @@
 > `generation_enabled` stays off and `approved_source_domains` empty between runs; the driver sets both and
 > restores them. Worker suite: **126/126** (57 of them in `content-automation.test.mjs`, 14 in
 > `public-rows.test.mjs`) and `scripts/qa-content-check.sh` **238 probes / 0 failures** as of 2026-12-05.
-> **The RN-S2/RN-S3 batch — the public property column allowlist and the admin gate on `/api/tables` — is
-> in code and in `CHANGELOG.md` on the same date, and is also not deployed.** It touches `worker/src/index.ts`
-> in the same file as the engine routes, so one Worker deploy carries both, and it requires the admin SPA
-> rebuild that repoints `fetchAdminProperties()` to `/admin/properties`.
-> **The 2026-12-05 reading-experience batch is in `CHANGELOG.md` and is not deployed.** Article bodies stay
+> **Both the RN-S2/RN-S3 batch and the 2026-12-05 reading-experience batch went live on 2026-12-06**, in
+> Worker version `fa84ff9a-7b46-4100-b357-1cc393c7a6aa`, with the admin SPA rebuilt behind it: they share
+> `worker/src/index.ts` and `worker/src/content-automation.mjs`, so one publish carried both. `scripts/deploy-worker.sh`
+> now asserts the RN-S2/RN-S3 shape on every deploy and printed 0 failures against the live host. What is
+> *not* verified is a live model call under the new prompt: no draft has been taken through the deployed
+> queue since `PROMPT_VERSION` moved to `2026-12-05.1`, and `scripts/qa-first-draft.sh` needs a token plus a
+> terminal, so that run is an operator step.
+> Article bodies stay
 > Markdown in `content_articles.body` and become HTML only at the write seam; covers come from owned R2
 > property photography because `hermes proxy` refuses `/v1/images/generations`; `validateDraft` gained
 > `internal_links_known` so a draft that invents a `/properties/` slug fails instead of shipping a dead link;

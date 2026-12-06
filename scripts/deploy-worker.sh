@@ -203,6 +203,30 @@ probe 'same-origin approve reaches auth' 401 \
   -H 'Content-Type: application/json' -d '{"action":"approve"}' \
   "$BASE/admin/content/articles/00000000-0000-0000-0000-000000000000/transition"
 
+# Row counts for the body assertions below. Counting `"slug":` is not a row count:
+# the first live run after the RN-S3 deploy printed "320 rows" for a list of 33,
+# because every property carries an `image_category_config` array with one slug per
+# photo category (287 of them). The column guards still held, so the probe never
+# claimed safety it had not checked — but a printed count off by 10x is a bad way to
+# notice a real shrink. Parse the rows when python3 exists and fall back to the key
+# count when it does not. Both `|| count=''` and the `{ grep … || true; }` group are
+# load-bearing: under `set -euo pipefail` a failed parse (an HTML error page is not
+# JSON) or an empty payload would otherwise abort the suite between sections, which
+# is the bug this script already hit once on 2026-12-05.
+row_count() {
+  local body="$1" count=""
+  if command -v python3 >/dev/null 2>&1; then
+    count=$(printf '%s' "$body" | { python3 -c 'import json,sys
+try:
+    print(len(json.load(sys.stdin)["rows"]))
+except Exception:
+    pass' || true; } 2>/dev/null)
+    printf '%s' "${count:-0}"
+  else
+    printf '%s' "$body" | { grep -o '"slug":' || true; } | wc -l | tr -d ' '
+  fi
+}
+
 # RN-S28: the public blog feed used to return every blog_posts row, including
 # Draft. Generated articles are Draft rows, so this is the probe that says the
 # automation cannot leak an unreviewed draft to readers.
@@ -211,11 +235,11 @@ BLOG_FEED=$(curl -s -m 20 "$BASE/api/blog-posts?limit=100" || true)
 # "no Draft rows" is also satisfied by an empty feed, a 404 page or a JSON error, so
 # the row count is asserted before the status rule. Staging holds 37 published posts;
 # anything under 10 is treated as the feed having stopped working, not as clean.
-# The `{ grep … || true; }` group is load-bearing: this script runs under
-# `set -euo pipefail`, so a payload with no rows makes grep exit 1, pipefail
+# The `{ grep … || true; }` group inside row_count is load-bearing: this script runs
+# under `set -euo pipefail`, so a payload with no rows makes grep exit 1, pipefail
 # promotes that to a failed command substitution, and `set -e` kills the suite
 # between sections. Observed rehearsing against a sim whose blog_posts is empty.
-FEED_ROWS=$(printf '%s' "$BLOG_FEED" | { grep -o '"slug":' || true; } | wc -l | tr -d ' ')
+FEED_ROWS=$(row_count "$BLOG_FEED")
 if [[ "$FEED_ROWS" -lt 10 ]]; then
   echo "  [FAIL] the anonymous feed carried only $FEED_ROWS row(s) — nothing to assert about drafts"
   FAILED=$((FAILED + 1))
@@ -234,7 +258,7 @@ echo "==> public property view is the restricted one (RN-S3)"
 PROP_VIEW=$(curl -s -m 20 "$BASE/api/properties?limit=100" || true)
 # Staging holds 42 properties, 33 of them publishable; under 10 means the route
 # broke rather than tightened.
-PROP_ROWS=$(printf '%s' "$PROP_VIEW" | { grep -o '"slug":' || true; } | wc -l | tr -d ' ')
+PROP_ROWS=$(row_count "$PROP_VIEW")
 if [[ "$PROP_ROWS" -lt 10 ]]; then
   echo "  [FAIL] the anonymous list carried only $PROP_ROWS row(s) — nothing to assert about columns"
   FAILED=$((FAILED + 1))

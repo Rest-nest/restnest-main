@@ -1,11 +1,77 @@
 # Changelog
 
+## 2026-12-06 — RN-S2 and RN-S3 are live on staging, and the negative control went green
+
+`scripts/deploy-worker.sh` published the bundle the operator ran it against, then
+`scripts/deploy-admin.sh` rebuilt the SPA in the order the previous entry asked for.
+Worker `restnest-staging-api` version **`fa84ff9a-7b46-4100-b357-1cc393c7a6aa`**
+(206.87 KiB / 45.42 KiB gzip, 4 ms startup, bindings unchanged: D1
+`restnest-staging`, R2 `restnest_staging_media`, `ENVIRONMENT=staging`), answering at
+the edge within the first poll. The SPA is published to `/var/www/restnest-admin` as
+`assets/index-D8zkyE_L.js`. Every probe in the gate passed, including the two new
+sections — 28 checks, 0 failures.
+
+- **The four FAILs taken against the old bundle on 2026-12-05 are the marker, and all
+  four flipped.** They were: a staff-only column in the anonymous payload, `/admin/properties`
+  answering 404 instead of 401, `/api/tables` answering 200 without a session, and the
+  anonymous `/api/tables` body still carrying counts. Live now: `/api/tables` → **401**,
+  `/admin/properties` → **401**, and the anonymous property list carries **0** of the eight
+  staff columns.
+- **Measured on the deployed route, not in a test.** `GET /api/properties?limit=100`
+  returns **33 rows, every one `status: 'Published'`, every `hidden` false, 33 distinct
+  keys** — down from 42 rows / 40 keys. Both draft slugs (`the-alder-and-birch-house`,
+  `campbell-rd`) now **404** rather than 200, and the surviving detail route
+  (`catbird-house`, 200) carries no `street_address`, `owner_email`, `maps_link` or `pid`.
+  The 42 − 33 = 9 removed rows are the 2 drafts and 7 hidden listings the register counted;
+  they match exactly, which is the arithmetic check that the predicate filtered rows rather
+  than the allowlist having eaten data.
+- **The columns kept on purpose are still there, and still load-bearing.** `license_number`
+  ships on 16 of the 33 rows (`H009481935` on `catbird-house`) and the public preview's
+  property page renders that value, so the allowlist narrowed the payload without breaking
+  the guest-facing registration line. `updated_at` ships too, which is what
+  `app/sitemap.ts` needs. The Next preview on `:8443` was re-fetched after the deploy:
+  `/`, `/properties` and one detail page all 200, 39 property links on the listing, **0**
+  draft slugs in its HTML, `7190 Brent Rd` absent.
+- **A probe of my own was caught overstating its result, and is fixed.** The RN-S3 section
+  counted `"slug":` occurrences and printed "320 rows" for a list of 33, because every
+  property carries an `image_category_config` array with one slug per photo category (287).
+  It did not affect the verdict — the column and status greps are per-key and the row-count
+  guard only needed `>= 10` — but a printed count off by 10x is a bad way to notice a real
+  shrink, so `row_count()` parses `.rows` with python3 and falls back to the key count.
+  Guarded against the same `set -euo pipefail` trap that aborted this suite on 2026-12-05:
+  a non-JSON body (an HTML error page) now prints 0 and the suite keeps going. Unit-tested
+  before installing: 33 on the live payload, 1 on a nested fixture, 0 on HTML, 0 on empty.
+  Re-running the whole gate read-only against live staging after the fix prints
+  **33 rows** and still exits 0.
+- **The 2026-12-05 reading-experience batch went out in the same bundle**, because it lives
+  in `worker/src/content-automation.mjs` and `worker/src/index.ts` — the same files this
+  deploy carried. So `PROMPT_VERSION 2026-12-05.1`, the `internal_links_known` validation
+  rule, Markdown-at-the-write-seam and the R2 property-photography covers are now what
+  staging actually runs. `docs/content-engine/IMPLEMENTATION_STATUS.md` said otherwise and
+  has been corrected.
+- **What this deploy does not prove, stated plainly.** No draft has been taken through the
+  *deployed* queue since `PROMPT_VERSION` moved to `2026-12-05.1`, so the new prompt and the
+  new link rule are unexercised against a live model call — the sim covers their logic, not
+  Hermes' output shape. `scripts/qa-first-draft.sh` refuses to run without a token and a
+  terminal (confirmed today: it prints the plan, then `refusing: no CLOUDFLARE_API_TOKEN in
+  the environment and no terminal to type it into`, and cleans up), so that run is an
+  operator step: `ssh -t restnest 'cd /root/restnest-main && bash scripts/qa-first-draft.sh'`.
+  Nobody has logged into the admin panel since the SPA rebuild either — the Properties
+  screen reaching `/admin/properties` is verified by the route's 401 for an anonymous
+  caller and by the client bundle hash changing, not by a session I am not entitled to use.
+- **Still open, in priority order:** the leaked staging sessions and the exposed password
+  (`scripts/revoke-leaked-credentials.sh` then `scripts/set-user-password.sh`), the draft
+  rows sitting in the staging review queue, and the GitHub data-removal request for the
+  purged objects. This entry closes nothing that was already pending on the data side.
+
 ## 2026-12-05 — RN-S2 and RN-S3 closed in code: the public property API was `SELECT *`
 
 The two findings the register called the most urgent live exposures are now fixed
 server-side. Neither is deployed yet — this Worker bundle needs the operator's
 Cloudflare token — and the negative control below is the proof that the new
 assertions are about the deployed behaviour and not about the code I wrote.
+*(Deployed 2026-12-06 as Worker version `fa84ff9a-7b46-4100-b357-1cc393c7a6aa`; the
+negative control in this entry is green — see the entry above.)*
 
 - **What was actually being served, measured before the change.** An anonymous
   `GET /api/properties?limit=100` on the deployed Worker returned **42 rows: 40
