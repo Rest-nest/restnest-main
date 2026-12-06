@@ -73,16 +73,18 @@ sections — 28 checks, 0 failures.
   which is why the register's "still unrevoked until it is re-run with a token" wording in the
   RN-S4 entry is now closed. Re-checked on the served history in the same session:
   `git log --full-history -- worker/.wrangler` prints **nothing** (0 commits), 0 files tracked.
-  What is *not* closed is the two local copies still holding that snapshot —
+  What remained after that run was the two local copies still holding the snapshot —
   `/root/backups/restnest-main-all-refs-2026-12-05.bundle` (27 MB) and
-  `/root/backups/wrangler-state-pre-rns4` (22 MB) — and the GitHub data-removal request, since
-  GitHub can still serve the unreachable commit by SHA until it garbage-collects.
+  `/root/backups/wrangler-state-pre-rns4` (22 MB) — both deleted later the same day, and the
+  GitHub data-removal request, since GitHub can still serve the unreachable commit by SHA
+  until it garbage-collects.
 - **What this deploy does not prove, stated plainly.** Nobody has logged into the admin panel
   since the SPA rebuild — the Properties screen reaching `/admin/properties` is verified by the
   route's 401 for an anonymous caller and by the client bundle hash changing, not by a session
   I am not entitled to use. And `RN-S9` throttling, `RN-S5` media headers and the rest of the
   open register are untouched by any of this.
-- **Still open, in priority order:** deleting the two backup copies above, a human pass over
+- **The two backup copies are gone, so the leak has no local residue on this box.** `/root/backups/restnest-main-all-refs-2026-12-05.bundle` (27 MB) and `/root/backups/wrangler-state-pre-rns4` (22 MB) were deleted after the revocation passed; `/root/backups` now lists nothing, and a fresh `git fsck --unreachable` in `/root/restnest-main` reports **0 unreachable objects** — which is the check that matters, because rewriting refs without pruning would have left the same blobs one `git cat-file` away. The only remaining local copy of real data is `worker/.wrangler` (19 MB), and that one is deliberate: it is the miniflare sim database every `TARGET=sim` run asserts against, gitignored since `f9b4672`.
+- **Still open, in priority order:** the GitHub data-removal request (the unreachable commit is still fetchable by SHA until the platform garbage-collects), a human pass over
   the staging drafts the queue produced (three now), the GitHub data-removal request, and the
   deferred register items.
 
