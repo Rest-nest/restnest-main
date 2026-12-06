@@ -37,10 +37,14 @@
 > **Both the RN-S2/RN-S3 batch and the 2026-12-05 reading-experience batch went live on 2026-12-06**, in
 > Worker version `fa84ff9a-7b46-4100-b357-1cc393c7a6aa`, with the admin SPA rebuilt behind it: they share
 > `worker/src/index.ts` and `worker/src/content-automation.mjs`, so one publish carried both. `scripts/deploy-worker.sh`
-> now asserts the RN-S2/RN-S3 shape on every deploy and printed 0 failures against the live host. What is
-> *not* verified is a live model call under the new prompt: no draft has been taken through the deployed
-> queue since `PROMPT_VERSION` moved to `2026-12-05.1`, and `scripts/qa-first-draft.sh` needs a token plus a
-> terminal, so that run is an operator step.
+> now asserts the RN-S2/RN-S3 shape on every deploy and printed 0 failures against the live host. The live
+> model call under the new prompt followed the same day: `scripts/qa-first-draft.sh` took topic
+> `134e23be-e59a-4fb2-ada9-299c4b591696` → job `558dac1c-e237-4949-b70f-03be00925e58` → article
+> `8636ca1e-0335-4262-b374-0d1b4ddc775d` to `success` on attempt 1 (326 words, 1 692 tokens, cost 0,
+> `upstage/solar-mini-4-5:free`), with `internal_links_known` and `external_links_approved` both true and
+> `blog_posts` left `Draft` — **RESULT PASS, 0 failures**. What that run does not cover: it uses the driver's
+> short word target rather than the 1 200 staging prefers, and nobody has looked at the draft's
+> `cover_image_url`, so the R2 cover path is still verified only by the sim.
 > Article bodies stay
 > Markdown in `content_articles.body` and become HTML only at the write seam; covers come from owned R2
 > property photography because `hermes proxy` refuses `/v1/images/generations`; `validateDraft` gained

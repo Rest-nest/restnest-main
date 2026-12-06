@@ -49,20 +49,42 @@ sections — 28 checks, 0 failures.
   rule, Markdown-at-the-write-seam and the R2 property-photography covers are now what
   staging actually runs. `docs/content-engine/IMPLEMENTATION_STATUS.md` said otherwise and
   has been corrected.
-- **What this deploy does not prove, stated plainly.** No draft has been taken through the
-  *deployed* queue since `PROMPT_VERSION` moved to `2026-12-05.1`, so the new prompt and the
-  new link rule are unexercised against a live model call — the sim covers their logic, not
-  Hermes' output shape. `scripts/qa-first-draft.sh` refuses to run without a token and a
-  terminal (confirmed today: it prints the plan, then `refusing: no CLOUDFLARE_API_TOKEN in
-  the environment and no terminal to type it into`, and cleans up), so that run is an
-  operator step: `ssh -t restnest 'cd /root/restnest-main && bash scripts/qa-first-draft.sh'`.
-  Nobody has logged into the admin panel since the SPA rebuild either — the Properties
-  screen reaching `/admin/properties` is verified by the route's 401 for an anonymous
-  caller and by the client bundle hash changing, not by a session I am not entitled to use.
-- **Still open, in priority order:** the leaked staging sessions and the exposed password
-  (`scripts/revoke-leaked-credentials.sh` then `scripts/set-user-password.sh`), the draft
-  rows sitting in the staging review queue, and the GitHub data-removal request for the
-  purged objects. This entry closes nothing that was already pending on the data side.
+- **The live draft under the new prompt happened the same day, and it passed.** `bash scripts/qa-first-draft.sh`
+  against the deployed Worker: topic `134e23be-e59a-4fb2-ada9-299c4b591696` → job
+  `558dac1c-e237-4949-b70f-03be00925e58` → article `8636ca1e-0335-4262-b374-0d1b4ddc775d`,
+  **`success` on attempt 1 after 27 s**, 326 words, 1 692 tokens, cost 0, model
+  `upstage/solar-mini-4-5:free` through `hermes-api`. All eight validation checks true,
+  including the two the 2026-12-05 batch added — `internal_links_known` and
+  `external_links_approved` — with 0 warnings, and the ADR-004 invariants held at the far
+  end: `blog_posts` row left `Draft` with `published_at` NULL, nothing approved it, the topic
+  stopped at `PLANNED`. The runner's own log lines (`generating … brief_chars=4794 held_sources=0`,
+  then `draft_returned … status=READY_FOR_REVIEW draft_chars=2458`) are what make that a queue
+  run rather than a fixture. **RESULT PASS (0 failures)**, settings restored to the snapshot,
+  the disposable QA identity deleted (0 rows), and the content rows kept for a human — which is
+  what the pending review item below is now about. One honest limit: this draft was written
+  against the driver's short `WORD_COUNT` (326 words, not the 1 200 staging prefers), and nobody
+  has inspected its `cover_image_url`, so the R2-photography cover path is verified by the sim
+  and by the code, not by this row.
+- **`scripts/revoke-leaked-credentials.sh` ran against staging and found nothing to revoke:
+  RESULT PASS.** Staging holds 11 `auth_sessions` rows and **0** of them match any of the 4
+  session token hashes in the purged snapshot; **0** accounts still carry the 1 `pbkdf2-sha256`
+  hash it leaked. So the leaked credentials were expired or rotated before this ever ran, and
+  the follow-up password reset for the affected account is hygiene rather than a live exposure —
+  which is why the register's "still unrevoked until it is re-run with a token" wording in the
+  RN-S4 entry is now closed. Re-checked on the served history in the same session:
+  `git log --full-history -- worker/.wrangler` prints **nothing** (0 commits), 0 files tracked.
+  What is *not* closed is the two local copies still holding that snapshot —
+  `/root/backups/restnest-main-all-refs-2026-12-05.bundle` (27 MB) and
+  `/root/backups/wrangler-state-pre-rns4` (22 MB) — and the GitHub data-removal request, since
+  GitHub can still serve the unreachable commit by SHA until it garbage-collects.
+- **What this deploy does not prove, stated plainly.** Nobody has logged into the admin panel
+  since the SPA rebuild — the Properties screen reaching `/admin/properties` is verified by the
+  route's 401 for an anonymous caller and by the client bundle hash changing, not by a session
+  I am not entitled to use. And `RN-S9` throttling, `RN-S5` media headers and the rest of the
+  open register are untouched by any of this.
+- **Still open, in priority order:** deleting the two backup copies above, a human pass over
+  the staging drafts the queue produced (three now), the GitHub data-removal request, and the
+  deferred register items.
 
 ## 2026-12-05 — RN-S2 and RN-S3 closed in code: the public property API was `SELECT *`
 
