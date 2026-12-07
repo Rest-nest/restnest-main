@@ -63,6 +63,7 @@ import {
   publicPropertyColumnList,
   publicQueryError,
 } from './public-rows.mjs'
+import { mediaResponseMeta, uploadMediaType } from './media-type.mjs'
 
 interface RouteContext {
   request: Request
@@ -686,7 +687,13 @@ async function handleMediaUpload(context: RouteContext): Promise<Response> {
   const key = folder
     ? `uploads/${folder}/${crypto.randomUUID()}-${safeName}`
     : `uploads/${crypto.randomUUID()}-${safeName}`
-  await bucket.put(key, file.stream(), { httpMetadata: { contentType: file.type || 'application/octet-stream' } })
+  // RN-S5: the browser's own MIME string used to be stored verbatim and handed
+  // back on read, so an upload declaring text/html became a page on the API
+  // origin. The type is decided here and again on read, because the objects
+  // already in the bucket predate this line.
+  const storedType = uploadMediaType({ declaredType: file.type, key })
+  if (!storedType.ok) return json({ error: 'unsupported_media_type', reason: storedType.error }, 415, headers)
+  await bucket.put(key, file.stream(), { httpMetadata: { contentType: storedType.contentType } })
   const base = context.env.MEDIA_PUBLIC_BASE_URL?.replace(/\/$/, '')
   const publicUrl = base ? `${base}/${key}` : `r2://${key}`
   const id = crypto.randomUUID()
@@ -696,12 +703,12 @@ async function handleMediaUpload(context: RouteContext): Promise<Response> {
     await context.db.run(
       `INSERT INTO media_objects (id, r2_key, public_url, content_type, size_bytes, uploaded_by)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [id, key, publicUrl, file.type || null, file.size, admin.id],
+      [id, key, publicUrl, storedType.contentType, file.size, admin.id],
     )
   } catch {
     // catalog is advisory; the object URL is still returned below
   }
-  return json({ object: { id, key, public_url: publicUrl, content_type: file.type || null, size_bytes: file.size } }, 201, headers)
+  return json({ object: { id, key, public_url: publicUrl, content_type: storedType.contentType, size_bytes: file.size } }, 201, headers)
 }
 
 async function handleMediaList(context: RouteContext): Promise<Response> {
@@ -716,25 +723,6 @@ async function handleMediaList(context: RouteContext): Promise<Response> {
 
 function mediaBucket(env: Env): R2Bucket | undefined {
   return env.restnest_staging_media ?? env.MEDIA
-}
-
-const MEDIA_CONTENT_TYPES: Record<string, string> = {
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  png: 'image/png',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  avif: 'image/avif',
-  svg: 'image/svg+xml',
-  ico: 'image/x-icon',
-  pdf: 'application/pdf',
-  mp4: 'video/mp4',
-  webm: 'video/webm',
-}
-
-function mediaContentType(key: string): string {
-  const extension = key.split('.').pop()?.toLowerCase() ?? ''
-  return MEDIA_CONTENT_TYPES[extension] ?? 'application/octet-stream'
 }
 
 async function handleMediaObject(context: RouteContext, rawKey: string): Promise<Response> {
@@ -754,14 +742,24 @@ async function handleMediaObject(context: RouteContext, rawKey: string): Promise
   const object = await bucket.get(key)
   if (!object) return new Response('not_found', { status: 404 })
 
+  // RN-S5, the half that matters for the 2,115 objects this change did not
+  // write: the stored metadata is an input, not an assertion. mediaResponseMeta
+  // returns an inline-safe type or `application/octet-stream` with
+  // `Content-Disposition: attachment`, so nothing uploaded can be a document on
+  // this origin regardless of what its R2 metadata claims.
+  const served = mediaResponseMeta({ declaredType: object.httpMetadata?.contentType, key })
   const headers = new Headers({
-    'Content-Type': object.httpMetadata?.contentType || mediaContentType(key),
+    'Content-Type': served.contentType,
     'Cache-Control': 'public, max-age=31536000, immutable',
     'Access-Control-Allow-Origin': '*',
     'X-Content-Type-Options': 'nosniff',
     'ETag': `"${object.etag}"`,
     'Content-Length': String(object.size),
   })
+  if (served.disposition) headers.set('Content-Disposition', served.disposition)
+  // Harmless for <img> (CSP does not apply to subresources) and binding if these
+  // bytes are ever reached as a navigation. Absent only for inline PDFs.
+  if (served.csp) headers.set('Content-Security-Policy', served.csp)
 
   const ifNoneMatch = context.request.headers.get('if-none-match')?.replace(/"/g, '')
   if (ifNoneMatch && ifNoneMatch === object.etag) {
@@ -2597,14 +2595,20 @@ async function handleStorageMigrate(context: RouteContext): Promise<Response> {
       if (!objectResponse.ok) throw new Error(`source object failed: ${objectResponse.status}`)
       const buffer = await objectResponse.arrayBuffer()
       const key = `migrated/${bucket}/${sourceKey}`
-      const contentType = item.metadata?.mimetype || objectResponse.headers.get('content-type') || 'application/octet-stream'
-      await mediaStore.put(key, buffer, { httpMetadata: { contentType } })
+      // RN-S5: never persist a browser/source-declared type verbatim here either. mediaResponseMeta
+      // pins the stored metadata to an inline-safe allowlist or to application/octet-stream, which the
+      // read path then treats as unknown and downloads.
+      const served = mediaResponseMeta({
+        declaredType: item.metadata?.mimetype || objectResponse.headers.get('content-type'),
+        key,
+      })
+      await mediaStore.put(key, buffer, { httpMetadata: { contentType: served.contentType } })
       const publicBase = context.env.MEDIA_PUBLIC_BASE_URL?.replace(/\/$/, '')
       const publicUrl = publicBase ? `${publicBase}/${key}` : `r2://${key}`
       await context.db.run(
         `INSERT INTO media_objects (id, source_bucket, source_key, r2_key, public_url, content_type, size_bytes, sha256, uploaded_by)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [crypto.randomUUID(), bucket, sourceKey, key, publicUrl, contentType, buffer.byteLength, await sha256Buffer(buffer), admin.id],
+        [crypto.randomUUID(), bucket, sourceKey, key, publicUrl, served.contentType, buffer.byteLength, await sha256Buffer(buffer), admin.id],
       )
       migrated.push(sourceKey)
     } catch (error) {

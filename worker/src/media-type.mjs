@@ -1,0 +1,180 @@
+// Media content-type policy for `/media/*` (RN-S5).
+//
+// The Worker serves R2 objects to unauthenticated browsers on the API origin,
+// and until now it answered with whatever `Content-Type` the uploader's browser
+// declared (`index.ts` stored `file.type` verbatim) plus
+// `Access-Control-Allow-Origin: *`. `X-Content-Type-Options: nosniff` makes that
+// *worse*, not better: sniffing is what a browser would otherwise do to a
+// mislabelled file, and with it disabled an explicitly declared `text/html` is
+// honoured exactly. So an owner-document upload named `evil.html` — or any object
+// whose stored metadata says html, however it got there — was a page on
+// `restnest-staging-api.restnest.workers.dev`, written by an uploader and read by
+// whoever opens the link. The keys are unguessable, not authorized, so the same
+// handler also makes every stored document public to anyone holding its URL.
+//
+// Two rules live here, both as pure functions so the refusals are testable:
+//
+//   mediaResponseMeta()  — what a *read* may claim. A small allowlist renders
+//                          inline; everything else is `application/octet-stream`
+//                          with `Content-Disposition: attachment`, which cannot
+//                          execute as a document in any mainstream browser.
+//                          This is the authoritative half, because the 2,115
+//                          objects already in the bucket carry metadata this
+//                          change did not write and cannot be rewritten from
+//                          here (no token, and no reason to touch real data).
+//   uploadMediaType()    — what a *write* may store. Script-capable types and
+//                          extensions are refused with a code the UI can name;
+//                          anything else is stored as the type the read path
+//                          will actually emit, so `media_objects.content_type`
+//                          stops being a claim about intent and becomes a claim
+//                          about behaviour.
+//
+// `image/svg+xml` is excluded from both lists on purpose. An SVG in `<img>` is
+// already script-free (image mode never runs script), but the same bytes opened
+// as a document are a script on this origin, and the only difference between
+// those two cases is what the visitor does with the URL. Nothing in the deployed
+// data references an SVG — 1,042 media URLs across the public property API are
+// jpg/webp/png/jpeg only — so the cost of excluding it today is a photo manager
+// that says "use a raster image" instead of a gallery that shows nothing.
+
+/** Sent on every media response that may render. Ignored for subresources, binding as a document. */
+export const MEDIA_DOCUMENT_CSP = "default-src 'none'; sandbox"
+
+/** Types that may be rendered as a document on the media origin. */
+export const INLINE_MEDIA_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/x-icon',
+  'video/mp4',
+  'video/webm',
+  // Owner documents are the one non-image this set carries: the PDF viewer is
+  // out-of-process in every browser that matters here, and refusing inline PDFs
+  // would break the owner-document review flow that motivated the upload path.
+  'application/pdf',
+])
+
+/**
+ * Declared types that say nothing. Present on objects backfilled from Supabase
+ * (`… || 'application/octet-stream'` was the fallback there) and from clients
+ * that never inspect a File. Treating them as unknown — rather than as a type
+ * the read path must honour — is what keeps real images rendering.
+ */
+const UNINFORMATIVE_TYPES = new Set(['', 'application/octet-stream', 'binary/octet-stream', 'content/unknown'])
+
+/** Types that can execute, or be parsed as a document, when navigated to. */
+export const SCRIPT_CAPABLE_TYPES = new Set([
+  'text/html',
+  'application/xhtml+xml',
+  'image/svg+xml',
+  'text/javascript',
+  'application/javascript',
+  'application/x-javascript',
+  'application/ecmascript',
+  'text/ecmascript',
+  'application/x-shockwave-flash',
+])
+
+/** Extensions refused at upload, whatever the browser declared. */
+export const SCRIPT_CAPABLE_EXTENSIONS = new Set(['html', 'htm', 'xhtml', 'xht', 'svg', 'svgz', 'js', 'mjs', 'cjs'])
+
+const EXTENSION_TYPES = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  ico: 'image/x-icon',
+  pdf: 'application/pdf',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+}
+
+/** `uploads/owner-documents/7c1f-lease.pdf` → `pdf`; a key with no suffix → `''`. */
+export function extensionOf(key) {
+  const name = String(key ?? '').split('/').pop() ?? ''
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0 || dot === name.length - 1) return ''
+  return name.slice(dot + 1).toLowerCase()
+}
+
+/** The type a key's own extension claims, or `''` when the suffix is unknown. */
+export function typeForExtension(key) {
+  return EXTENSION_TYPES[extensionOf(key)] ?? ''
+}
+
+/** `text/html; charset=utf-8` → `text/html`; absent → `''`. */
+function normalizeType(value) {
+  const raw = String(value ?? '').split(';')[0].trim().toLowerCase()
+  return raw.length ? raw : ''
+}
+
+function isUninformative(value) {
+  return UNINFORMATIVE_TYPES.has(value)
+}
+
+/**
+ * A filename for `Content-Disposition`, reduced to characters that cannot break
+ * out of the quoted string or smuggle a header. Keys are already sanitized at
+ * upload; this is for the ones the backfill wrote.
+ */
+export function safeFilename(key) {
+  const name = String(key ?? '').split('/').pop() ?? ''
+  const trimmed = name.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80)
+  return trimmed || 'download'
+}
+
+/**
+ * Headers a media response may carry, as data rather than as a Response, so the
+ * policy is testable without a Worker runtime. `csp` is the sandbox header where
+ * rendering it cannot cost anything, and `null` for the one inline format whose
+ * viewer it would disable.
+ *
+ * `declaredType` is whatever the object's R2 metadata says; the caller has
+ * already lost the distinction between "the uploader said this" and "our own
+ * backfill said this", which is why the allowlist is a whitelist and not a
+ * blocklist.
+ */
+export function mediaResponseMeta({ declaredType, key } = {}) {
+  const declared = normalizeType(declaredType)
+  const byExtension = typeForExtension(key)
+  const effective = isUninformative(declared) ? byExtension : declared
+
+  if (effective === 'application/pdf') {
+    // The one inline type where `sandbox` is not free. The HTML spec's sandboxed
+    // flag disables plugins, and the built-in viewer is a plugin, so sending it
+    // here would break owner-document review to defend a format that renders
+    // out-of-process anyway. nosniff + the allowlist already pin this claim.
+    return { contentType: effective, disposition: null, csp: null }
+  }
+  if (effective && INLINE_MEDIA_TYPES.has(effective)) {
+    return { contentType: effective, disposition: null, csp: MEDIA_DOCUMENT_CSP }
+  }
+  // Nothing safe to say: download it. `attachment` is the whole fix for the
+  // classes this handler used to serve as pages, and it holds for objects whose
+  // metadata this change never wrote.
+  return {
+    contentType: 'application/octet-stream',
+    disposition: `attachment; filename="${safeFilename(key)}"`,
+    csp: MEDIA_DOCUMENT_CSP,
+  }
+}
+
+/**
+ * What an upload may store. Returns `{ ok: false, error }` for the shapes that
+ * would become a document on read, and the exact type the read path will emit
+ * otherwise — so a stored `image/jpeg` is a promise the serve path keeps.
+ */
+export function uploadMediaType({ declaredType, key } = {}) {
+  const declared = normalizeType(declaredType)
+  const extension = extensionOf(key ?? '')
+
+  if (SCRIPT_CAPABLE_TYPES.has(declared)) return { ok: false, error: 'unsafe_type', declaredType: declared }
+  if (SCRIPT_CAPABLE_EXTENSIONS.has(extension)) return { ok: false, error: 'unsafe_extension', extension }
+
+  const meta = mediaResponseMeta({ declaredType: declared, key })
+  return { ok: true, contentType: meta.contentType, disposition: meta.disposition }
+}
