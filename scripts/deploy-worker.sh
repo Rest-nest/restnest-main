@@ -11,6 +11,10 @@
 # Verification only (no deploy), e.g. against a local `wrangler dev --local`:
 #   SKIP_DEPLOY=1 STAGING_BASE=http://127.0.0.1:8787 \
 #   SAME_ORIGIN=https://staging.restnest.ca bash scripts/deploy-worker.sh
+#
+# Rehearsing the RN-S5 media probes off the live bucket, where the sim D1 has no
+# published rows to discover keys from:
+#   MEDIA_PROBE_PATHS="$(printf '/media/%s\n' key1 key2)" MEDIA_MIN_INLINE=1 …
 set -euo pipefail
 
 WORKER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../worker" && pwd)"
@@ -284,6 +288,122 @@ if printf '%s' "$TABLES_BODY" | grep -qiE 'no such|D1_ERROR|SQLITE|"count"|owner
   echo '  [FAIL] the anonymous /api/tables body still carries data or internals'; FAILED=$((FAILED + 1))
 else
   echo '  [ok  ] anonymous /api/tables says only that a session is required'
+fi
+
+# RN-S5: the Worker decides what kind of page an uploaded file is, not the uploader.
+# The write half (415 on an html/svg upload, and stored metadata == served type) needs
+# an admin session and so cannot be reached from here; it is proved by
+# worker/scripts/media-type.test.mjs and by the two-phase sim probe
+# scripts/rn-s5-media-check.sh. What this script holds the live bundle to is the read
+# rule, and the discriminating marker is the sandbox CSP: the pre-fix handler set no
+# Content-Security-Policy at all, so "every inline object carries it" fails on a stale
+# bundle. Asserting only "no script-capable type appears" would be vacuous here — the
+# 2026-12-06 census measured 1,649 live objects serving jpeg/webp/png only, so there is
+# no naturally-unsafe object to catch. Header presence is the proof of *which* bundle is
+# deployed; the type rule below is the invariant that must never break.
+#
+# Media is fetched from $WORKER_ORIGIN, not $BASE, and measured 2026-12-07 says why:
+# staging.restnest.ca has no `location /media`, so nginx's SPA catch-all answers every
+# media path with index.html — HTTP/2 200, content-type: text/html, cf-cache-status: HIT,
+# x-robots-tag: noindex — while the same path on the Worker origin returns image/jpeg.
+# Probing the browser origin would therefore assert that a React bundle types R2 objects.
+# It is the same trap as /health above, and it is also why rows store absolute
+# Worker-origin media URLs instead of root-relative ones.
+echo "==> media is typed by the Worker, not by the file (RN-S5) @ $WORKER_ORIGIN"
+# MEDIA_PROBE_PATHS lets a rehearsal name the objects a bucket actually holds. It exists
+# because the local sim D1 has no published property rows — API discovery returns nothing
+# there — while scripts/rn-s5-media-check.sh leaves behind exactly the five objects that
+# exercise every branch at once: two legacy uploads the pre-fix code served as text/html
+# and image/svg+xml, one PDF (inline, deliberately without the sandbox), two jpegs.
+MEDIA_PATHS="${MEDIA_PROBE_PATHS:-}"
+if [[ -z "$MEDIA_PATHS" ]]; then
+  MEDIA_PATHS=$(curl -s -m 20 "$BASE/api/properties?include=images&limit=100" \
+    | { grep -oE '/media/[^"\\ )?]+' || true; } | sort -u | head -20 || true)
+fi
+MEDIA_MIN_INLINE="${MEDIA_MIN_INLINE:-3}"
+MEDIA_BAD=0; MEDIA_INLINE=0; MEDIA_NO_CSP=0; MEDIA_NEUTRAL=0
+MEDIA_FIRST=''; MEDIA_SAMPLED=0; MEDIA_SHOWN=0
+# `|| true` on both lines is load-bearing, not decoration. This script runs under
+# `set -euo pipefail`, and a pipeline whose downstream `head` exits early leaves the
+# upstream writer with SIGPIPE: the first rehearsal on live staging died with rc=141
+# on exactly this line, between the RN-S2 and the RN-S5 sections.
+header_of() { printf '%s' "$1" | tr -d '\r' | sed -n "s/^$2: *//Ip" | head -1 || true; }
+show() { # one detail line per breach, three at most — 12 copies of the same fault is noise
+  if [[ "$MEDIA_SHOWN" -lt 3 ]]; then printf '  [....] %s\n' "$1"; fi
+  MEDIA_SHOWN=$((MEDIA_SHOWN + 1))
+}
+while IFS= read -r mpath; do
+  [[ -n "$mpath" ]] || continue
+  [[ "$MEDIA_SAMPLED" -ge 12 ]] && break
+  mh=$(curl -s -m 20 -D - -o /dev/null "$WORKER_ORIGIN$mpath" 2>/dev/null || true)
+  [[ "$(printf '%s' "$mh" | awk 'NR==1{print $2}')" == "200" ]] || continue
+  MEDIA_SAMPLED=$((MEDIA_SAMPLED + 1))
+  mtype=$(header_of "$mh" '[Cc]ontent-[Tt]ype'); mtype="${mtype%%;*}"; mtype="${mtype## }"
+  mcsp=$(printf '%s' "$mh" | tr -d '\r' | { grep -ci '^content-security-policy:' || true; })
+  mdisp=$(printf '%s' "$mh" | tr -d '\r' | { grep -ci '^content-disposition:[[:space:]]*attachment' || true; })
+  case "$mtype" in
+    text/html|application/xhtml+xml|image/svg+xml|text/javascript|application/javascript|\
+application/x-javascript|application/ecmascript|text/ecmascript|application/x-shockwave-flash)
+      show "$mpath is served as $mtype — a script-capable type"
+      MEDIA_BAD=$((MEDIA_BAD + 1)); continue ;;
+  esac
+  case "$mtype" in
+    application/pdf)
+      # The sandbox CSP switches off the built-in viewer, so it must stay absent here.
+      if [[ "$mcsp" != 0 ]]; then
+        show "$mpath: a PDF carries the sandbox CSP, so it cannot be read inline"
+        MEDIA_BAD=$((MEDIA_BAD + 1))
+      fi ;;
+    image/jpeg|image/png|image/gif|image/webp|image/avif|image/x-icon|video/mp4|video/webm)
+      MEDIA_INLINE=$((MEDIA_INLINE + 1)); MEDIA_FIRST="${MEDIA_FIRST:-$mpath}"
+      if [[ "$mcsp" == 0 ]]; then
+        MEDIA_NO_CSP=$((MEDIA_NO_CSP + 1))
+        show "$mpath renders inline with no sandbox CSP (pre-RN-S5 bundle)"
+        MEDIA_BAD=$((MEDIA_BAD + 1))
+      fi ;;
+    application/octet-stream)
+      if [[ "$mdisp" == 0 ]]; then
+        show "$mpath: unknown type $mtype served without Content-Disposition: attachment"
+        MEDIA_BAD=$((MEDIA_BAD + 1))
+      else
+        MEDIA_NEUTRAL=$((MEDIA_NEUTRAL + 1))
+      fi ;;
+    *)
+      show "$mpath: $mtype is neither on the inline allowlist nor octet-stream"
+      MEDIA_BAD=$((MEDIA_BAD + 1)) ;;
+  esac
+done <<< "$MEDIA_PATHS"
+if [[ "$MEDIA_INLINE" -lt "$MEDIA_MIN_INLINE" ]]; then
+  echo "  [FAIL] only $MEDIA_INLINE/$MEDIA_SAMPLED sampled object(s) is an inline image — the RN-S5 marker was not asserted"
+  FAILED=$((FAILED + 1))
+elif [[ "$MEDIA_BAD" == 0 ]]; then
+  printf '  [ok  ] %s object(s): %s inline images all carry the sandbox CSP, %s neutralised to attachment, 0 script-capable types\n' \
+    "$MEDIA_SAMPLED" "$MEDIA_INLINE" "$MEDIA_NEUTRAL"
+else
+  echo "  [FAIL] $MEDIA_BAD of $MEDIA_SAMPLED media responses break the RN-S5 read rule ($MEDIA_NO_CSP without the sandbox CSP)"
+  FAILED=$((FAILED + 1))
+fi
+# No regression on the properties the SPA depends on. ACAO:* is deliberately not
+# asserted: that is the still-open authorization half of RN-S5, and pinning it here
+# would turn a known gap into a contract.
+if [[ -n "$MEDIA_FIRST" ]]; then
+  METCH=$(header_of "$(curl -s -m 20 -D - -o /dev/null "$WORKER_ORIGIN$MEDIA_FIRST" 2>/dev/null || true)" '[Ee][Tt]ag')
+  cache=$(curl -s -m 20 -D - -o /dev/null "$WORKER_ORIGIN$MEDIA_FIRST" 2>/dev/null | tr -d '\r' | { grep -i '^cache-control:' || true; })
+  if [[ "$cache" == *immutable* && "$cache" == *max-age=31536000* ]]; then
+    printf '  [ok  ] image cache-control unchanged (%s)\n' "${cache#*: }"
+  else
+    printf '  [FAIL] image cache-control changed: %s\n' "${cache:-none}"
+    FAILED=$((FAILED + 1))
+  fi
+  nosniff=$(curl -s -m 20 -D - -o /dev/null "$WORKER_ORIGIN$MEDIA_FIRST" 2>/dev/null | tr -d '\r' | { grep -ci '^x-content-type-options:[[:space:]]*nosniff' || true; })
+  [[ "$nosniff" == 1 ]] || { echo '  [FAIL] /media/* lost X-Content-Type-Options: nosniff'; FAILED=$((FAILED + 1)); }
+  if [[ -n "$METCH" ]]; then
+    probe 'media conditional GET still 304s' 304 "$WORKER_ORIGIN$MEDIA_FIRST" -H "If-None-Match: $METCH"
+  else
+    echo '  [FAIL] no ETag on a media response — nothing to revalidate with'; FAILED=$((FAILED + 1))
+  fi
+else
+  echo '  [FAIL] no media object to revalidate'; FAILED=$((FAILED + 1))
 fi
 
 echo
