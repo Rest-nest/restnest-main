@@ -1,5 +1,91 @@
 # Changelog
 
+## 2026-12-06 — RN-S5: an uploaded file stops being able to decide what kind of page it is
+
+`/media/*` is unauthenticated and answers with `object.httpMetadata?.contentType || mediaContentType(key)`
+— and `handleMediaUpload` had stored `file.type`, the browser's own string, verbatim. With
+`X-Content-Type-Options: nosniff` on the response, that header is not a hint but an assertion: sniffing is
+what a browser would otherwise do to a mislabelled file, so disabling it is exactly what makes an
+uploader-declared `text/html` a page on the Worker origin. The review said this; it was worth seeing.
+`scripts/rn-s5-media-check.sh` phase a runs the **pre-fix** source against a copied miniflare state with a
+disposable seeded admin, uploads `uploads/owner-documents/…-passport-scan.html` and
+`uploads/branding/…-logo.svg`, and reads them back: `text/html` and `image/svg+xml`, inline, no download
+hint, no CSP. Reproduced, not inferred — and via two independent paths, because even with empty metadata the
+old extension map turned any `.svg` key into a document.
+
+Then measured the other direction, so the severity rests on data rather than on the shape of the code:
+`scripts/rn-s5-media-census.sh` walks every media URL the public API references and reads the headers it
+gets today — **1,649 objects, all 200, `image/jpeg` 928 / `image/webp` 566 / `image/png` 155, 0 with a
+`Content-Disposition`, 0 script-capable types served.** On staging this was the write path's capacity, not
+an exploited object, and the fix is preventive.
+
+**The policy lives in one new module, `worker/src/media-type.mjs`, as two pure functions — one per boundary.**
+`mediaResponseMeta()` is the authoritative half, because the bucket holds 2,115 objects this change did not
+write and cannot rewrite (no R2 token on this box, and no reason to touch real data): nine types render
+inline, everything else is `application/octet-stream` with `Content-Disposition: attachment` plus
+`Content-Security-Policy: default-src 'none'; sandbox`. `uploadMediaType()` is the write half: declared
+script-capable types and script-capable extensions are refused with `415` and a `reason` the UI can name,
+and anything accepted is stored as exactly the type the read path will emit, so `media_objects.content_type`
+becomes a statement about behaviour instead of intent. The Supabase backfill's own raw write
+(`index.ts:2601`) goes through the same helper — **a second write site the review had not listed.**
+
+Three decisions in it are worth more than the diff:
+- **`application/octet-stream`, `binary/octet-stream`, `content/unknown` and empty mean *unknown*, not *type*.**
+  They fall back to the key's extension. Treating them as claims to honour would have turned the backfilled
+  gallery into downloads — the failure mode a naive allowlist produces, and the one that would have shipped
+  green on every unit test that only checks the attack cases.
+- **SVG is excluded from both boundaries** even though the admin pickers use `accept="image/*"`, which offers
+  `.svg`. An SVG in `<img>` is already script-free; the same bytes navigated to are a script; the only
+  difference is what the visitor does with the URL. 1,042 measured public URLs were jpg/webp/png/jpeg only,
+  so nothing breaks today and the refusal is a named reason rather than a silent one.
+- **The sandbox CSP is withheld from inline PDFs.** The HTML spec's sandboxed flag disables plugins, the
+  built-in viewer is a plugin, and owner-document review is the flow the upload path exists for. PDF also
+  cannot become a script on this origin, so the header bought nothing there and would have cost a feature.
+
+**Verification.** 17 controls in `worker/scripts/media-type.test.mjs` — charset and case smuggling, the
+backfill-metadata cases, `INLINE_MEDIA_TYPES ∩ SCRIPT_CAPABLE_TYPES = ∅` as a structural invariant that
+survives the next person editing either list, `safeFilename`'s inability to emit `"` or CR/LF, and one
+control that reimplements the pre-fix rule and asserts the divergence — plus the whole Worker suite at
+**143/143**, `tsc --noEmit` silent, and **phase b of the probe: 28 checks, 0 failures** run against the *same*
+sim bucket phase a wrote, so the neutralised html/svg are genuinely legacy bytes: `octet-stream` + `attachment`
+with MD5-identical content, new html/svg uploads refused `unsafe_type`, and no regression — real staging jpegs
+(uppercase `.JPG` included) still inline with `immutable`, ETag, `304` on a conditional GET, `HEAD`, and PDFs
+still inline with their viewer. CI agrees on the part it can see: `D1 Worker — typecheck, tests, bundle
+dry-run` and the RN-S4 guard are both `success` at `dcc6b11`.
+
+**Open, on purpose: the authorization half.** `/media/*` still has no session check and still sends `ACAO: *`,
+so a passport scan is readable by anyone holding its unguessable key. That needs a cookieless media origin —
+DNS plus a certificate, i.e. an owner action — which is precisely why type-pinning shipped first: it removes
+the XSS class without touching either. Dropping `ACAO: *` is separately testable after the deploy, because
+`<img>` loads do not need CORS. Deploy is pending: `bash scripts/deploy-worker.sh` prompts for the Cloudflare
+token, and `scripts/rn-s5-media-census.sh after` is the live re-measurement.
+
+## 2026-12-06 — the CI workflow has been red for two days, and the reason is a verification mistake of mine
+
+Checking this commit's pipeline surfaced something the RN-S4 write-up had got wrong by omission: the run
+concludes **failure** at `dcc6b11`, and at every one of the previous 30 runs back to 2026-12-04. Every claim
+in this changelog of *"the run went green"* was about **one job** — `Secret, state and personal-data guard`,
+which is green, still green — and the workflow around it was never read. That is the same bug class the RN-S4
+gate was written to catch, sitting one level up in my own verification, and the fix is procedural: **assert at
+the run level, then name the jobs.**
+
+Three causes, each reproduced on the VPS rather than read off a red tick:
+- `Admin app — install, build, lint` — `npm run build` **passes**; the next step runs `npm test`, and the root
+  `package.json` has no `test` script at all (`dev/build/lint/preview`). The one admin test file,
+  `src/lib/restnest-poll.test.mjs`, has never run in CI.
+- `Next.js public app — install, test, lint, build` — same shape: the package has `test:checkout` and no
+  `test`, so 17 test files under `restnest-nextjs/src/lib/*/` are invisible to CI. Whatever the "22 tests, 22
+  pass" line in `PROJECT_STATUS.md` measured, it was not this script.
+- `Legacy public app — install, build` — the only genuine breakage: `restnest-react` does not compile
+  (`src/components/PropertyGallery.tsx:272` `TS1005 ')' expected` plus three JSX follow-ons, and
+  `vite.config.ts` importing `vite-plugin-sitemap` / `vite-plugin-imagemin`, neither of which is declared).
+  That tree is already the documented deletion candidate under RN-S15 / RN-S25 / RN-S33, so repairing a build
+  for code slated for removal is the wrong fix — deleting it, or making the job advisory until then, is the
+  right one, and both are owner decisions.
+
+The first two are package/CI drift, not broken code, and are a two-line change; the third is a decision about
+`restnest-react`. Nothing in this finding touches the Worker, and the guard job's green runs stand.
+
 ## 2026-12-06 — RN-S4 step 5 ships, because the #54 letter promised CI scanning and it was not yet true
 
 The removal request says *"we are adding secret/state scanning to CI."* That sentence was a promise
