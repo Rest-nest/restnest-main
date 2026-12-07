@@ -1,5 +1,49 @@
 # Changelog
 
+## 2026-12-07 — RN-S5's other header: `/media` now answers the allowlist
+
+This morning's header dump ended with `access-control-allow-origin: *` on `/media/*`, listed as the open half
+with the note that dropping it was "testable after the deploy". It stayed that way for a day because the
+question nobody had asked is *who reads media from a script* — and the answer turns out to be one line of
+code, not a gallery. Measured across the three deployed apps: no `crossorigin` attribute anywhere in the
+tree; the two canvas sites never touch remote bytes (`GuidePhotoField.tsx` resizes the `File` the operator
+just picked, the guest-portal invoice stamps a logo read from `public/assets` server-side); and every browser
+use of a media URL is a **subresource** — `<img>`, CSS background, the Next image optimiser,
+`<iframe src="…pdf#view=FitH">`, `<a href>` — which CORS does not gate at all. The exception is
+`src/components/admin/accounting/InvoicesTab.tsx:177`: `fetch(inv.fileUrl)` copies an uploaded invoice into
+Google Drive, a CORS-mode GET from the admin SPA's own origin, which `ALLOWED_ORIGINS` already lists. So the
+wildcard was never what that flow needed; an echo is. `mediaCorsHeaders()` now sends the requester's origin
+when it is listed and nothing when it is not — never `*` (not even if `*` is put in the allowlist), never
+`Access-Control-Allow-Credentials`, `Vary: Origin` on every answer, fail-closed when `ALLOWED_ORIGINS` is
+empty, which costs the Drive copy and not the gallery.
+
+**The cache question was measured too**, because a header that depends on `Origin` is exactly how a shared
+cache starts handing one origin's grant to another: three repeats of the same object on
+`restnest-staging-api.restnest.workers.dev` return no `cf-cache-status` and no `Age`, while
+`staging.restnest.ca` answers `cf-cache-status: DYNAMIC` — the Worker's media route is not CDN-cached, so the
+answer is computed per request today and `Vary: Origin` is what keeps that honest if a cache rule ever goes in
+front. One consequence worth naming: the media grant is now only as tight as `ALLOWED_ORIGINS`, which still
+carries two `localhost` ports and an unrelated client's domain (RN-S6). Tightening that variable is the cheap
+follow-up, and it gets less cheap the day `/media` grows a session.
+
+**Proved in both directions, in the order that could actually falsify it.** The new `deploy-worker.sh`
+section was run against the bundle deployed *right now* — four targeted failures (`/media still sends
+Access-Control-Allow-Origin: *`, `https://attacker.example was granted`, the SPA origin got `"*"` instead of
+an echo, no `Vary: Origin`) with every type, cache and `304` check still green and rc=1
+(`/root/scratch/rn-s5/live-cors-before-1422.log`). Against the fixed code, on a sim with real staging bytes,
+rc=0 and 28 checks green including all six CORS ones — unknown origin and no-Origin both get no grant, the
+admin origin and the invoice PDF are echoed, no credentialed CORS — with jpeg inline, PDF inline, `immutable`,
+`304`, `HEAD` and the `415` refusals untouched (`/root/scratch/rn-s5/sim-cors-142651.log`). `rn-s5-media-check.sh`
+grew the same six checks, plus one in phase a that records the pre-fix reading; 22 unit controls in
+`media-type.test.mjs`, Worker suite 148/148. Landed as `8736a9a`, guard `0 finding(s)`, **deploy pending** —
+the same `bash scripts/deploy-worker.sh` as this morning (token at a hidden prompt), and its verification
+section now has to pass the CORS five before it says `all probes passed`.
+
+**What this did not do:** `/media/*` still has no session check, so a known key is still public whatever the
+origin — that half needs the cookieless host (DNS + certificate, owner action). What it did do is remove the
+property that made an unguessable key a *world-readable* one: with the wildcard, a leaked key in someone
+else's browser was a scripted read of an invoice or a passport scan, cached `immutable` for a year.
+
 ## 2026-12-07 — RN-S5 is live on staging, and the bucket measured itself before and after
 
 The operator ran `bash scripts/deploy-worker.sh`. Published: **Worker version
@@ -30,7 +74,8 @@ one, so the write half stays sim-proved (`scripts/rn-s5-media-check.sh` phase b 
 smaller than it sounded, though: `mediaBase()` (`worker/src/index.ts:100-104`) already builds absolute media
 URLs from `MEDIA_PUBLIC_BASE_URL`, and `rewriteMediaUrls()` rewrites the legacy Supabase prefix at read time
 — so a cookieless origin is a variable plus the same read-time rewrite for existing rows, not a copy of
-2,115 objects. DNS and a certificate are still owner actions.
+2,115 objects. DNS and a certificate are still owner actions. (Superseded the same afternoon for the CORS
+clause: `ACAO: *` was narrowed in `8736a9a`, see the entry above. The session check is not.)
 
 ## 2026-12-07 — RN-S5: the deploy script now checks the media rule on the machine that serves it
 
