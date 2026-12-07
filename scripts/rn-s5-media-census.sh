@@ -8,11 +8,18 @@
 # decides, and the sandbox CSP it sends is the column that distinguishes the two bundles.
 # Run it twice — `before` and `after` a deploy — and diff the summaries.
 #
+# The file has grown one column per rule it has to distinguish: 6 = the CSP marker
+# (added 2026-12-07, and its absence meant the pre-fix bundle was answering), 7 = the
+# foreign-Origin CORS grant. Append, never insert: older TSVs in the census directory
+# are read by position (`cut -f`, awk `$2/$4/$6`) and would silently mis-parse.
+#
 # usage: ./rn-s5-media-census.sh <label>      # writes /root/scratch/rn-s5/census-<label>.{tsv,summary}
 set -uo pipefail
 
 LABEL="${1:-before}"
 API="${API:-https://restnest-staging-api.restnest.workers.dev}"
+FOREIGN="${FOREIGN_ORIGIN:-https://attacker.example}"
+export FOREIGN
 DIR="${CENSUS_DIR:-${TMPDIR:-/tmp}/rn-s5-census}"
 OUT="$DIR/census-$LABEL.tsv"
 SUM="$DIR/census-$LABEL.summary"
@@ -40,13 +47,25 @@ echo "media URLs referenced by the public API: $TOTAL"
 
 probe() {
   local url="$1"
-  local head code ctype cdisp csp
+  local head code ctype cdisp csp cors acao
   head=$(curl -sS -o /dev/null -D - --max-time 30 -I "$url" 2>/dev/null)
   code=$(printf '%s' "$head" | awk 'NR==1{print $2}')
   ctype=$(printf '%s' "$head" | tr -d '\r' | awk 'tolower($1)=="content-type:"{print tolower($2)}')
   cdisp=$(printf '%s' "$head" | tr -d '\r' | awk 'tolower($1)=="content-disposition:"{found=1} END{print (found?"yes":"no")}')
   csp=$(printf '%s' "$head" | tr -d '\r' | awk 'tolower($1)=="content-security-policy:"{found=1} END{print (found?"yes":"no")}')
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${code:-ERR}" "${ctype:-none}" "${cdisp:-no}" "${csp:-no}" "${url##*.}" "$url"
+  # Second request, with an Origin. A browser subresource sends none, so the column
+  # above cannot answer the CORS question: it takes a request that asks. HEAD is enough —
+  # the handler builds the header set before it branches on method (worker/src/index.ts:778).
+  cors=$(curl -sS -o /dev/null -D - --max-time 30 -I -H "Origin: $FOREIGN" "$url" 2>/dev/null \
+    | tr -d '\r' | awk 'tolower($1)=="access-control-allow-origin:"{print tolower($2)}')
+  case "$cors" in
+    '') acao=none ;;
+    '*') acao=wildcard ;;
+    http*) acao=echo ;;
+    *) acao="other:$cors" ;;
+  esac
+  [[ "$code" ]] || acao=err
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${code:-ERR}" "${ctype:-none}" "${cdisp:-no}" "${csp:-no}" "${url##*.}" "$url" "$acao"
 }
 export -f probe
 
@@ -84,4 +103,18 @@ head -n "${SAMPLE:-100000}" "$URLS" | xargs -P 8 -I{} bash -c 'probe "$@"' _ {} 
   M=$(awk -F'\t' '$2 ~ /^image\/|^(video\/mp4|video\/webm)$/ && $4=="no"' "$OUT" | wc -l)
   echo "   count: $M"
   awk -F'\t' '$2 ~ /^image\/|^(video\/mp4|video\/webm)$/ && $4=="no" {print $2}' "$OUT" | sort | uniq -c | sort -rn | sed 's/^/   /'
+  echo
+  # The CORS half, measured over the whole bucket instead of a 12-object sample.
+  # `none` is the only good answer for a foreign Origin: `echo` would mean attacker.example
+  # is in ALLOWED_ORIGINS, `wildcard` is the pre-`8736a9a` bundle still answering, and `err`
+  # is a request that got no response at all.
+  echo "-- foreign Origin ($FOREIGN) granted Access-Control-Allow-Origin --"
+  cut -f7 "$OUT" | sort | uniq -c | sort -rn
+  W=$(awk -F'\t' '$7=="wildcard"' "$OUT" | wc -l)
+  if [[ "$W" == 0 ]]; then
+    echo '   RESULT: 0 objects readable by every origin from a script'
+  else
+    echo "   RESULT: $W object(s) still answer ACAO:* — stale bundle or a route this change missed"
+    awk -F'\t' '$7=="wildcard" {print "     "$6}' "$OUT" | head -10
+  fi
 } | tee "$SUM"

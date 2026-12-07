@@ -401,8 +401,33 @@ fi
 # subresources, which CORS does not gate, so they are not in this list and must not
 # change behaviour at all — which is the point of the two echo probes below.
 echo "==> /media cross-origin reads are allowlisted, not worldwide"
+# Same edge-activation hazard as wait_for_bundle(), and caught in the act on
+# 2026-12-07 right after the CORS publish: inside one run, the `Vary` and echo probes
+# passed while a foreign-origin request in the same second still answered
+# `Access-Control-Allow-Origin: *` — two requests, two bundles. `probe` above retries a
+# status mismatch; these are header assertions, so they had nothing that waited. This
+# does not weaken the check: after sixty seconds the loop gives up and the probes
+# below fail exactly as they did, which is the point — a bundle that never activates is
+# a regression, not propagation.
+media_head() { # <origin> -> response headers for a GET on the sampled media object
+  local o="$1" h i star
+  for i in 1 2 3 4 5 6; do
+    h=$(curl -s -m 20 -D - -o /dev/null -H "Origin: $o" "$WORKER_ORIGIN$MEDIA_FIRST" 2>/dev/null || true)
+    star=$(printf '%s' "$h" | tr -d '\r' | { grep -ciE '^access-control-allow-origin:[[:space:]]*\*' || true; })
+    [[ "$star" == 0 ]] && { printf '%s' "$h"; return; }
+    # >&2, not printf alone: the caller captures this function's stdout as headers, so
+    # a progress line written there disappears into the variable instead of the log.
+    printf '  [....] /media still grants every origin; edge still on the old bundle (%ss)\n' "$((i * 10))" >&2
+    sleep 10
+  done
+  printf '%s' "$h"
+}
 if [[ -n "$MEDIA_FIRST" ]]; then
-  foreign_h=$(curl -s -m 20 -D - -o /dev/null -H "Origin: $FOREIGN_ORIGIN" "$WORKER_ORIGIN$MEDIA_FIRST" 2>/dev/null || true)
+  # Only the foreign probe waits. It is the one that catches the old bundle — a stale
+  # edge answers `*` there and nothing else — and by the time it clears, activation has
+  # happened, so making the same-origin fetch retry too would only double the worst case
+  # to two minutes. A stale answer there still fails the echo assertion below, honestly.
+  foreign_h=$(media_head "$FOREIGN_ORIGIN")
   same_h=$(curl -s -m 20 -D - -o /dev/null -H "Origin: $SAME_ORIGIN" "$WORKER_ORIGIN$MEDIA_FIRST" 2>/dev/null || true)
   if [[ "$(printf '%s' "$foreign_h$same_h" | tr -d '\r' | { grep -ciE '^access-control-allow-origin:[[:space:]]*\*' || true; })" == 0 ]]; then
     echo '  [ok  ] no media response grants every origin'
