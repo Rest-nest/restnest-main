@@ -63,7 +63,7 @@ import {
   publicPropertyColumnList,
   publicQueryError,
 } from './public-rows.mjs'
-import { mediaResponseMeta, uploadMediaType } from './media-type.mjs'
+import { mediaCorsHeaders, mediaResponseMeta, uploadMediaType } from './media-type.mjs'
 
 interface RouteContext {
   request: Request
@@ -748,13 +748,23 @@ async function handleMediaObject(context: RouteContext, rawKey: string): Promise
   // `Content-Disposition: attachment`, so nothing uploaded can be a document on
   // this origin regardless of what its R2 metadata claims.
   const served = mediaResponseMeta({ declaredType: object.httpMetadata?.contentType, key })
+  // RN-S5, the CORS half: this handler used to send `Access-Control-Allow-Origin: *`,
+  // which let any page on any origin read any object it has a key for. Cross-origin
+  // subresources are not gated by CORS, so images and PDF previews are unaffected;
+  // the one scriptable read that exists is the admin invoice → Drive sync, and that
+  // arrives from an origin already in ALLOWED_ORIGINS. Never '*', never credentials:
+  // this origin must not become a credentialed one (RN-S13/RN-S19).
+  const mediaCors = mediaCorsHeaders({
+    origin: context.request.headers.get('Origin') ?? undefined,
+    allowedOrigins: allowedOrigins(context.env),
+  })
   const headers = new Headers({
     'Content-Type': served.contentType,
     'Cache-Control': 'public, max-age=31536000, immutable',
-    'Access-Control-Allow-Origin': '*',
     'X-Content-Type-Options': 'nosniff',
     'ETag': `"${object.etag}"`,
     'Content-Length': String(object.size),
+    ...mediaCors,
   })
   if (served.disposition) headers.set('Content-Disposition', served.disposition)
   // Harmless for <img> (CSP does not apply to subresources) and binding if these

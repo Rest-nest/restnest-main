@@ -389,10 +389,55 @@ else
   echo "  [FAIL] $MEDIA_BAD of $MEDIA_SAMPLED media responses break the RN-S5 read rule ($MEDIA_NO_CSP without the sandbox CSP)"
   FAILED=$((FAILED + 1))
 fi
-# No regression on the properties the SPA depends on. ACAO:* is deliberately not
-# asserted: that is the still-open authorization half of RN-S5, and pinning it here
-# would turn a known gap into a contract.
+# The cross-origin half of RN-S5. `/media/*` used to answer every request with
+# `Access-Control-Allow-Origin: *`, so any page on the internet could read any object
+# whose key it held — into a blob, from JavaScript — including the PDFs the admin
+# uploads under `uploads/accounting-invoices/`, which share this bucket and this
+# handler with the gallery. The rule is now an allowlist echo, and the allowlist is
+# the deployed ALLOWED_ORIGINS, so the SPA's own origin must still get its header:
+# that echo is what keeps src/components/admin/accounting/InvoicesTab.tsx:177 (fetch an
+# uploaded invoice, copy it into Google Drive) working. It is the only scriptable media
+# read in the three deployed apps. Images, carousels and the PDF preview are
+# subresources, which CORS does not gate, so they are not in this list and must not
+# change behaviour at all — which is the point of the two echo probes below.
+echo "==> /media cross-origin reads are allowlisted, not worldwide"
 if [[ -n "$MEDIA_FIRST" ]]; then
+  foreign_h=$(curl -s -m 20 -D - -o /dev/null -H "Origin: $FOREIGN_ORIGIN" "$WORKER_ORIGIN$MEDIA_FIRST" 2>/dev/null || true)
+  same_h=$(curl -s -m 20 -D - -o /dev/null -H "Origin: $SAME_ORIGIN" "$WORKER_ORIGIN$MEDIA_FIRST" 2>/dev/null || true)
+  if [[ "$(printf '%s' "$foreign_h$same_h" | tr -d '\r' | { grep -ciE '^access-control-allow-origin:[[:space:]]*\*' || true; })" == 0 ]]; then
+    echo '  [ok  ] no media response grants every origin'
+  else
+    echo '  [FAIL] /media still sends Access-Control-Allow-Origin: * (pre-RN-S5 CORS bundle)'
+    FAILED=$((FAILED + 1))
+  fi
+  if [[ -z "$(header_of "$foreign_h" '[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin')" ]]; then
+    printf '  [ok  ] %s cannot read a media object from a script\n' "$FOREIGN_ORIGIN"
+  else
+    printf '  [FAIL] %s was granted Access-Control-Allow-Origin on media\n' "$FOREIGN_ORIGIN"
+    FAILED=$((FAILED + 1))
+  fi
+  same_acao=$(header_of "$same_h" '[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin')
+  if [[ "$same_acao" == "$SAME_ORIGIN" ]]; then
+    printf '  [ok  ] %s is echoed, so invoice → Drive sync survives\n' "$SAME_ORIGIN"
+  else
+    printf '  [FAIL] %s got "%s" instead of an echo — ALLOWED_ORIGINS or the media CORS rule changed\n' \
+      "$SAME_ORIGIN" "${same_acao:-nothing}"
+    FAILED=$((FAILED + 1))
+  fi
+  if [[ "$(printf '%s' "$same_h$foreign_h" | tr -d '\r' | { grep -ci '^access-control-allow-credentials:' || true; })" == 0 ]]; then
+    echo '  [ok  ] media sends no credentialed CORS'
+  else
+    echo '  [FAIL] /media sends Access-Control-Allow-Credentials; the media origin must not become an authed one'
+    FAILED=$((FAILED + 1))
+  fi
+  if [[ "$(header_of "$same_h" '[Vv]ary')" == *Origin* ]]; then
+    echo '  [ok  ] media varies on Origin'
+  else
+    echo '  [FAIL] a response whose CORS answer depends on Origin no longer sends Vary: Origin'
+    FAILED=$((FAILED + 1))
+  fi
+
+  # No regression on the properties the SPA depends on.
   METCH=$(header_of "$(curl -s -m 20 -D - -o /dev/null "$WORKER_ORIGIN$MEDIA_FIRST" 2>/dev/null || true)" '[Ee][Tt]ag')
   cache=$(curl -s -m 20 -D - -o /dev/null "$WORKER_ORIGIN$MEDIA_FIRST" 2>/dev/null | tr -d '\r' | { grep -i '^cache-control:' || true; })
   if [[ "$cache" == *immutable* && "$cache" == *max-age=31536000* ]]; then

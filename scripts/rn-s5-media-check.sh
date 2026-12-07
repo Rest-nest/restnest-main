@@ -13,6 +13,10 @@
 #            bucket still render inline with their immutable cache and ETag, the
 #            upload of a .html/.svg is refused with a nameable reason, and PDFs
 #            (the owner-document flow) still open inline.
+#   phase b  also measures the CORS half: `/media/*` no longer answers `*`, and the
+#            admin origin's scripted read — the invoice → Google Drive copy, the only
+#            one in the deployed apps — is still granted. Nothing that *renders* media
+#            depends on CORS, so the gallery is the control group.
 #
 # Both phases run against one persisted state directory on purpose: phase b's
 # "legacy object" is literally the object phase a wrote, which is the same
@@ -76,8 +80,8 @@ except Exception:
     print("n/a")'
 }
 
-hdr() { # <key> <header-name> -> value from a GET on /media/<key>
-  curl -s -m 20 -o /dev/null -D - "$BASE/media/$1" | tr -d '\r' \
+hdr() { # <key> <header-name> [origin] -> value from a GET on /media/<key>
+  curl -s -m 20 -o /dev/null -D - ${3:+-H "Origin: $3"} "$BASE/media/$1" | tr -d '\r' \
     | awk -v h="$(printf '%s' "$2" | tr 'A-Z' 'a-z')" 'tolower($1)==h":"{sub(/^[^:]*:[ ]*/,""); print; exit}'
 }
 status() { curl -s -m 20 -o /dev/null -w '%{http_code}' "$BASE/media/$1"; }
@@ -188,6 +192,10 @@ if [[ "$PHASE" == "a" ]]; then
   check 'no download hint on it' '' "$(hdr "$HTML_KEY" content-disposition)"
   check 'svg upload accepted (pre-fix)' 201 "$SVG_CODE"
   check 'svg also comes back as a document' image/svg+xml "$(hdr "$SVG_KEY" content-type)"
+  # The second half of the finding, on the same object: not a page only for whoever
+  # holds the link, but readable into a blob from any origin, and cached as immutable
+  # for a year once fetched.
+  check 'any origin could read any object' '*' "$(hdr "$HTML_KEY" access-control-allow-origin https://attacker.example)"
   { printf 'LEGACY_HTML_KEY=%q\n' "$HTML_KEY"; printf 'LEGACY_SVG_KEY=%q\n' "$SVG_KEY"; } > "$WORK/keys.env"
   echo
   echo "SIM_WORK=$WORK"
@@ -233,6 +241,21 @@ else
   if [[ -n "${UPPER_KEY:-}" ]]; then
     check 'uppercase .JPG still renders' image/jpeg "$(hdr "$UPPER_KEY" content-type)"
   fi
+
+  echo
+  echo "==> who may read those objects from a script (CORS)"
+  # The wildcard is gone; the echo is not free, it is the admin invoice → Drive sync
+  # (src/components/admin/accounting/InvoicesTab.tsx:177) surviving. Nothing that
+  # *renders* media is here, because cross-origin subresources are not gated by CORS:
+  # galleries, carousels, the `<iframe src="…pdf#view=FitH">` preview and `<a href>`
+  # downloads behave exactly as they did with `*`.
+  check 'unknown origin gets no grant' '' "$(hdr "$JPG_KEY" access-control-allow-origin https://attacker.example)"
+  check 'a request with no Origin gets no grant' '' "$(hdr "$JPG_KEY" access-control-allow-origin)"
+  check 'the admin origin is echoed, not *' "$ORIGIN" "$(hdr "$JPG_KEY" access-control-allow-origin "$ORIGIN")"
+  check 'the pdf read the sync needs still works' "$ORIGIN" "$(hdr "$PDF_KEY" access-control-allow-origin "$ORIGIN")"
+  check 'media sends no credentialed CORS' '' "$(hdr "$JPG_KEY" access-control-allow-credentials "$ORIGIN")"
+  check 'the answer varies on Origin' 'Origin' "$(hdr "$JPG_KEY" vary "$ORIGIN")"
+
   echo
   echo "==> the catalog stores the type the read path emits"
   if [[ "$(scalar "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='media_objects'")" == 1 ]]; then

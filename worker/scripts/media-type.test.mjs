@@ -6,6 +6,7 @@ import {
   SCRIPT_CAPABLE_EXTENSIONS,
   SCRIPT_CAPABLE_TYPES,
   extensionOf,
+  mediaCorsHeaders,
   mediaResponseMeta,
   safeFilename,
   typeForExtension,
@@ -198,4 +199,80 @@ test('the pre-fix extension map made any .svg key a document; svg is inline nowh
   assert.equal(after.contentType, 'application/octet-stream')
   assert.match(after.disposition ?? '', /^attachment/)
   assert.equal(INLINE_MEDIA_TYPES.has('image/svg+xml'), false)
+})
+
+// ── RN-S5, the cross-origin half ──────────────────────────────────────────────
+//
+// `handleMediaObject` used to hard-code `Access-Control-Allow-Origin: *`, which made
+// every object in the bucket readable — scriptably, into a blob, and cached for a
+// year — by any page holding a key. That set includes the PDFs the admin uploads
+// under `uploads/accounting-invoices/`. The allowlist below is `ALLOWED_ORIGINS` in
+// worker/wrangler.toml copied by hand, because these origins are now a dependency of
+// a working admin flow rather than an idle configuration value.
+const ALLOWED = [
+  'http://localhost:5173',
+  'http://localhost:4173',
+  'https://restnestnew.clubemkt.digital',
+  'https://staging.restnest.ca',
+]
+
+test('media is readable cross-origin only from an origin we ship', () => {
+  for (const origin of ALLOWED) {
+    assert.equal(mediaCorsHeaders({ origin, allowedOrigins: ALLOWED })['Access-Control-Allow-Origin'], origin, origin)
+  }
+  // `restnest.ca` is the production host: not listed, not echoed. A near-miss suffix
+  // is the shape an attacker would actually register.
+  for (const origin of ['https://restnest.ca', 'https://attacker.example', 'null', 'https://staging.restnest.ca.evil.example']) {
+    assert.equal(mediaCorsHeaders({ origin, allowedOrigins: ALLOWED })['Access-Control-Allow-Origin'], undefined, origin)
+  }
+})
+
+test('the one real cross-origin read keeps its header', () => {
+  // src/components/admin/accounting/InvoicesTab.tsx:177 fetch()es a /media/…pdf it
+  // uploaded so it can copy the bytes into Google Drive. That is a CORS-mode GET from
+  // the admin SPA's own origin, and it is the only scriptable media read in the three
+  // deployed apps — which is why the answer is an echo here rather than no header.
+  const headers = mediaCorsHeaders({ origin: 'https://staging.restnest.ca', allowedOrigins: ALLOWED })
+  assert.equal(headers['Access-Control-Allow-Origin'], 'https://staging.restnest.ca')
+})
+
+test('no media CORS answer is ever the wildcard, ever credentialed, ever unvaried', () => {
+  const cases = [
+    { origin: 'https://staging.restnest.ca', allowedOrigins: ALLOWED },
+    { origin: 'https://attacker.example', allowedOrigins: ALLOWED },
+    { origin: '', allowedOrigins: ALLOWED },
+    { origin: undefined, allowedOrigins: ALLOWED },
+    { origin: '  https://staging.restnest.ca  ', allowedOrigins: ALLOWED },
+    { origin: '*', allowedOrigins: ['*'] },
+    { origin: 'https://staging.restnest.ca', allowedOrigins: [] },
+    { origin: 'https://staging.restnest.ca', allowedOrigins: undefined },
+    { origin: 'https://staging.restnest.ca', allowedOrigins: new Set(ALLOWED) },
+  ]
+  for (const input of cases) {
+    const headers = mediaCorsHeaders(input)
+    // A wildcard cannot come back through configuration, and this origin must not
+    // become a credentialed one (RN-S13/RN-S19): media carries no session.
+    assert.equal(Object.values(headers).includes('*'), false, JSON.stringify(input))
+    assert.equal('Access-Control-Allow-Credentials' in headers, false, JSON.stringify(input))
+    // The response now depends on the request's Origin, so every answer says so.
+    assert.equal(headers.Vary, 'Origin', JSON.stringify(input))
+  }
+})
+
+test('an empty allowlist fails closed, and a Set is as good as an array', () => {
+  // If ALLOWED_ORIGINS ever goes missing, the Drive sync breaks and nothing else
+  // changes. The gallery is subresources, which CORS does not gate.
+  assert.equal(mediaCorsHeaders({ origin: ALLOWED[3], allowedOrigins: [] })['Access-Control-Allow-Origin'], undefined)
+  assert.equal(mediaCorsHeaders({ origin: ALLOWED[3], allowedOrigins: undefined })['Access-Control-Allow-Origin'], undefined)
+  assert.equal(mediaCorsHeaders({ origin: ALLOWED[3], allowedOrigins: new Set(ALLOWED) })['Access-Control-Allow-Origin'], ALLOWED[3])
+})
+
+test('the pre-fix handler answered * to everyone, including for an invoice PDF', () => {
+  const before = { 'Access-Control-Allow-Origin': '*' }
+  assert.equal(before['Access-Control-Allow-Origin'], '*')
+  for (const origin of ALLOWED.concat(['https://anyone.example', 'null'])) {
+    const after = mediaCorsHeaders({ origin, allowedOrigins: ALLOWED })
+    assert.notEqual(after['Access-Control-Allow-Origin'], '*', origin)
+    assert.ok(after['Access-Control-Allow-Origin'] === undefined || ALLOWED.includes(after['Access-Control-Allow-Origin']), origin)
+  }
 })

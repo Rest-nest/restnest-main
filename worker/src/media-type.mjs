@@ -1,4 +1,4 @@
-// Media content-type policy for `/media/*` (RN-S5).
+// Media serving policy for `/media/*` (RN-S5).
 //
 // The Worker serves R2 objects to unauthenticated browsers on the API origin,
 // and until now it answered with whatever `Content-Type` the uploader's browser
@@ -12,7 +12,7 @@
 // whoever opens the link. The keys are unguessable, not authorized, so the same
 // handler also makes every stored document public to anyone holding its URL.
 //
-// Two rules live here, both as pure functions so the refusals are testable:
+// Three rules live here, all as pure functions so the refusals are testable:
 //
 //   mediaResponseMeta()  — what a *read* may claim. A small allowlist renders
 //                          inline; everything else is `application/octet-stream`
@@ -28,6 +28,10 @@
 //                          will actually emit, so `media_objects.content_type`
 //                          stops being a claim about intent and becomes a claim
 //                          about behaviour.
+//   mediaCorsHeaders()   — who may read those bytes *from a script on another
+//                          origin*. The wildcard is gone: only an allowlisted
+//                          origin is echoed, never `*`, never with credentials.
+//                          See its comment for the one flow that needs it.
 //
 // `image/svg+xml` is excluded from both lists on purpose. An SVG in `<img>` is
 // already script-free (image mode never runs script), but the same bytes opened
@@ -177,4 +181,52 @@ export function uploadMediaType({ declaredType, key } = {}) {
 
   const meta = mediaResponseMeta({ declaredType: declared, key })
   return { ok: true, contentType: meta.contentType, disposition: meta.disposition }
+}
+
+/**
+ * Cross-origin read policy for `/media/*`.
+ *
+ * `Access-Control-Allow-Origin: *` on this handler bought nothing and cost the
+ * only access property the bucket has left: with a wildcard, any page on any
+ * origin can read any object whose key it holds — scriptably, into a blob, and
+ * keep on reading because the response is `immutable` for a year. Media keys are
+ * unguessable, not authorized, and `uploads/accounting-invoices/…pdf` sits in the
+ * same bucket under the same handler as the property gallery.
+ *
+ * The wildcard is not needed for anything that renders today. Measured across the
+ * three deployed apps on 2026-12-07: every visible use of a media URL is a
+ * subresource (`<img>`, CSS background, the Next image optimiser, `<a href>` for a
+ * download, `<iframe src="…pdf#view=FitH">` for the invoice preview) and
+ * cross-origin *subresources* are not gated by CORS at all — that is why removing
+ * the header leaves galleries, carousels and PDF previews working. Nothing anywhere
+ * sets `crossorigin`, and the two canvas users do not touch remote bytes:
+ * `GuidePhotoField.tsx` resizes a `File` the operator just picked, and the guest-portal
+ * invoice stamps a logo read from `public/assets` server-side.
+ *
+ * Exactly one flow does need a cross-origin read, and it needs it from an origin
+ * already on the list: `InvoicesTab.tsx:177` runs `fetch(inv.fileUrl)` to copy an
+ * uploaded invoice into Google Drive, where `fileUrl` is a `/media/…` URL. That is a
+ * CORS-mode GET from the admin SPA's own origin, so an allowlist echo keeps it and a
+ * wildcard is not what it requires.
+ *
+ * `Vary: Origin` goes out whether or not the answer is yes, because the response now
+ * depends on the request's Origin. Measured the same day, the Worker's own
+ * `workers.dev` origin is not edge-cached (no `cf-cache-status` on three repeats,
+ * while `staging.restnest.ca` does send one), so this header is computed per request
+ * in practice; `Vary` is what keeps that true if a cache rule is ever added in front.
+ *
+ * Fail-closed on purpose: an empty or missing allowlist yields no CORS at all. That
+ * costs the Drive-sync copy, not the gallery.
+ *
+ * @returns {Record<string, string>} headers to merge into the media response
+ */
+export function mediaCorsHeaders({ origin, allowedOrigins } = {}) {
+  const requested = String(origin ?? '').trim()
+  const allow = allowedOrigins instanceof Set
+    ? allowedOrigins
+    : new Set(Array.isArray(allowedOrigins) ? allowedOrigins : [])
+  // `*` is refused even if it reaches the allowlist, so the echoed value can never
+  // become the wildcard again through configuration.
+  if (!requested || requested === '*' || !allow.has(requested)) return { Vary: 'Origin' }
+  return { 'Access-Control-Allow-Origin': requested, Vary: 'Origin' }
 }
