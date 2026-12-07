@@ -1,5 +1,46 @@
 # Changelog
 
+## 2026-12-07 — RN-S5: the deploy script now checks the media rule on the machine that serves it
+
+Yesterday's RN-S5 work was verified everywhere except where it counts. `scripts/deploy-worker.sh` is the gate
+that runs after a Worker publish, and it probed the CSRF gate, the column allowlist and the draft filter — but
+said nothing about `/media/*`, so the type fix could have deployed and nobody would have noticed a revert. It
+now classifies every sampled media response: an allowlisted inline type **must** carry the sandbox CSP, an
+inline PDF **must not**, anything else must be `octet-stream` with `Content-Disposition: attachment`, and any
+script-capable type fails outright.
+
+The CSP presence is what makes the probe worth having. The pre-fix handler sent no `Content-Security-Policy`
+at all, so "images carry the sandbox CSP" is a statement about *which bundle is deployed* — and asserting only
+"no script-capable type appears" would have been the vacuous kind on a bucket the census measured as
+jpeg/webp/png. Both directions were measured, not assumed: against live staging, which is still the pre-fix
+bundle, **12 of 12 sampled inline images have no sandbox CSP** and the run exits 1 with every other probe
+green; against the fixed code on a local sim, pointed at the objects `scripts/rn-s5-media-check.sh` leaves
+behind, the same section reports 1 inline image with the CSP, **2 legacy html/svg objects neutralised to
+`attachment`**, 0 script-capable types, `immutable` cache and the conditional-GET `304` intact.
+
+**The first rehearsal found a routing fact instead of the fix.** It asked `staging.restnest.ca/media/…` and got
+back twelve `text/html` responses — which my new code dutifully reported as script-capable. They were the
+**SPA's own `index.html`**: `restnest-tls` proxies `/auth/`, `/admin/` and `/api/` to the Worker and has no
+`location /media`, so `try_files $uri $uri/ /index.html` answers every media path on the browser host with a
+`200`, `content-type: text/html`, `cf-cache-status: HIT`. That corrects two things. The RN-S5 exposure is
+confined to the Worker origin (`restnest-staging-api.restnest.workers.dev`) — it is still the origin
+RN-S19's direct-Worker mode would mint cookies on, so the finding stands, but the attack URL is a `workers.dev`
+one. And media resolves at all only because D1 rows store **absolute Worker-origin URLs**: a root-relative
+`/media/…` is a cached HTML page and a silently broken image. The probes fetch from `$WORKER_ORIGIN` for that
+reason, which is the same trap the `/health` probe at the top of the file already warns about.
+
+Two smaller notes, both load-bearing. `MEDIA_PROBE_PATHS` and `MEDIA_MIN_INLINE` exist because the sim D1 has
+no published property rows to discover keys from — a rehearsal needs to name the objects its own bucket holds.
+And the first live run died with **rc=141 between two sections**: under `set -euo pipefail`, `sort -u | head`
+leaves `sort` holding a closed pipe, and `pipefail` promotes that SIGPIPE into a failed command substitution
+that `set -e` takes as a fatal error. The `|| true` that fixes it is not decoration, and a verification script
+that exits before it prints its verdict is the worst kind of green.
+
+Deploy remains an owner action: `bash scripts/deploy-worker.sh` prompts, with hidden input, for a Cloudflare API
+token with `wrangler publish` scope. The run now answers the question that matters on its own — after the
+publish, that RN-S5 section has to flip from *12 without the CSP* to *all inline with it*, and
+`scripts/rn-s5-media-census.sh after` is the wider re-measurement.
+
 ## 2026-12-06 — RN-S5: an uploaded file stops being able to decide what kind of page it is
 
 `/media/*` is unauthenticated and answers with `object.httpMetadata?.contentType || mediaContentType(key)`
