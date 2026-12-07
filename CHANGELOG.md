@@ -35,9 +35,41 @@ rc=0 and 28 checks green including all six CORS ones — unknown origin and no-O
 admin origin and the invoice PDF are echoed, no credentialed CORS — with jpeg inline, PDF inline, `immutable`,
 `304`, `HEAD` and the `415` refusals untouched (`/root/scratch/rn-s5/sim-cors-142651.log`). `rn-s5-media-check.sh`
 grew the same six checks, plus one in phase a that records the pre-fix reading; 22 unit controls in
-`media-type.test.mjs`, Worker suite 148/148. Landed as `8736a9a`, guard `0 finding(s)`, **deploy pending** —
+`media-type.test.mjs`, Worker suite 148/148. Landed as `8736a9a`, guard `0 finding(s)`, deploy pending —
 the same `bash scripts/deploy-worker.sh` as this morning (token at a hidden prompt), and its verification
 section now has to pass the CORS five before it says `all probes passed`.
+
+**Published the same afternoon — Worker version `e83122d9-4d09-481b-a6a9-77d0d5ce32ad` — and the first run
+against it failed two of those five, for a reason the gate had to learn.** Everything else in that run was
+green (auth, the CSRF refusals, the runner, RN-S3/RN-S2, the RN-S5 type section: 12 inline images all carrying
+the sandbox CSP) and the section contradicted itself: `staging.restnest.ca is echoed`, `media sends no
+credentialed CORS` and `media varies on Origin` all passed *in the same run* where `/media still sends
+Access-Control-Allow-Origin: *` and `attacker.example was granted` failed. Two requests, two bundles: Cloudflare
+activates a version across its edges over seconds to minutes, so an Origin-carrying request can land on the new
+code while its neighbour a second earlier lands on the old one. Re-running minutes later confirms it — rc=0, all
+five CORS checks `[ok]`, `all probes passed` (`/root/scratch/rn-s5/live-cors-after-152200.log`), and again after
+the gate change below (`/root/scratch/rn-s5/live-cors-gate-153619.log`, zero wait lines). `probe()` already
+retried a *status* mismatch; header assertions had nothing that waited, so `deploy-worker.sh` now has a
+`media_head()` loop — six 10-second passes until the wildcard stops answering — for the foreign origin only,
+since a stale edge is visible there and nowhere else, and letting both origins wait would double the worst case
+to two minutes for nothing. Rehearsed against a stub that serves the pre-CORS headers forever: six
+`[....] /media still grants every origin; edge still on the old bundle (10s…60s)` lines, then the same three
+failures and rc=1 (`/root/scratch/rn-s5/stub-rehearse3-153344.log`). The wait buys time, not a pass — which is
+the only property worth having in a gate that is allowed to sleep. One implementation note the rehearsal forced:
+the progress line first went to stdout inside a function whose *stdout is its return value*, so it disappeared
+into a variable; `>&2` is load-bearing there.
+
+**Then the CORS rule was measured at the same scale the content-type rule was.** `scripts/rn-s5-media-census.sh`
+grew a foreign-`Origin` probe as column 7 — appended, never inserted, because the summary reads older TSVs by
+position (`cut -f`, awk `$2/$4/$6`) and a silent mis-parse is worse than a missing column — and re-ran over every
+referenced object: **1,649 of 1,649 `200`, and `none` for all 1,649** — not one object on this bucket grants
+`https://attacker.example` from a script. This column has no "before" of its own: the pre-publish wildcard was
+proved on the gate's 12-object sample (`live-cors-before-1422.log`), so the census is the same rule at bucket
+scale rather than a second measurement of the old bundle. The type
+mix and cache behaviour are untouched by it (`image/jpeg` 928 / `image/webp` 566 / `image/png` 155, 1,649 with the
+sandbox CSP, 0 without, 0 script-capable types, no `Content-Disposition` anywhere), and the 58 uppercase `.JPG`
+and 24 `.jpeg` keys still resolve inline, which is the case that breaks when someone "simplifies" the extension
+fallback. `/root/scratch/rn-s5/census-cors-live.{tsv,summary}`.
 
 **What this did not do:** `/media/*` still has no session check, so a known key is still public whatever the
 origin — that half needs the cookieless host (DNS + certificate, owner action). What it did do is remove the
