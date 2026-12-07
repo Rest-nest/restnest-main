@@ -1,5 +1,65 @@
 # Changelog
 
+## 2026-12-07 — RN-S5's last code half: a media origin with no routes to exploit
+
+RN-S6 closed with a sentence pointing here — tightening the origin list is "strictly easier while the media host is
+still the API host". That was the ordering; this is the batch it ordered. Plan §5 steps 1–7 are code (`ee08f59`) and
+`MEDIA_HOST` ships **empty**, so the deployed site is byte-for-byte what it was an hour ago. That is the design, not a
+caveat: the code has to be reviewable and mergeable weeks before the owner adds a DNS record, and the only thing step 9
+will do is set two variables.
+
+**What the gate is.** `mediaHostDecision()` compares `new URL(request.url).hostname` with `MEDIA_HOST` — never `Host`,
+never `X-Forwarded-Host`, because a direct caller of `…workers.dev` can set either (RN-S1's lesson, kept). On a match
+the Worker answers `GET|HEAD /media/<key>` and its preflight and nothing else: every other path is a 404 built before
+`corsHeaders()`, before the CSRF check and before routing, so it cannot carry a `Set-Cookie` whatever the router grows
+later. Two details chosen rather than defaulted. The media read gets `mediaOnlyAdapter`, an adapter whose four methods
+throw, so a future edit that adds a D1 query to image serving fails loudly instead of quietly importing RN-S10's
+quota-day failure class into the gallery. And the preflight answers from `mediaCorsHeaders()` only, never
+`corsHeaders()`, because the latter sets `Access-Control-Allow-Credentials` — a media origin that echoes credentials
+would undo the reason it exists. `rewriteMediaUrls()` also grew from one prefix to an ordered list that maps the
+*previous absolute* media base and `https://$MEDIA_HOST/media/` back to the configured base, which is what makes
+rollback a var change rather than a data repair.
+
+**Step 3 was the finding the review named and nobody had closed:** nine response paths rewrote media URLs and the admin
+reads were not among them, so the panel kept loading owner documents from a host this migration retires — invisible
+only because `supabase.restnest.ca` still answers. Seven routes now return `jsonMedia` (`handleAdminProperties`,
+`handleAdminRows/Create/Update`, `handleMediaList`, `listInvoices`, `handleChanges`). `handleChanges` matters more than
+it looks: the realtime delta path hands changed rows to the SPA verbatim, so a `property_images` update would have kept
+serving legacy URLs after the list routes were fixed. And `accounting_invoices` is *not* in `ADMIN_TABLES` — its media
+column leaves through `/admin/accounting/invoices`, which is why the plan names the handler, not a fourth row route.
+
+**Two measurements that changed how the sim is used.** `worker/.wrangler/state/v3/d1/miniflare-D1DatabaseObject/` holds
+two D1 files, and the one `wrangler dev` binds is schema-only — 0 `property_images`, 0 `blog_posts`, 0
+`accounting_invoices` — while the 2,250 legacy values behind the plan's §2 figure live in an older file that no longer
+matches the binding id. So an assertion that reads snapshot media rows reports on which file wrangler happens to open,
+not on the code; the new phase-b section seeds instead. Seeding then failed quietly, because D1 enforces foreign keys
+and the helper discards output: an image row with a dangling `property_id` is rejected and the admin read then looks
+clean because the table is empty. The seed creates its parent `properties` row and asserts the cleanup.
+
+**Proved in both directions, as usual.** `scripts/media-host-gate-check.sh` (new, `sim`/`live`) is rc=0 with **51
+`[ok  ]` assertions and 0 failures**, stored in `/root/scratch/rn-s5/final-verify-20261207-140312/verify.log`, and, run
+against the previous tip in a `git worktree`, exits 1 having executed **zero** checks — its premise guard asks
+the media hostname for `/health` and refuses to measure anything unless that is a 404, because the sim's trick is one
+port answering two hostnames and a silent Host normalisation would make every assertion below it a false pass. The
+phase-b admin-read section is rc=0 now and rc=6 against the previous tip, failing *exactly* those six assertions and
+nothing else — a step-3 detector, not a health check. Suite 173/173, `tsc --noEmit` clean, Next 40/40 (incl. the new
+`test:media-hosts`), `qa-content-check.sh` rc=0, both builds rc=0. `scripts/media-config.sh` (new) reads the tracked
+toml so the census, the media check and the deploy gate follow step 9 instead of pinning a host; it was checked against
+`normalizeMediaHost()` in the Worker on every hostname shape tried, and the deploy script's new section was extracted
+into a stub harness to prove all three branches (`[skip]` unset, `[FAIL]` set-but-unsampled, correct probes set). The
+render pass found something worth keeping: the new SPA build's login page is **byte-identical** (same md5) to the
+deployed one even though the deployed one still fetches its logo from the legacy host and the new one reads a vendored
+SVG — the retirement is visually exact — and `/journey` now emits the `preconnect` + `dns-prefetch` pair from the same
+file that feeds `remotePatterns`, so the drift that caused the 2026-12-03 image outage is structurally gone. One
+observation, not a regression: the journey hero's two copy lines clip at 390 px; the diff there touches only image
+`src` values, so it predates this batch.
+
+**Not done, and not doable from this box:** step 8 (the Cloudflare custom-domain / DNS binding for
+`media-staging.restnest.ca`), then the var flip and the live gate. The session check is still open on purpose — this
+code makes the media origin credential-free, which is the prerequisite that makes signed URLs or a session read on
+`/media/*` safe to add afterwards, not a substitute for either. Deploy of RN-S6's `615d284` is likewise still pending
+the operator's token; nothing here was published.
+
 ## 2026-12-07 — RN-S6: `ALLOWED_ORIGINS` is one validated origin, and measuring who needs it was the work
 
 The entry above closed with "the media grant is only as tight as `ALLOWED_ORIGINS`, which still carries two
