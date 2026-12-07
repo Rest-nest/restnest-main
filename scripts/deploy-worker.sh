@@ -65,6 +65,12 @@ fi
 # bundle's behaviour, and both passed a minute later with no code change. Two
 # probes failing like that is propagation, not a regression, so wait for a
 # marker only the new bundle answers and retry a mismatch once before calling it.
+#
+# Treat this as a FLOOR, not as proof of activation. One marker request clearing
+# means one edge flipped; `8480ac74` printed "new bundle answering after 0s" and a
+# retired origin still echoed 60 seconds later. So every header section below
+# (preflight_h here, media_head below) waits on its own discriminator rather than
+# trusting this one.
 wait_for_bundle() {
   local waited=0 code
   while :; do
@@ -196,35 +202,42 @@ echo "==> only the deployed origin is allowlisted (RN-S6)"
 RETIRED_ORIGINS="${RETIRED_ORIGINS:-http://localhost:5173 http://localhost:4173 https://restnestnew.clubemkt.digital}"
 STALE_ORIGIN="${RETIRED_ORIGINS%% *}"
 
-preflight_h() { # <origin> -> OPTIONS response headers, retried while the stale bundle answers
-  local o="$1" h acao i
+preflight_h() { # <origin> <want: refuse|grant> -> OPTIONS headers, retried while a stale edge answers
+  local o="$1" want="${2:-refuse}" h acao i
   for i in 1 2 3 4 5 6; do
     h=$(curl -s -m 20 -D - -o /dev/null -X OPTIONS -H "Origin: $o" \
       -H 'Access-Control-Request-Method: POST' \
       -H 'Access-Control-Request-Headers: content-type, x-csrf-token' \
       "$WORKER_ORIGIN/admin/rows/guests" 2>/dev/null || true)
     acao=$(header_of "$h" '[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin')
-    # Only the stale origin's answer distinguishes the two bundles, so only that one
-    # waits; once it clears, activation has happened and the rest can be fetched
-    # directly — the same reasoning, and the same sixty-second bound, as media_head().
+    # Every origin waits on its OWN answer, because that answer is the only thing
+    # that distinguishes the two bundles for that origin. Waiting on one marker
+    # request and fetching the rest directly was wrong, and it reported a false
+    # config failure on the `8480ac74` publish: localhost:5173 had cleared, so the
+    # loop returned on its first probe, while the clubemkt probe seconds later hit
+    # an edge still on the pre-RN-S6 bundle and the section said ALLOWED_ORIGINS was
+    # wide — 36 immediate re-probes minutes later refused all three retired origins.
+    # One edge clearing is not activation. Same sixty-second bound as media_head().
+    if [[ "$want" == grant ]]; then [[ -n "$acao" ]] && { printf '%s' "$h"; return; }
+    else [[ -z "$acao" ]] && { printf '%s' "$h"; return; }; fi
     # Progress goes to stderr: the caller captures this function's stdout as headers.
-    if [[ "$o" != "$STALE_ORIGIN" || -z "$acao" ]]; then printf '%s' "$h"; return; fi
-    printf '  [....] %s is still allowlisted; edge still on the pre-RN-S6 bundle (%ss)\n' \
-      "$STALE_ORIGIN" "$((i * 10))" >&2
+    (( i < 6 )) || break
+    printf '  [....] %s answered "%s", want %s; an edge is still on the old bundle (%ss)\n' \
+      "$o" "${acao:-nothing}" "$want" "$((i * 10))" >&2
     sleep 10
   done
   printf '%s' "$h"
 }
 
-stale_h=$(preflight_h "$STALE_ORIGIN")
-same_h=$(preflight_h "$SAME_ORIGIN")
-foreign_h=$(preflight_h "$FOREIGN_ORIGIN")
+stale_h=$(preflight_h "$STALE_ORIGIN" refuse)
+same_h=$(preflight_h "$SAME_ORIGIN" grant)
+foreign_h=$(preflight_h "$FOREIGN_ORIGIN" refuse)
 
 for o in $RETIRED_ORIGINS; do
   if [[ "$o" == "$STALE_ORIGIN" ]]; then
     h="$stale_h"
   else
-    h=$(preflight_h "$o")
+    h=$(preflight_h "$o" refuse)
   fi
   got=$(header_of "$h" '[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin')
   if [[ -z "$got" ]]; then

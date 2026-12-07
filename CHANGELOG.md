@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-07 (evening) — RN-S6 goes live, and the gate admits that one edge is not activation
+
+The operator published `615d284` + `ee08f59` as Worker version `8480ac74-fec2-4356-9c21-83c5b3d3168b`, and `wrangler`'s
+own binding dump is the first evidence: `env.ALLOWED_ORIGINS ("https://staging.restnest.ca")` and `env.MEDIA_HOST ("")`.
+So the two `localhost` ports and another client's domain no longer hold a credentialed grant on a deployed Worker, and
+the media-origin code is on the bundle without changing one byte of served behaviour — its own gate line says
+`[skip] MEDIA_HOST is empty … no media origin exists yet (plan step 8)`. 50 assertions rc=0 on the re-run
+(`/root/scratch/rn-s6/live-verify-195643/live.log`).
+
+**One probe failed on the publish, and it was the gate lying rather than the config being wrong.** The run showed
+`[ok  ] http://localhost:5173 no longer gets a preflight grant` and, seconds later,
+`[FAIL] https://restnestnew.clubemkt.digital is still allowlisted`. `preflight_h()` waited on the *first* retired origin
+as if it were a global marker of edge activation and then fetched the other origins without waiting — but
+`wait_for_bundle` had cleared on a single request ("new bundle answering after 0s"), and Cloudflare flips edges one at a
+time, so a probe that reached a second edge still on the old bundle reported a wide allowlist that had already been
+narrowed. Re-probing 36 times minutes later gave **zero** echoes for all three retired origins while staging kept its
+echo and `Allow-Credentials: true`, which is the shape of the mistake: the assertion was right, its patience was aimed
+at the wrong subject.
+
+**Fix: every origin waits on its own answer.** `preflight_h <origin> <refuse|grant>` retries each probe against what
+*that* probe expects for the same 60s bound — including the listed origin, which previously could have silently failed
+because its echo was absent rather than its grant revoked — and `wait_for_bundle` is now labelled a floor, not proof, in
+its own comment. Rehearsed against a stub that echoes every origin (`/root/scratch/rn-s6/stub-perorigin/old.log`):
+**20 wait lines, 5 for each of the four refuse-expecting origins where the old code produced waits for one, then four
+`[FAIL]`s and a non-zero exit**, so the added patience does not soften the assertion. This is the third time this month
+that a marker clearing once was mistaken for a global state (`8736a9a`'s `/media` CORS probes taught it first, and the
+RN-S6 rehearsal saw it again); the difference now is that the gate refuses to conclude in that window in *both*
+directions.
+
 ## 2026-12-07 — RN-S5's last code half: a media origin with no routes to exploit
 
 RN-S6 closed with a sentence pointing here — tightening the origin list is "strictly easier while the media host is
