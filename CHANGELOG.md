@@ -131,7 +131,8 @@ so a passport scan is readable by anyone holding its unguessable key. That needs
 DNS plus a certificate, i.e. an owner action — which is precisely why type-pinning shipped first: it removes
 the XSS class without touching either. Dropping `ACAO: *` is separately testable after the deploy, because
 `<img>` loads do not need CORS. Deploy is pending: `bash scripts/deploy-worker.sh` prompts for the Cloudflare
-token, and `scripts/rn-s5-media-census.sh after` is the live re-measurement.
+token, and `scripts/rn-s5-media-census.sh after` is the live re-measurement. *(Superseded the next morning —
+the publish happened and the re-measurement ran; see the 2026-12-07 entry above.)*
 
 ## 2026-12-06 — the CI workflow has been red for two days, and the reason is a verification mistake of mine
 
