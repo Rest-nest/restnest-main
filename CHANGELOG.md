@@ -1,5 +1,53 @@
 # Changelog
 
+## 2026-12-07 — RN-S6: `ALLOWED_ORIGINS` is one validated origin, and measuring who needs it was the work
+
+The entry above closed with "the media grant is only as tight as `ALLOWED_ORIGINS`, which still carries two
+`localhost` ports and an unrelated client's domain… the cheap follow-up". It was cheap to edit and not cheap to
+justify, because that one Set is the same variable behind three decisions — `corsHeaders()`, `csrfViolation()`
+since RN-S1, and `mediaCorsHeaders()` since `8736a9a` — so removing an entry is a revocation, and the interesting
+question was who would notice. The consumer map answers it: the admin SPA is same-origin through nginx and needs
+the list only so the CSRF gate recognises its own `Origin` (`src/lib/restnest-admin.ts` defaults to
+`window.location.origin`); every Next.js browser fetch is relative and reaches the Worker server-side through
+route handlers; `:8443` proxies only to Next; and `http://77.216.136.111` was never listed, so its writes were
+already blocked by RN-S1. Nothing but `https://staging.restnest.ca` needs a grant, and
+`https://restnestnew.clubemkt.digital` is another client's site on the shared ClubMKT box.
+
+**The alias was live, not dormant.** `index.ts` read both `ALLOWED_ORIGIN` and `ALLOWED_ORIGINS`, and a sim
+configured with *only* the singular name still handed `http://localhost:5173` a credentialed preflight
+(`/root/scratch/rn-s6/sim-alias.log`) — so "unused" described the tracked file, not the code. Same run after the
+deletion denies it (`sim-alias-dead.log`). **And `wrangler dev` treats `.dev.vars` as a replacement rather than a
+merge**: toml listing staging plus `.dev.vars` listing localhost produced staging-denied, localhost-granted
+(`sim-devvars.log`), which is why `worker/.dev.vars.example` is now committed, says so in its own comment, and
+`**/.dev.vars` is git-ignored.
+
+Code: `parseAllowedOrigins()` in `worker/src/request-security.mjs` accepts only a bare `http(s)` origin — path,
+query, fragment, userinfo or a `*` is dropped and named in a `console.warn` instead of silently widening the set —
+`allowedOrigins()` caches on the raw string, the singular alias is gone from source and `types.d.ts`, and
+`wrangler.toml:16` is staging alone. Tests: +10 controls, **158 total**, including one that reads the *tracked*
+toml and pins the deployed grant set to exactly `['https://staging.restnest.ca']` (widen it in a commit and the
+suite fails, not the deploy), one that reimplements the pre-fix parser and asserts divergence, and
+`assert.doesNotMatch(source, /env\.ALLOWED_ORIGIN(?![A-Z])/)`. `tsc --noEmit` clean, guard 10 files / 0 findings.
+
+**The gate section, rehearsed in both directions first.** `deploy-worker.sh` gained nine checks — three retired
+origins denied a preflight, staging still echoed with `Allow-Credentials`, foreign origin granted nothing, no
+`*`, `Vary: Origin`, and the retired dev origin's **cookie-bearing** write expected at `403`. That last detail is
+the part that would have made a fake green: `csrfViolation()` ignores `GET/HEAD/OPTIONS` and returns null with no
+session cookie, so an anonymous POST cannot distinguish a listed origin from a revoked one — both reach auth and
+both answer `401`. Against today's live bundle the new section exits 1 with four RN-S6 failures and six
+`[…] edge still on the pre-RN-S6 bundle` waits (`gate-oldlist-170747.log`); against the fixed code on a sim it is
+**9/9** with `retired dev origin write blocked 403 {"error":"csrf_blocked","reason":"origin_not_allowed"}`
+(`gate-newlist-171607.log`). Two bugs fell out of doing that rehearsal: the probe script's first version killed
+the `npx` parent and left `workerd` holding the port, so the next run "started in 1s" and measured the *previous*
+config (now: abort on a busy port, kill the listener PID from `ss -ltnpH`, mandatory ASSERT lists so a run that
+measured nothing cannot pass); and `deploy-worker.sh` reads **`STAGING_BASE`**, not `BASE`, so aiming it at the
+sim silently left it probing live staging — visible only by correlating the gate log against the sim's own
+access log. Landed as `615d284`, pushed, deploy pending (same hidden-token `bash scripts/deploy-worker.sh`).
+
+**One consequence to carry into the production cutover:** the list fails closed. A production deploy that does not
+add its own admin origin does not leak anything — every admin write returns `403 origin_not_allowed` and the panel
+is dead. That is why RN-S6 stays → PROD in the register rather than closing with this commit.
+
 ## 2026-12-07 — RN-S5's other header: `/media` now answers the allowlist
 
 This morning's header dump ended with `access-control-allow-origin: *` on `/media/*`, listed as the open half
