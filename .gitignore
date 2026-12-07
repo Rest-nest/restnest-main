@@ -44,3 +44,10 @@ tsconfig.app.tsbuildinfo
 # which is still tracked (608 bytes, 0 findings from the guard — no credential shape) and goes with that
 # dead tree under RN-S15/RN-S25. Ignore rules never untrack, so that one needs a `git rm --cached`.
 **/.claude/settings.local.json
+
+# `wrangler dev` reads `.dev.vars` into the same `env` object as `[vars]`, so it is
+# where a developer's own localhost origin and any local credential belong. It must
+# never be tracked: `worker/.dev.vars` with an ALLOWED_ORIGINS in it is a grant file,
+# and the secret-shaped ones are exactly what RN-S4/§7 exists to catch. `.dev.vars.example`
+# stays tracked as the documented starting point.
+**/.dev.vars

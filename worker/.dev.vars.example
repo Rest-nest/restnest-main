@@ -1,0 +1,21 @@
+# Local development only. Copy to `worker/.dev.vars` — that file is git-ignored
+# (`**/.dev.vars`), read by `wrangler dev`, and never seen by a deployed Worker.
+#
+# Why this exists: `wrangler.toml` deploys, so since RN-S6 it carries exactly one
+# browser origin, https://staging.restnest.ca. A developer running the admin SPA
+# on a Vite port needs their own origin listed, and that belongs here rather than
+# in the tracked config, where it would grant credentialed access to any local
+# process on that machine.
+#
+# Precedence, verified on the simulation rather than assumed: `wrangler dev` reads
+# this file for the same `env` keys and its values win over `[vars]`, so the two
+# lists do not merge — a `.dev.vars` ALLOWED_ORIGINS replaces the deployed one.
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173"
+
+# Real credentials go here too, never in wrangler.toml. Nothing in this example
+# file has a value; copy the names you need and fill them locally.
+# HUDS_RUNNER_TOKEN =
+# REVALIDATE_SECRET =
+# RESEND_API_KEY =
+# MAILGUN_API_KEY =
+# GUEST_PORTAL_OTP_SECRET =

@@ -105,6 +105,15 @@ probe_body() { # <label> <substring> <url>
   [[ "$mark" == "ok  " ]] || FAILED=$((FAILED + 1))
 }
 
+# Reads one header out of a captured response-header block. Defined here rather than
+# next to its first caller because both the RN-S6 preflight assertions and the RN-S5
+# media assertions below use it.
+# `|| true` is load-bearing, not decoration: this script runs under `set -euo
+# pipefail`, and a pipeline whose downstream `head` exits early leaves the upstream
+# writer with SIGPIPE — the first RN-S5 rehearsal on live staging died with rc=141 on
+# exactly that, between the RN-S2 and RN-S5 sections.
+header_of() { printf '%s' "$1" | tr -d '\r' | sed -n "s/^$2: *//Ip" | head -1 || true; }
+
 [[ -z "${SKIP_DEPLOY:-}" ]] && { echo "==> wait for edge activation"; wait_for_bundle; }
 
 echo "==> verify at $BASE"
@@ -158,6 +167,108 @@ if curl -s -m 20 -D - -o /dev/null -X POST -H "Origin: $SAME_ORIGIN" \
 else
   echo '  [ok  ] no Set-Cookie'
 fi
+
+# --- origin allowlist (RN-S6) ------------------------------------------------
+#
+# Why the preflight is the probe and a POST is not: csrfViolation() returns null
+# when the request carries no restnest_session cookie (worker/src/request-security.mjs
+# :56), so a cookie-less POST answers 401 for every origin whatever the config — it
+# cannot observe an origin being removed. An OPTIONS preflight is answered by
+# corsHeaders() alone, so the ACAO echo is the cookie-free signal of exactly what
+# ALLOWED_ORIGINS contains. The cookie-bearing write below is the other half: it
+# proves the gate and the list agree on the deployed path through nginx.
+#
+# These headers are asserted on $WORKER_ORIGIN, not $BASE: nginx adds nothing to the
+# CORS answer but it does sit in front, and a config assertion should read the
+# Worker's own response. $BASE keeps the preflight status probe above, which is the
+# browser's actual path.
+echo "==> only the deployed origin is allowlisted (RN-S6)"
+# Committed here until RN-S6, and the reason it is called out: `localhost` on a
+# deployed Worker hands credentialed admin reads to any local process on the
+# developer's machine, and the clubemkt host is a different client's site on shared
+# infrastructure. Override to rehearse against a sim that never had them.
+RETIRED_ORIGINS="${RETIRED_ORIGINS:-http://localhost:5173 http://localhost:4173 https://restnestnew.clubemkt.digital}"
+STALE_ORIGIN="${RETIRED_ORIGINS%% *}"
+
+preflight_h() { # <origin> -> OPTIONS response headers, retried while the stale bundle answers
+  local o="$1" h acao i
+  for i in 1 2 3 4 5 6; do
+    h=$(curl -s -m 20 -D - -o /dev/null -X OPTIONS -H "Origin: $o" \
+      -H 'Access-Control-Request-Method: POST' \
+      -H 'Access-Control-Request-Headers: content-type, x-csrf-token' \
+      "$WORKER_ORIGIN/admin/rows/guests" 2>/dev/null || true)
+    acao=$(header_of "$h" '[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin')
+    # Only the stale origin's answer distinguishes the two bundles, so only that one
+    # waits; once it clears, activation has happened and the rest can be fetched
+    # directly — the same reasoning, and the same sixty-second bound, as media_head().
+    # Progress goes to stderr: the caller captures this function's stdout as headers.
+    if [[ "$o" != "$STALE_ORIGIN" || -z "$acao" ]]; then printf '%s' "$h"; return; fi
+    printf '  [....] %s is still allowlisted; edge still on the pre-RN-S6 bundle (%ss)\n' \
+      "$STALE_ORIGIN" "$((i * 10))" >&2
+    sleep 10
+  done
+  printf '%s' "$h"
+}
+
+stale_h=$(preflight_h "$STALE_ORIGIN")
+same_h=$(preflight_h "$SAME_ORIGIN")
+foreign_h=$(preflight_h "$FOREIGN_ORIGIN")
+
+for o in $RETIRED_ORIGINS; do
+  if [[ "$o" == "$STALE_ORIGIN" ]]; then
+    h="$stale_h"
+  else
+    h=$(preflight_h "$o")
+  fi
+  got=$(header_of "$h" '[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin')
+  if [[ -z "$got" ]]; then
+    printf '  [ok  ] %s no longer gets a preflight grant\n' "$o"
+  else
+    printf '  [FAIL] %s is still allowlisted as "%s" — ALLOWED_ORIGINS is wider than the deployed host\n' "$o" "$got"
+    FAILED=$((FAILED + 1))
+  fi
+done
+if [[ "$(header_of "$same_h" '[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin')" == "$SAME_ORIGIN" ]]; then
+  printf '  [ok  ] %s keeps its echo, so the admin SPA still works cross-origin\n' "$SAME_ORIGIN"
+else
+  printf '  [FAIL] %s lost its preflight echo — the allowlist was tightened past the host that deploys\n' "$SAME_ORIGIN"
+  FAILED=$((FAILED + 1))
+fi
+if [[ "$(header_of "$same_h" '[Aa]ccess-[Cc]ontrol-[Aa]llow-[Cc]redentials')" == "true" ]]; then
+  echo '  [ok  ] the listed origin still gets Allow-Credentials'
+else
+  echo '  [FAIL] the allowlisted origin preflight lost Access-Control-Allow-Credentials'
+  FAILED=$((FAILED + 1))
+fi
+if [[ "$(header_of "$foreign_h" '[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin')" == "" ]]; then
+  echo '  [ok  ] a foreign origin gets nothing'
+else
+  echo '  [FAIL] a foreign origin was granted'
+  FAILED=$((FAILED + 1))
+fi
+if [[ "$(printf '%s%s%s' "$stale_h" "$same_h" "$foreign_h" | tr -d '\r' | { grep -ciE '^access-control-allow-origin:[[:space:]]*\*' || true; })" == 0 ]]; then
+  echo '  [ok  ] no preflight grants every origin'
+else
+  echo '  [FAIL] a preflight answered Access-Control-Allow-Origin: *'
+  FAILED=$((FAILED + 1))
+fi
+if [[ "$(header_of "$same_h" '[Vv]ary')" == *Origin* ]]; then
+  echo '  [ok  ] the preflight varies on Origin'
+else
+  echo '  [FAIL] a per-origin CORS answer no longer sends Vary: Origin'
+  FAILED=$((FAILED + 1))
+fi
+# The gate side, on the browser path through nginx: a retired origin that still
+# reaches the session check means the old list is live in the deployed bundle.
+probe 'retired dev origin write blocked' 403 \
+  -X POST -H "Origin: $STALE_ORIGIN" -H "Cookie: $BOGUS_COOKIE" \
+  -H 'Content-Type: application/json' -d '{}' "$BASE/admin/rows/guests"
+
+# The singular `ALLOWED_ORIGIN` alias is not probed here: a deployed Worker's vars
+# are what this file ships, so the only way to give it an alias value is to deploy
+# one. It is proved both ways on the simulation instead — the old bundle granted
+# localhost from the alias alone, the new bundle does not — and closed by a control
+# in worker/scripts/request-security.test.mjs that fails if the source reads it again.
 
 # --- content automation (/admin/content/*) ----------------------------------
 # A 401 is the marker that the route shipped and the admin gate runs before the
@@ -329,11 +440,6 @@ fi
 MEDIA_MIN_INLINE="${MEDIA_MIN_INLINE:-3}"
 MEDIA_BAD=0; MEDIA_INLINE=0; MEDIA_NO_CSP=0; MEDIA_NEUTRAL=0
 MEDIA_FIRST=''; MEDIA_SAMPLED=0; MEDIA_SHOWN=0
-# `|| true` on both lines is load-bearing, not decoration. This script runs under
-# `set -euo pipefail`, and a pipeline whose downstream `head` exits early leaves the
-# upstream writer with SIGPIPE: the first rehearsal on live staging died with rc=141
-# on exactly this line, between the RN-S2 and the RN-S5 sections.
-header_of() { printf '%s' "$1" | tr -d '\r' | sed -n "s/^$2: *//Ip" | head -1 || true; }
 show() { # one detail line per breach, three at most — 12 copies of the same fault is noise
   if [[ "$MEDIA_SHOWN" -lt 3 ]]; then printf '  [....] %s\n' "$1"; fi
   MEDIA_SHOWN=$((MEDIA_SHOWN + 1))

@@ -25,6 +25,58 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 /** Cookie whose presence makes a write a CSRF risk. */
 export const SESSION_COOKIE_NAME = 'restnest_session'
 
+const ORIGIN_SCHEMES = new Set(['http:', 'https:'])
+
+/**
+ * Turn the configured `ALLOWED_ORIGINS` into the exact-match set both the CORS
+ * header and csrfViolation() consume.
+ *
+ * This set is not only a CORS list: since RN-S1 it decides which Origin may
+ * *write* with a stolen browser, and since `8736a9a` it decides which origin may
+ * script-read `/media/*`. So an entry is a grant, and a malformed entry used to
+ * be a grant that silently did nothing useful — `https://staging.restnest.ca/`
+ * with a trailing slash matched no header, and a bare `*` would have echoed the
+ * caller's own origin with credentials attached, which is the wildcard the
+ * narrowing removed. Validation here keeps the deployed list honest: entries are
+ * trimmed, comma-split, deduplicated and reduced to `scheme://host[:port]`, and
+ * anything that cannot be one — a wildcard, another scheme, a path, a query, a
+ * fragment, credentials, or a string `new URL` rejects — is dropped and reported
+ * in `rejected` instead of becoming a rule.
+ *
+ * @param {Iterable<unknown>} values raw configured values, each possibly comma-separated
+ * @returns {{ origins: Set<string>, rejected: string[] }}
+ */
+export function parseAllowedOrigins(values) {
+  const origins = new Set()
+  const rejected = []
+  for (const value of values ?? []) {
+    if (typeof value !== 'string') continue
+    for (const piece of value.split(',')) {
+      const raw = piece.trim()
+      if (!raw) continue
+      let url
+      try {
+        url = new URL(raw)
+      } catch {
+        rejected.push(raw)
+        continue
+      }
+      const isBareOrigin = ORIGIN_SCHEMES.has(url.protocol)
+        && url.pathname === '/'
+        && !url.search
+        && !url.hash
+        && !url.username
+        && !url.password
+      if (!isBareOrigin) {
+        rejected.push(raw)
+        continue
+      }
+      origins.add(url.origin)
+    }
+  }
+  return { origins, rejected }
+}
+
 function originFrom(value) {
   if (!value) return null
   const raw = value.trim()

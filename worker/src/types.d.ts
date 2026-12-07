@@ -40,7 +40,8 @@ interface Env {
   MEDIA?: R2Bucket
   restnest_staging_media?: R2Bucket
   ENVIRONMENT?: string
-  ALLOWED_ORIGIN?: string
+  // RN-S6: one name only. A comma-separated list of bare http(s) origins; entries
+  // that are not one are dropped by parseAllowedOrigins() rather than trusted.
   ALLOWED_ORIGINS?: string
   MEDIA_PUBLIC_BASE_URL?: string
   SUPABASE_URL?: string

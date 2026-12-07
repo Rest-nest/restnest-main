@@ -56,7 +56,7 @@ import {
   sha256Hex,
   verifyPassword,
 } from './auth'
-import { cookieSitePolicy, csrfViolation } from './request-security.mjs'
+import { cookieSitePolicy, csrfViolation, parseAllowedOrigins } from './request-security.mjs'
 import { parseJsonColumns, parseJsonRows } from './row-codec.mjs'
 import {
   PUBLIC_PROPERTY_PREDICATE,
@@ -72,13 +72,28 @@ interface RouteContext {
   db: ReturnType<typeof createD1Adapter>
 }
 
+// RN-S6: one variable, validated, and no alias. `ALLOWED_ORIGIN` (singular) used
+// to be merged in here, which made the grant set depend on whichever of two
+// undocumented names a deployer happened to set — measured on the simulation: an
+// `ALLOWED_ORIGINS` list that excluded localhost still handed localhost a
+// credentialed preflight as soon as the singular name carried it.
+//
+// The set is memoised per isolate, keyed by the raw string. Besides avoiding a
+// parse on every request in a hot path, that keeps the invalid-entry warning to
+// once per configuration instead of once per request, and a config change
+// (including `wrangler dev --var`) invalidates it.
+let originCache: { raw: string; origins: Set<string> } | null = null
+
 function allowedOrigins(env: Env): Set<string> {
-  const values = [env.ALLOWED_ORIGIN, env.ALLOWED_ORIGINS]
-    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-    .flatMap((value) => value.split(','))
-    .map((value) => value.trim())
-    .filter(Boolean)
-  return new Set(values)
+  const raw = typeof env.ALLOWED_ORIGINS === 'string' ? env.ALLOWED_ORIGINS : ''
+  if (originCache && originCache.raw === raw) return originCache.origins
+  const parsed = parseAllowedOrigins([raw])
+  if (parsed.rejected.length) {
+    console.warn(`ALLOWED_ORIGINS: ignoring ${parsed.rejected.length} unusable entr(y/ies): ${parsed.rejected.join(' ')}. `
+      + 'An entry must be a bare http(s) origin, e.g. https://staging.restnest.ca')
+  }
+  originCache = { raw, origins: parsed.origins }
+  return parsed.origins
 }
 
 function corsHeaders(request: Request, env: Env): HeadersInit {

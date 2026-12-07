@@ -4,9 +4,16 @@ compatibility_date = "2026-12-01"
 
 [vars]
 ENVIRONMENT = "staging"
-# Staging-only CORS allowlist. Add the deployed admin origin here before
-# pointing the admin app at this Worker.
-ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173,https://restnestnew.clubemkt.digital,https://staging.restnest.ca"
+# RN-S6: this file deploys, so it lists only the origin that is deployed here —
+# the staging admin SPA, which nginx proxies to this Worker on the same host.
+# It is not just CORS: the same list decides which Origin may write with a
+# victim's session cookie (RN-S1) and which may script-read /media/* (RN-S5).
+# localhost was committed here for years, which handed any local process — or any
+# app a developer later runs on :5173/:4173 — credentialed read of the admin API;
+# `restnestnew.clubemkt.digital` is a different client's site on shared
+# infrastructure, so an XSS there became data access here. Dev origins belong in
+# worker/.dev.vars for `wrangler dev`; see worker/README.md.
+ALLOWED_ORIGINS = "https://staging.restnest.ca"
 PUBLIC_ADMIN_ORIGIN = "https://staging.restnest.ca"
 MEDIA_PUBLIC_BASE_URL = "https://restnest-staging-api.restnest.workers.dev/media"
 

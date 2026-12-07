@@ -66,18 +66,29 @@ still fetch on mount and after local writes.
 
 ## Admin client
 
-Set:
+On the deployed staging host nothing needs to be set: `src/lib/restnest-admin.ts`
+defaults to `window.location.origin`, and nginx proxies `/auth/`, `/api/` and
+`/admin/` to the Worker, so the SPA talks to its own origin — first-party cookies,
+no CORS involved. To work against a Worker host directly, set:
 
 ```bash
-VITE_RESTNEST_API_ORIGIN=https://restnest-staging-api.hudsonargollo2.workers.dev
+VITE_RESTNEST_API_ORIGIN=https://restnest-staging-api.restnest.workers.dev
 ```
+
+That second form is cross-origin, so the browser's origin has to be in the Worker's
+`ALLOWED_ORIGINS`. Since RN-S6 (2026-12-07) that list on the deployed Worker holds
+`https://staging.restnest.ca` only, which means **a local Vite dev server cannot use
+it**: run the Worker locally and point the app at that instead (`worker/README.md`).
+Do not add a dev origin to `worker/wrangler.toml` — that file deploys, and the list is
+also the CSRF allowlist.
 
 `src/lib/restnest-admin.ts` sends `credentials: 'include'`, and
 `src/lib/admin-auth.ts` switches login, logout, session lookup and role lookup
 to the Worker. In Worker mode:
 
-- `POST /auth/login` sets `restnest_session` with `SameSite=None; Secure`
-- CORS allows the configured origins with credentials
+- `POST /auth/login` sets `restnest_session` with `SameSite=None; Secure` when the
+  client really is on another host; through the same-host proxy it stays `Lax`
+- CORS echoes only the origins in `ALLOWED_ORIGINS`, with credentials
 - non-admin users are logged out and rejected
 
 `src/lib/supabase.ts` no longer throws at import time when Supabase variables
@@ -112,8 +123,12 @@ Live checks against Worker version `7992989d-231f-4252-8c5e-d004dd99d02e`:
 | Delete activity row | deleted; verification rows 0 |
 | Cleanup | users 5, credentials 0, temp roles 0, properties 42, invoices 40, expenses 19 |
 
-Unauthenticated `/admin/counts`, `/admin/rows/guests` and `/admin/changes`
-return `401`.
+Unauthenticated `/admin/counts`, `/admin/rows/guests` and `/admin/changes` return `401`.
+
+The first two rows above were true of the 2026-12-02 bundle, when `worker/wrangler.toml`
+listed `http://localhost:5173`. RN-S6 removed the dev origins, so that preflight now
+answers `204` **without** allow-origin; the row is kept as the dated record of what was
+measured then, not as a check that still reproduces.
 
 ## Tests and build
 
