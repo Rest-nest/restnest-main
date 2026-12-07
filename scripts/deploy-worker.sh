@@ -15,9 +15,15 @@
 # Rehearsing the RN-S5 media probes off the live bucket, where the sim D1 has no
 # published rows to discover keys from:
 #   MEDIA_PROBE_PATHS="$(printf '/media/%s\n' key1 key2)" MEDIA_MIN_INLINE=1 …
+#
+# The cookieless-media-origin probes at the end read MEDIA_HOST from worker/wrangler.toml:
+# they skip while it is empty (no domain bound yet) and gate the deploy once it is set.
 set -euo pipefail
 
 WORKER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../worker" && pwd)"
+# MEDIA_HOSTNAME/MEDIA_BASE_URL for the media-origin gate below, read from
+# worker/wrangler.toml rather than pinned here (scripts/media-config.sh).
+. "$(dirname "${BASH_SOURCE[0]}")/media-config.sh"
 BASE="${STAGING_BASE:-https://staging.restnest.ca}"
 # Origin the deployed SPA actually sends, and which ALLOWED_ORIGINS lists
 # (worker/wrangler.toml). Overridable so the same probes run against a local sim.
@@ -586,6 +592,38 @@ if [[ -n "$MEDIA_FIRST" ]]; then
   fi
 else
   echo '  [FAIL] no media object to revalidate'; FAILED=$((FAILED + 1))
+fi
+
+# RN-S5, last half: the cookieless media origin. `MEDIA_HOST` names the hostname that
+# must answer `GET|HEAD /media/*` and nothing else, so that a bug on the media path lands
+# on an origin with no credentials to steal. It is empty in worker/wrangler.toml until
+# plan step 8 binds the domain, and empty is the *correct* value today: probing a host
+# that does not resolve would fail the deploy for a thing that has not been decided yet.
+# Once it is set, the two probes below are the release gate, and they are the only
+# probes in this script that can catch the failure mode of the flip — a MEDIA_HOST whose
+# DNS binding is missing or points at a box that runs the old bundle.
+# Deeper behaviour (every route refused, no Set-Cookie under a forged session, preflight
+# shape) is scripts/media-host-gate-check.sh, which needs a place to seed an object.
+echo "==> the cookieless media origin, if one is configured"
+if [[ -z "$MEDIA_HOSTNAME" ]]; then
+  echo '  [skip] MEDIA_HOST is empty in worker/wrangler.toml: no media origin exists yet (plan step 8)'
+elif [[ -z "$MEDIA_FIRST" ]]; then
+  echo '  [FAIL] MEDIA_HOST is set but no media object was sampled — nothing to probe with'
+  FAILED=$((FAILED + 1))
+else
+  probe 'media origin serves the sampled object' 200 "https://$MEDIA_HOSTNAME$MEDIA_FIRST"
+  probe 'media origin refuses /health'           404 "https://$MEDIA_HOSTNAME/health"
+  probe 'media origin refuses a login POST'      404 \
+    -X POST -H "Origin: $SAME_ORIGIN" -H 'Content-Type: application/json' \
+    --data '{"email":"qa@example.invalid","password":"not-a-real-secret"}' \
+    "https://$MEDIA_HOSTNAME/auth/login"
+  mh=$(curl -s -m 20 -D - -o /dev/null "https://$MEDIA_HOSTNAME/health" 2>/dev/null || true)
+  if [[ -z "$(header_of "$mh" '[Ss]et-[Cc]ookie')" ]]; then
+    echo "  [ok  ] $MEDIA_HOSTNAME set no cookie on a refused route"
+  else
+    echo '  [FAIL] the media origin set a cookie — the gate is not holding on the deployed bundle'
+    FAILED=$((FAILED + 1))
+  fi
 fi
 
 echo

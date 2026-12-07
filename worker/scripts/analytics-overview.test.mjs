@@ -5,6 +5,7 @@ import {
   DEFAULT_WINDOW_DAYS,
   MAX_WINDOW_DAYS,
   buildOverview,
+  mediaInternalHosts,
   overviewQueries,
   rankSources,
   referrerHost,
@@ -166,6 +167,46 @@ test('rankSources groups the same referrer across different paths', () => {
     { key: 'google.com', value: 5 },
     { key: 'duckduckgo.com', value: 4 },
   ])
+})
+
+test('mediaInternalHosts names only the origins this deployment serves media from', () => {
+  assert.deepEqual(mediaInternalHosts({ MEDIA_HOST: 'media-staging.restnest.ca' }), ['media-staging.restnest.ca'])
+  assert.deepEqual(
+    mediaInternalHosts({ MEDIA_HOST: 'https://media.restnestcdn.com/', MEDIA_PUBLIC_BASE_URL: 'https://cdn.example.com/media' }),
+    ['media.restnestcdn.com', 'cdn.example.com'],
+  )
+  // Nothing usable, nothing suppressed: a junk var must not turn a real referrer into
+  // '(internal)', which would silently shrink the traffic the owner can see.
+  assert.deepEqual(mediaInternalHosts({}), [])
+  assert.deepEqual(mediaInternalHosts({ MEDIA_HOST: '*', MEDIA_PUBLIC_BASE_URL: 'not a url' }), [])
+  // The host this list exists for: a media origin outside `restnest.ca` is invisible to
+  // INTERNAL_HOST_SUFFIXES, so without the var a gallery view would be reported as
+  // referral traffic from our own bucket.
+  const hosts = mediaInternalHosts({ MEDIA_HOST: 'media.restnestcdn.com' })
+  assert.equal(referrerHost('https://media.restnestcdn.com/media/a.jpg', hosts), '(internal)')
+  assert.equal(referrerHost('https://media.restnestcdn.com/media/a.jpg'), 'media.restnestcdn.com')
+  // And the staging name is already internal by suffix, which is worth pinning down so
+  // nobody believes flipping the var is what makes the staging panel honest.
+  assert.equal(referrerHost('https://media-staging.restnest.ca/media/a.jpg'), '(internal)')
+})
+
+test('buildOverview carries the media hosts into the source ranking', () => {
+  const sources = [
+    { key: 'https://media.restnestcdn.com/media/a.jpg', value: 9 },
+    { key: 'https://google.com/search', value: 4 },
+  ]
+  const without = buildOverview({ range: resolveRange({}, NOW), sources, generatedAt: NOW.toISOString() })
+  const withHosts = buildOverview({
+    range: resolveRange({}, NOW),
+    sources,
+    internalHosts: mediaInternalHosts({ MEDIA_HOST: 'media.restnestcdn.com' }),
+    generatedAt: NOW.toISOString(),
+  })
+  assert.equal(without.firstParty.sources[0].key, 'media.restnestcdn.com')
+  assert.deepEqual(
+    withHosts.firstParty.sources.map((row) => row.key),
+    ['(internal)', 'google.com'],
+  )
 })
 
 test('buildOverview returns the shape the admin panel renders', () => {

@@ -68,7 +68,7 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
           <div className="flex h-16 items-center justify-between px-6 border-b border-gray-200 bg-dark">
             <div className={cn("flex items-center space-x-3", isCollapsed && "lg:justify-center lg:w-full")}>
               <SmartImage
-                src="https://supabase.restnest.ca/storage/v1/object/public/stoarge/branding/logo.svg"
+                src="/assets/branding-logo.svg"
                 alt="RestNest Logo"
                 className="h-8 w-auto"
                 width={128}

@@ -17,7 +17,13 @@
 set -uo pipefail
 
 LABEL="${1:-before}"
-API="${API:-https://restnest-staging-api.restnest.workers.dev}"
+# Read, not pinned: `API` has to be the origin media URLs are actually served from, and
+# step 9 moves that off the Worker hostname. A census still pointed at the old host would
+# keep reporting the same numbers while every URL in D1 answered somewhere else.
+# See scripts/media-config.sh.
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPTS_DIR/media-config.sh"
+API="${API:-$MEDIA_ORIGIN}"
 FOREIGN="${FOREIGN_ORIGIN:-https://attacker.example}"
 export FOREIGN
 DIR="${CENSUS_DIR:-${TMPDIR:-/tmp}/rn-s5-census}"

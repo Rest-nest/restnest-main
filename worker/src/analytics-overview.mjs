@@ -11,6 +11,8 @@
 // built here and executed by the handler, so both are testable against an
 // in-memory database without a Worker runtime.
 
+import { normalizeMediaHost } from './media-type.mjs'
+
 export const DEFAULT_WINDOW_DAYS = 30
 export const MAX_WINDOW_DAYS = 365
 
@@ -23,6 +25,34 @@ export const RAW_REFERRER_ROWS = 200
 
 /** Hosts that count as self-refererral instead of a traffic source. */
 const INTERNAL_HOST_SUFFIXES = ['restnest.ca', 'workers.dev', 'localhost']
+
+/**
+ * The media origin (RN-S5's last half) has to join this list explicitly rather than
+ * inherit it, because the suffixes above happen to cover the *staging* name
+ * (`media-staging.restnest.ca` is under `restnest.ca`) and would silently not cover a
+ * production media host on another zone. A referrer pointing at a byte-serving hostname
+ * is our own page loading an image, not a source; showing it as one would invent traffic
+ * in a panel whose whole rule is that it reports only what it measures.
+ *
+ * @param {{ MEDIA_HOST?: string, MEDIA_PUBLIC_BASE_URL?: string }} [env]
+ * @returns {string[]} hostnames to treat as internal for this deployment
+ */
+export function mediaInternalHosts(env) {
+  const hosts = new Set()
+  const direct = normalizeMediaHost(env?.MEDIA_HOST)
+  if (direct) hosts.add(direct)
+  const base = typeof env?.MEDIA_PUBLIC_BASE_URL === 'string' ? env.MEDIA_PUBLIC_BASE_URL.trim() : ''
+  if (base) {
+    try {
+      const host = normalizeMediaHost(new URL(base).hostname)
+      if (host) hosts.add(host)
+    } catch {
+      // A malformed base is a configuration problem the media routes themselves
+      // surface; it is not a reason to guess at a referrer classification.
+    }
+  }
+  return [...hosts]
+}
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -196,9 +226,10 @@ export function overviewQueries(range, limits = {}) {
  * URL parser, so the reduction happens here instead of in the query.
  *
  * @param {unknown} value
+ * @param {string[]} [extraInternalHosts] hostnames (exact) that also count as self-refererral
  * @returns {string}
  */
-export function referrerHost(value) {
+export function referrerHost(value, extraInternalHosts = []) {
   const raw = typeof value === 'string' ? value.trim() : ''
   if (!raw) return '(direct)'
   let parsed
@@ -211,6 +242,7 @@ export function referrerHost(value) {
   }
   const host = parsed.hostname.toLowerCase().replace(/^www\./, '')
   if (!host) return '(internal)'
+  if (extraInternalHosts.includes(host)) return '(internal)'
   return INTERNAL_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))
     ? '(internal)'
     : host
@@ -221,11 +253,12 @@ export function referrerHost(value) {
  *
  * @param {Array<{ key: string | null, value: number }>} rows
  * @param {number} [limit]
+ * @param {string[]} [extraInternalHosts]
  */
-export function rankSources(rows, limit = 10) {
+export function rankSources(rows, limit = 10, extraInternalHosts = []) {
   const totals = new Map()
   for (const row of rows ?? []) {
-    const host = referrerHost(row.key)
+    const host = referrerHost(row.key, extraInternalHosts)
     totals.set(host, (totals.get(host) ?? 0) + Number(row.value ?? 0))
   }
   return [...totals.entries()]
@@ -255,6 +288,7 @@ export function rankSources(rows, limit = 10) {
  *   visitors?: Record<string, unknown> | null,
  *   errors?: Record<string, string>,
  *   sourceLimit?: number,
+ *   internalHosts?: string[],
  *   generatedAt?: string,
  * }} parts
  */
@@ -279,7 +313,7 @@ export function buildOverview(parts) {
         visitors: Number(row.visitors ?? 0),
         title: typeof row.title === 'string' ? row.title : null,
       })),
-      sources: rankSources(parts.sources ?? [], parts.sourceLimit ?? 10),
+      sources: rankSources(parts.sources ?? [], parts.sourceLimit ?? 10, parts.internalHosts ?? []),
     },
     // Geography stops at the country: the tracker records CF-IPCountry, never a
     // city, so the panel's location table has a country column and no city.

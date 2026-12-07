@@ -21,7 +21,9 @@
 # admin and a plain session — and because the sim is a copy of the real staging
 # rows, so they also re-check the leak against production-shaped data.
 set -uo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/../worker" || exit 1
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPTS_DIR/../worker" || exit 1
+. "$SCRIPTS_DIR/media-config.sh"   # MEDIA_BASE_URL: the covers below are seeded with it
 
 PORT="${QA_PORT:-8791}"
 BASE="${QA_BASE:-http://127.0.0.1:$PORT}"
@@ -273,8 +275,13 @@ echo "==> seed qa properties for the shortlist, the links and the cover"
 # rows have to carry those columns. Without any property at all the sim would spend
 # the whole run inside the "nothing supplied" branch and prove nothing about links,
 # covers or invented slugs. One row is hidden on purpose: it must never appear.
-LOFT_COVER='https://restnest-staging-api.restnest.workers.dev/media/properties/qa-lakeside-loft/qa-cover-0.jpg'
-COTTAGE_COVER='https://restnest-staging-api.restnest.workers.dev/media/properties/qa-hillside-cottage/qa-cover-0.jpg'
+# The *shape* has to stay an absolute URL — nothing in the read path normalises a bare
+# key, and a row seeded as `properties/…/qa-cover-0.jpg` would prove nothing about what a
+# browser receives. The *host* is what must not be written down here: `$MEDIA_BASE_URL`
+# comes from worker/wrangler.toml, so after step 9 these rows are seeded with the media
+# domain instead of a host this script invented and the Worker no longer uses.
+LOFT_COVER="$MEDIA_BASE_URL/properties/qa-lakeside-loft/qa-cover-0.jpg"
+COTTAGE_COVER="$MEDIA_BASE_URL/properties/qa-hillside-cottage/qa-cover-0.jpg"
 d1 "DELETE FROM properties WHERE slug LIKE 'qa-%';"
 d1 "INSERT INTO properties (id, created_at, updated_at, title, slug, location, featured_image_url, bedrooms, max_guests, status, hidden, is_featured, display_order)
    VALUES ('qa-prop-loft','2026-12-04T00:00:00.000Z','2026-12-04T00:00:00.000Z','qa Lakeside Loft','qa-lakeside-loft','{\"name\":\"Kelowna\"}','$LOFT_COVER',2,4,'Published',0,1,1);"
@@ -487,7 +494,7 @@ req POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"approve"}'
 check 'a second approve is refused'       409 "$CODE"
 # A person chooses the picture in BlogManager, and that row is what the page reads.
 # Publishing must fill a missing cover, not repaint a chosen one.
-HUMAN_COVER='https://restnest-staging-api.restnest.workers.dev/media/properties/qa-hillside-cottage/qa-cover-0.jpg'
+HUMAN_COVER="$MEDIA_BASE_URL/properties/qa-hillside-cottage/qa-cover-0.jpg"
 d1 "UPDATE blog_posts SET featured_image_url='$HUMAN_COVER' WHERE slug='$SLUG';"
 req POST "/admin/content/articles/$ARTICLE_ID/transition" '{"action":"publish"}'
 check 'publish after approval'            200 "$CODE"

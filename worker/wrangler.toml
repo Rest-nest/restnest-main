@@ -16,6 +16,15 @@ ENVIRONMENT = "staging"
 ALLOWED_ORIGINS = "https://staging.restnest.ca"
 PUBLIC_ADMIN_ORIGIN = "https://staging.restnest.ca"
 MEDIA_PUBLIC_BASE_URL = "https://restnest-staging-api.restnest.workers.dev/media"
+# RN-S5's last half, step 1: the hostname of the cookieless media origin. Left EMPTY
+# on purpose until the DNS/custom-domain binding exists (plan §5 step 8, owner) — with
+# no value the host gate never fires and this deploy behaves byte-for-byte like the
+# last one. When it is set, a request whose *own* URL hostname matches answers only
+# GET|HEAD /media/*; every other path on that host is a 404 that cannot carry a
+# Set-Cookie, which is the point: media bugs then land on an origin with no credentials.
+# The comparison never uses X-Forwarded-Host/Host, which a direct caller can forge
+# (RN-S1's lesson). Flipping the base URL below to the same host is step 9.
+MEDIA_HOST = ""
 
 [[d1_databases]]
 binding = "DB"

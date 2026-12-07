@@ -82,7 +82,7 @@ export function LoginPage() {
         <div className="text-center mb-8">
           <div className="inline-flex items-center justify-center mb-6">
             <SmartImage
-              src="https://supabase.restnest.ca/storage/v1/object/public/stoarge/branding/logo.svg"
+              src="/assets/branding-logo.svg"
               alt="RestNest Logo"
               className="h-16 w-auto"
               width={160}

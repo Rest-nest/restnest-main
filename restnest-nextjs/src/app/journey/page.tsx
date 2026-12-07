@@ -7,8 +7,10 @@ export async function generateMetadata() {
     description:
       "Experience more with Journey, RestNest's official loyalty partner. Earn and redeem points at our properties and hundreds of unique destinations worldwide.",
     keywords: 'journey loyalty, RestNest journey, travel rewards, hotel points, luxury stays',
-    image:
-      'https://supabase.restnest.ca/storage/v1/object/public/stoarge/pages/journey-hero.jpg',
+    // Bundled with the app (public/assets/journey-hero.jpg) instead of a storage URL:
+    // an og:image is read by crawlers, so it should not depend on an origin this
+    // migration is retiring. seo.ts resolves the relative path against SITE_URL.
+    image: '/assets/journey-hero.jpg',
   })
 }
 

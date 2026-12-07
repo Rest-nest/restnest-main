@@ -44,6 +44,11 @@ interface Env {
   // that are not one are dropped by parseAllowedOrigins() rather than trusted.
   ALLOWED_ORIGINS?: string
   MEDIA_PUBLIC_BASE_URL?: string
+  // RN-S5's last half: the hostname of the cookieless media origin, bare (a pasted
+  // URL is normalised, but this is a host and not a base). Empty or absent means the
+  // media host gate is off and every request routes as before. Plain [vars], not a
+  // secret — it grants nothing, it *removes* routes.
+  MEDIA_HOST?: string
   SUPABASE_URL?: string
   SUPABASE_SERVICE_ROLE_KEY?: string
   HOSTAWAY_CLIENT_ID?: string

@@ -1,8 +1,10 @@
 import type { Metadata } from 'next'
+import { Fragment } from 'react'
 import './globals.css'
 import Script from 'next/script'
 import Header from '@/components/Header'
 import { checkoutMode, hostawayReviewOrigin } from '@/lib/checkout/config'
+import { MEDIA_PRECONNECT_HOSTS } from '@/lib/media-hosts'
 import Footer from '@/components/Footer'
 import ScrollToTop from '@/components/ScrollToTop'
 import GlobalEnhancements from '@/components/GlobalEnhancements'
@@ -119,6 +121,17 @@ export default function RootLayout({
         <link rel="dns-prefetch" href="https://restnest-staging-api.restnest.workers.dev" />
         <link rel="preconnect" href="https://images.unsplash.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://images.unsplash.com" />
+        {/*
+          Media host warm-up. Empty while NEXT_PUBLIC_MEDIA_HOST is unset — media is
+          then served from the API origin above — and self-registering the moment the
+          cookieless origin is configured. src/lib/media-hosts.js.
+        */}
+        {MEDIA_PRECONNECT_HOSTS.map((host) => (
+          <Fragment key={host}>
+            <link rel="preconnect" href={`https://${host}`} crossOrigin="anonymous" />
+            <link rel="dns-prefetch" href={`https://${host}`} />
+          </Fragment>
+        ))}
 
         {/* Google Fonts */}
         <link rel="preconnect" href="https://fonts.googleapis.com" />

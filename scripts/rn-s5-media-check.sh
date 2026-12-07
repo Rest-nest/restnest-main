@@ -34,13 +34,18 @@
 #   Real staging images are downloaded read-only so the inline case tests actual
 #   bytes instead of a synthetic file.
 set -uo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/../worker" || exit 1
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPTS_DIR/../worker" || exit 1
 
 PHASE="${1:-a}"
 PORT="${QA_PORT:-8795}"
 BASE="http://127.0.0.1:$PORT"
 ORIGIN='https://staging.restnest.ca'          # allowlisted in worker/wrangler.toml
-LIVE="${LIVE_API:-https://restnest-staging-api.restnest.workers.dev}"
+# The live origin is only read from here to download two real objects to upload, so it
+# must be the host the deployed catalog actually points at (scripts/media-config.sh) —
+# after step 9 that is the media domain, not the Worker hostname.
+. "$SCRIPTS_DIR/media-config.sh"
+LIVE="${LIVE_API:-$MEDIA_ORIGIN}"
 ADMIN=qa-rns5-admin@restnest.local
 PASS='Qa-local-only-1234!'
 WORK="${SIM_WORK:-/tmp/rn-s5-sim-$(date +%s)}"
@@ -270,6 +275,66 @@ else
   else
     printf '  [SKIP] media_objects absent from the copied state\n'
   fi
+
+  echo
+  echo "==> an admin read carries no legacy media host (plan §5 step 3)"
+  # §2 of the plan measured 2,250 media values in six D1 columns, 100% of them prefixed
+  # with `supabase.restnest.ca`, reaching the panel through `/admin/rows/*` and
+  # `/admin/accounting/invoices` — both of which returned plain `json()`, so the read-time
+  # rewrite never applied and the admin UI kept loading owner documents from the legacy
+  # origin. The rows are *seeded* here rather than read out of the snapshot, and the reason
+  # is worth writing down: measured 2026-12-07 with node:sqlite over
+  # `worker/.wrangler/state/v3/d1/miniflare-D1DatabaseObject/`, the file this sim binds
+  # (…3d995c45…, users=1 after seeding) is schema-only — 0 property_images, 0 blog_posts,
+  # 0 accounting_invoices — while the 2,250-row figure lives in the older …6bf359b3… file
+  # that no longer matches the binding id. So any assertion that leaned on snapshot media
+  # rows would pass or fail on which file wrangler happens to open, not on the code.
+  # Step 3 is a read-path change, so what is asserted is stored-legacy versus served-
+  # rewritten, on each surface, and each seed is echoed back from D1 first: an INSERT that
+  # silently failed would otherwise read as a step-3 regression. Pre-fix the served string
+  # equals the stored one, so the "no legacy host" lines are what fail there.
+  LEGACY=$(node --input-type=module -e 'import { LEGACY_MEDIA_PREFIX } from "./src/media-type.mjs"; process.stdout.write(LEGACY_MEDIA_PREFIX)')
+  SEED_KEY='properties/qa-rn5/legacy-cover.jpg'
+  SEED_URL="$LEGACY$SEED_KEY"
+  REWRITTEN="$MEDIA_BASE_URL/$SEED_KEY"
+  # D1 enforces foreign keys, so the image needs its parent property: measured the hard
+  # way, an image row with a dangling property_id is rejected by the INSERT and the sim
+  # then reports a clean read for a surface it never populated. The property is created
+  # with nothing but an id and a title, so no public listing predicate can pick it up.
+  d1 "DELETE FROM property_images WHERE id = 'qa-rn5-legacy-image';"
+  d1 "DELETE FROM properties WHERE id = 'qa-rn5-prop';"
+  d1 "INSERT INTO properties (id, created_at, updated_at, title) VALUES ('qa-rn5-prop','$NOW','$NOW','qa rn5 seed');"
+  d1 "INSERT INTO property_images (id, created_at, property_id, image_url) VALUES ('qa-rn5-legacy-image','$NOW','qa-rn5-prop','$SEED_URL');"
+  d1 "DELETE FROM blog_posts WHERE id = 'qa-rn5-legacy-post';"
+  d1 "INSERT INTO blog_posts (id, created_at, updated_at, title, slug, featured_image_url, status) VALUES ('qa-rn5-legacy-post','$NOW','$NOW','qa legacy cover','qa-rn5-legacy-post','$SEED_URL','Draft');"
+  d1 "DELETE FROM accounting_invoices WHERE id = 'qa-rn5-legacy-invoice';"
+  d1 "INSERT INTO accounting_invoices (id, created_at, updated_at, vendor, description, date, amount, type, status, file_url) VALUES ('qa-rn5-legacy-invoice','$NOW','$NOW','qa vendor','qa legacy file','$NOW','1.00','expense','unpaid','$SEED_URL');"
+  echo "  stored in D1 verbatim (the negative control), served as: $REWRITTEN"
+  check '    property_images.image_url stored' "$SEED_URL" \
+    "$(scalar "SELECT image_url FROM property_images WHERE id = 'qa-rn5-legacy-image'")"
+  check '    blog_posts.featured_image_url stored' "$SEED_URL" \
+    "$(scalar "SELECT featured_image_url FROM blog_posts WHERE id = 'qa-rn5-legacy-post'")"
+  check '    accounting_invoices.file_url stored' "$SEED_URL" \
+    "$(scalar "SELECT file_url FROM accounting_invoices WHERE id = 'qa-rn5-legacy-invoice'")"
+  for probe in 'property_images:/admin/rows/property_images' \
+               'blog_posts:/admin/rows/blog_posts' \
+               'accounting_invoices:/admin/accounting/invoices'; do
+    surface="${probe#*:}"
+    body=$(curl -s -m 30 -b "$JAR" -H "Origin: $ORIGIN" "$BASE$surface?limit=500")
+    # `"rows"` is the shape all three handlers return; an error answer (403
+    # table_not_allowed, 401) has none, so this separates "not allowed" from "allowed and
+    # clean". `accounting_invoices` is deliberately *not* in ADMIN_TABLES — the invoices
+    # surface is its own route, which is why the loop names it separately.
+    check "  $surface: answered a row list" 1 "$(printf '%s' "$body" | grep -q '"rows"' && echo 1 || echo 0)"
+    check "  $surface: no legacy host served" 0 "$(printf '%s' "$body" | grep -o 'supabase\.restnest\.ca' | wc -l | tr -d ' ')"
+    check "  $surface: seeded key on the media base" 1 "$(printf '%s' "$body" | grep -qF "$REWRITTEN" && echo 1 || echo 0)"
+  done
+  d1 "DELETE FROM property_images WHERE id = 'qa-rn5-legacy-image';"
+  d1 "DELETE FROM properties WHERE id = 'qa-rn5-prop';"
+  d1 "DELETE FROM blog_posts WHERE id = 'qa-rn5-legacy-post';"
+  d1 "DELETE FROM accounting_invoices WHERE id = 'qa-rn5-legacy-invoice';"
+  check '    the seed rows are gone' 0 \
+    "$(scalar "SELECT (SELECT count(*) FROM properties WHERE id='qa-rn5-prop') + (SELECT count(*) FROM property_images WHERE id='qa-rn5-legacy-image') + (SELECT count(*) FROM blog_posts WHERE id='qa-rn5-legacy-post') + (SELECT count(*) FROM accounting_invoices WHERE id='qa-rn5-legacy-invoice')")"
 fi
 
 echo

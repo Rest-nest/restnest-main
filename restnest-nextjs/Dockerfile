@@ -20,6 +20,9 @@ ARG NEXT_PUBLIC_GUEST_SUPPORT_ENABLED
 ARG NEXT_PUBLIC_GA_MEASUREMENT_ID
 ARG NEXT_PUBLIC_GOOGLE_MAP_API
 ARG NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
+# Cookieless media origin. Read at build time by src/lib/media-hosts.js, which turns it
+# into the image allowlist; empty means media is still same-origin with the API.
+ARG NEXT_PUBLIC_MEDIA_HOST
 
 ENV NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \

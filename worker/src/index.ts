@@ -1,5 +1,6 @@
 import { createD1Adapter } from './adapter'
-import { buildOverview, overviewQueries, resolveRange } from './analytics-overview.mjs'
+import type { D1Adapter } from './adapter'
+import { buildOverview, mediaInternalHosts, overviewQueries, resolveRange } from './analytics-overview.mjs'
 import {
   PROMPT_VERSION,
   articleRow,
@@ -63,7 +64,14 @@ import {
   publicPropertyColumnList,
   publicQueryError,
 } from './public-rows.mjs'
-import { mediaCorsHeaders, mediaResponseMeta, uploadMediaType } from './media-type.mjs'
+import {
+  DEFAULT_MEDIA_BASE,
+  mediaCorsHeaders,
+  mediaHostDecision,
+  mediaResponseMeta,
+  rewriteMediaUrls as rewriteMediaUrlsFrom,
+  uploadMediaType,
+} from './media-type.mjs'
 
 interface RouteContext {
   request: Request
@@ -110,17 +118,23 @@ function corsHeaders(request: Request, env: Env): HeadersInit {
 
 // Content still stores the original Supabase Storage URLs in D1. Responses are
 // rewritten to the R2-backed media route so no consumer (public site, admin SPA,
-// HTML embedded in CMS fields) keeps pointing at the old storage host.
-const LEGACY_MEDIA_PREFIX = 'https://supabase.restnest.ca/storage/v1/object/public/stoarge/'
-const DEFAULT_MEDIA_BASE = 'https://restnest-staging-api.restnest.workers.dev/media'
-
+// HTML embedded in CMS fields) keeps pointing at the old storage host. Which prefixes
+// that covers, and why the order matters, is in `mediaPrefixPairs` (media-type.mjs).
 function mediaBase(env?: Env): string {
   return (env?.MEDIA_PUBLIC_BASE_URL || DEFAULT_MEDIA_BASE).replace(/\/$/, '')
 }
 
+/** The two variables the rewrite needs, from a deployment's env. */
+function mediaRewriteOptions(env?: Env) {
+  return { publicBase: mediaBase(env), mediaHost: env?.MEDIA_HOST }
+}
+
+// RN-S5's last half, step 2: the prefix list and its ordering now live in
+// media-type.mjs so `scripts/media-host.test.mjs` can run the rollback case instead of
+// reading this file for it. `rewriteMediaUrls` is the same function, with the env
+// unpacking left here because `mediaBase` is this file's.
 function rewriteMediaUrls(payload: string, env?: Env): string {
-  if (!payload.includes(LEGACY_MEDIA_PREFIX)) return payload
-  return payload.split(LEGACY_MEDIA_PREFIX).join(`${mediaBase(env)}/`)
+  return rewriteMediaUrlsFrom(payload, mediaRewriteOptions(env))
 }
 
 function json(data: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -130,8 +144,9 @@ function json(data: unknown, status = 200, headers: HeadersInit = {}): Response 
   })
 }
 
-// Same as json() but points any stored Supabase Storage URL at the R2 media
-// route. Used by handlers whose payload contains CMS content or image URLs.
+// Same as json() but points any stored media URL at the R2 media route — see
+// `mediaPrefixPairs` for which hosts that now covers. Used by handlers whose payload
+// contains CMS content or image URLs.
 function jsonMedia(context: RouteContext, data: unknown, status = 200, headers: HeadersInit = {}): Response {
   return new Response(rewriteMediaUrls(JSON.stringify(data), context.env), {
     status,
@@ -584,7 +599,11 @@ async function handleAdminProperties(context: RouteContext): Promise<Response> {
     )
     const normalized = await withPropertyRelations(context, rows, include)
     const total = await context.db.first<{ count: number }>('SELECT COUNT(*) AS count FROM properties')
-    return json({ table: 'properties', rows: normalized, total: total?.count ?? 0, limit, offset }, 200, headers)
+    // RN-S5's last half, step 3: this route used to return `json()`, which is the
+    // single reason the admin panel still loads owner documents and property photos
+    // from the legacy host today — 9 response paths were rewritten, the admin reads
+    // were not, and `supabase.restnest.ca` still answers so nothing looked broken.
+    return jsonMedia(context, { table: 'properties', rows: normalized, total: total?.count ?? 0, limit, offset }, 200, headers)
   } catch (error) {
     return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
@@ -733,11 +752,24 @@ async function handleMediaList(context: RouteContext): Promise<Response> {
   const limit = boundedInt(context.url.searchParams.get('limit'), 20, 1, 100)
   const offset = boundedInt(context.url.searchParams.get('offset'), 0, 0, 1_000_000)
   const rows = await context.db.all<Record<string, unknown>>('SELECT * FROM media_objects ORDER BY created_at DESC LIMIT ? OFFSET ?', [limit, offset])
-  return json({ rows, limit, offset }, 200, headers)
+  // `media_objects.public_url` is the one column this Worker *writes* as an absolute
+  // URL (`handleMediaUpload`, `handleStorageMigrate`), so it is the row set most likely
+  // to outlive a host change if the read path does not rewrite it.
+  return jsonMedia(context, { rows, limit, offset }, 200, headers)
 }
 
 function mediaBucket(env: Env): R2Bucket | undefined {
   return env.restnest_staging_media ?? env.MEDIA
+}
+
+// Handed to a media read on the cookieless host. It exists so that path *cannot*
+// reach D1 by accident: a future edit that adds a query to `handleMediaObject` fails
+// loudly here instead of quietly making image serving depend on the database.
+const mediaOnlyAdapter: D1Adapter = {
+  async all() { throw new Error('d1_unavailable_on_media_host') },
+  async first() { throw new Error('d1_unavailable_on_media_host') },
+  async run() { throw new Error('d1_unavailable_on_media_host') },
+  async batch() { throw new Error('d1_unavailable_on_media_host') },
 }
 
 async function handleMediaObject(context: RouteContext, rawKey: string): Promise<Response> {
@@ -1061,7 +1093,10 @@ async function listInvoices(context: RouteContext): Promise<Response> {
     `SELECT COUNT(*) AS count FROM accounting_invoices ${where}`,
     params,
   )
-  return json({ rows, total: total?.count ?? 0, limit, offset }, 200, headers)
+  // `file_url` is what `InvoicesTab.tsx:177` fetches to copy an invoice into Google
+  // Drive, so this response decides the host that scripted read lands on — the one
+  // media consumer that is genuinely CORS-gated.
+  return jsonMedia(context, { rows, total: total?.count ?? 0, limit, offset }, 200, headers)
 }
 
 async function createInvoice(context: RouteContext): Promise<Response> {
@@ -1244,8 +1279,10 @@ async function handleAdminRows(context: RouteContext, table: string): Promise<Re
     )
     const total = await context.db.first<{ count: number }>(`SELECT COUNT(*) AS count FROM "${table}"`)
     // List columns arrive as JSON text from D1; the SPA expects the same shape
-    // the public API gives it.
-    return json({ table, rows: parseJsonRows(table, rows), total: total?.count ?? 0, limit, offset }, 200, headers)
+    // the public API gives it. `jsonMedia` rather than `json` because this one route
+    // is how the media managers see `property_images.image_url`,
+    // `accounting_invoices.file_url` and `blog_posts.featured_image_url` (step 3).
+    return jsonMedia(context, { table, rows: parseJsonRows(table, rows), total: total?.count ?? 0, limit, offset }, 200, headers)
   } catch (error) {
     return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
@@ -1283,7 +1320,11 @@ async function handleAdminCreateRow(context: RouteContext, table: string): Promi
     const row = byName.has('id')
       ? await context.db.first<Record<string, unknown>>(`SELECT * FROM "${table}" WHERE id = ?`, [id])
       : null
-    return json({ ok: true, id, row: parseJsonColumns(table, row) }, 201, headers)
+    // The echo goes through the media rewrite like the list read, so the SPA never
+    // holds a legacy URL after a save. Consequence worth naming: a subsequent save of
+    // that row persists the rewritten absolute URL rather than the legacy prefix, which
+    // is exactly what `mediaPrefixPairs` is now able to map back.
+    return jsonMedia(context, { ok: true, id, row: parseJsonColumns(table, row) }, 201, headers)
   } catch (error) {
     return json({ error: 'write_failed', message: error instanceof Error ? error.message : String(error) }, 400, headers)
   }
@@ -1315,7 +1356,7 @@ async function handleAdminUpdateRow(context: RouteContext, table: string, id: st
       [...names.map((name) => updates[name]), id],
     )
     const row = await context.db.first<Record<string, unknown>>(`SELECT * FROM "${table}" WHERE id = ?`, [id])
-    return json({ ok: true, id, row: parseJsonColumns(table, row) }, 200, headers)
+    return jsonMedia(context, { ok: true, id, row: parseJsonColumns(table, row) }, 200, headers)
   } catch (error) {
     return json({ error: 'write_failed', message: error instanceof Error ? error.message : String(error) }, 400, headers)
   }
@@ -1444,6 +1485,8 @@ async function handleAdminAnalyticsOverview(context: RouteContext): Promise<Resp
     eventNames,
     visitors: visitorRow,
     sourceLimit,
+    // RN-S5 step 6: the media origin is our own bytes, not a traffic source.
+    internalHosts: mediaInternalHosts(context.env),
     errors,
     generatedAt: nowIso(),
   }), 200, headers)
@@ -2568,7 +2611,10 @@ async function handleChanges(context: RouteContext): Promise<Response> {
       errors[table] = error instanceof Error ? error.message : String(error)
     }
   }
-  return json({ now: nowIso(), since, tables, changes, counts, errors }, 200, headers)
+  // Changed rows arrive verbatim, so a `property_images` update would otherwise hand the
+  // SPA a legacy URL through the realtime path even after the list routes were moved
+  // behind `jsonMedia` (step 3). Three `includes()` scans over the payload is the cost.
+  return jsonMedia(context, { now: nowIso(), since, tables, changes, counts, errors }, 200, headers)
 }
 
 async function sha256Buffer(buffer: ArrayBuffer): Promise<string> {
@@ -3177,12 +3223,58 @@ async function handleAnalyticsConsent(context: RouteContext): Promise<Response> 
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url)
+
+    // RN-S5's last half: on the cookieless media host this Worker answers exactly two
+    // methods on exactly one path, so no response from that hostname can carry a
+    // Set-Cookie whatever the router grows later. Unset `MEDIA_HOST` returns
+    // 'not-media-host' for every request, which is today's behaviour byte for byte —
+    // that is what lets this ship before the DNS record exists.
+    const hostDecision = mediaHostDecision({
+      hostname: url.hostname,
+      mediaHost: env.MEDIA_HOST,
+      method: request.method,
+      pathname: url.pathname,
+    })
+    if (hostDecision === 'refuse') {
+      // 404 rather than 403: on a host with no routes, confirming that a route exists
+      // but is closed is information the host has no reason to give.
+      return json({ error: 'not_found' }, 404, { 'Cache-Control': 'no-store', Vary: 'Origin' })
+    }
+
+    // See mediaHostDecision: the preflight is answered from the media allowlist only, so
+    // this origin never sends Access-Control-Allow-Credentials the API host's
+    // corsHeaders() would.
+    if (hostDecision === 'media-preflight') {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          ...mediaCorsHeaders({
+            origin: request.headers.get('Origin') ?? undefined,
+            allowedOrigins: allowedOrigins(env),
+          }),
+          'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+          'Access-Control-Max-Age': '600',
+        },
+      })
+    }
+
     const headers = corsHeaders(request, env)
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers })
+
+    // A media byte has no use for the database, and depending on it would import
+    // RN-S10's failure class into the gallery: on 2026-12-03 a D1 write-quota day made
+    // login return 500, and the media host exists precisely to keep the byte path
+    // boring. `handleMediaObject` reads `env` and `request` only, so the adapter it is
+    // handed here is one that refuses rather than one that pretends.
+    if (hostDecision === 'media-read') {
+      const context: RouteContext = { request, env, url, db: mediaOnlyAdapter }
+      return await handleMediaObject(context, url.pathname.slice('/media/'.length))
+    }
+
     if (!env.DB) return json({ error: 'd1_binding_missing' }, 503, headers)
 
     const db = createD1Adapter(env.DB)
-    const url = new URL(request.url)
     const context: RouteContext = { request, env, url, db }
 
     // RN-S1: a mutating request that arrives with an admin session cookie must
