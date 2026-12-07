@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-07 — RN-S5 is live on staging, and the bucket measured itself before and after
+
+The operator ran `bash scripts/deploy-worker.sh`. Published: **Worker version
+`c84e79c8-933f-4c34-93c7-c48232faf4dd`**, 210.20 KiB, and the verification section that had failed that
+morning on the old bundle now reads `[ok] 12 object(s): 12 inline images all carry the sandbox CSP, 0
+neutralised to attachment, 0 script-capable types` — with `all probes passed` for the whole suite, which is
+also the first time the CSRF gate, the column allowlist and the draft filter have been re-asserted *after* a
+publish rather than only in the run that shipped them.
+
+Verified beyond the transcript, because a log a person pasted is not an independent check: one live gallery
+object answers `image/jpeg` + `content-security-policy: default-src 'none'; sandbox` + `nosniff` +
+`immutable` + ETag, and a conditional GET returns `304`. Then the census got the one column it was missing —
+it measured type, disposition and status but not the CSP, i.e. it could not have distinguished the two
+bundles — and re-ran over the whole referenced bucket: **1,649 of 1,649 objects `200`, type mix identical to
+before (jpeg 928 / webp 566 / png 155), 1,649 carrying the sandbox CSP, 0 inline objects without it, 0
+script-capable types.** Same population, new header. That is the before/after the finding needed, and the
+missing column in the "before" run is the lesson: an instrument built to measure the vulnerability kept
+measuring only its consequence.
+
+**Two probes added, both cheap, both honest about their limits.** `POST /admin/media` anonymously now has to
+answer `401` rather than `404` — the marker that the route shipped and the session gate runs before the
+bucket is touched. It is not the `415` refusal: that needs a session, and this box neither holds nor reads
+one, so the write half stays sim-proved (`scripts/rn-s5-media-check.sh` phase b refuses `evil.html` and
+`logo.svg` with `unsafe_type`). Saying which half is proved where matters more than a green line.
+
+**What this deploy did not close, in one header dump:** `/media/*` is still unauthenticated and still sends
+`access-control-allow-origin: *`, so an owner document at a known key is public. The remaining half is now
+smaller than it sounded, though: `mediaBase()` (`worker/src/index.ts:100-104`) already builds absolute media
+URLs from `MEDIA_PUBLIC_BASE_URL`, and `rewriteMediaUrls()` rewrites the legacy Supabase prefix at read time
+— so a cookieless origin is a variable plus the same read-time rewrite for existing rows, not a copy of
+2,115 objects. DNS and a certificate are still owner actions.
+
 ## 2026-12-07 — RN-S5: the deploy script now checks the media rule on the machine that serves it
 
 Yesterday's RN-S5 work was verified everywhere except where it counts. `scripts/deploy-worker.sh` is the gate

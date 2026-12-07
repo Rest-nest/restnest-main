@@ -310,6 +310,12 @@ fi
 # It is the same trap as /health above, and it is also why rows store absolute
 # Worker-origin media URLs instead of root-relative ones.
 echo "==> media is typed by the Worker, not by the file (RN-S5) @ $WORKER_ORIGIN"
+# The write half needs a session, so only its reachability is assertable from here: 401
+# rather than 404 is the marker that POST /admin/media shipped and the gate runs before
+# the bucket is touched (measured live 2026-12-07: 401 application/json, no Origin and no
+# cookie). The 415 refusal itself is proved on the sim by scripts/rn-s5-media-check.sh.
+probe 'media upload needs a session' 401 \
+  -X POST -F 'file=@/dev/null;type=text/html;filename=evil.html' "$BASE/admin/media"
 # MEDIA_PROBE_PATHS lets a rehearsal name the objects a bucket actually holds. It exists
 # because the local sim D1 has no published property rows — API discovery returns nothing
 # there — while scripts/rn-s5-media-check.sh leaves behind exactly the five objects that

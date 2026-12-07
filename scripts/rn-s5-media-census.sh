@@ -3,8 +3,10 @@
 #
 # Read-only over the public HTTP surface. No credentials, no writes, no D1 access
 # (this box has no stored wrangler login, so --remote queries are not available).
-# The point is measurement rather than inference: the served Content-Type *is* the
-# stored R2 metadata, because the pre-fix handler reflects it verbatim.
+# The point is measurement rather than inference: before the fix the served Content-Type
+# *was* the stored R2 metadata, reflected verbatim; after it, `mediaResponseMeta()`
+# decides, and the sandbox CSP it sends is the column that distinguishes the two bundles.
+# Run it twice — `before` and `after` a deploy — and diff the summaries.
 #
 # usage: ./rn-s5-media-census.sh <label>      # writes /root/scratch/rn-s5/census-<label>.{tsv,summary}
 set -uo pipefail
@@ -38,12 +40,13 @@ echo "media URLs referenced by the public API: $TOTAL"
 
 probe() {
   local url="$1"
-  local head code ctype cdisp
+  local head code ctype cdisp csp
   head=$(curl -sS -o /dev/null -D - --max-time 30 -I "$url" 2>/dev/null)
   code=$(printf '%s' "$head" | awk 'NR==1{print $2}')
   ctype=$(printf '%s' "$head" | tr -d '\r' | awk 'tolower($1)=="content-type:"{print tolower($2)}')
   cdisp=$(printf '%s' "$head" | tr -d '\r' | awk 'tolower($1)=="content-disposition:"{found=1} END{print (found?"yes":"no")}')
-  printf '%s\t%s\t%s\t%s\t%s\n' "${code:-ERR}" "${ctype:-none}" "${cdisp:-no}" "${url##*.}" "$url"
+  csp=$(printf '%s' "$head" | tr -d '\r' | awk 'tolower($1)=="content-security-policy:"{found=1} END{print (found?"yes":"no")}')
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${code:-ERR}" "${ctype:-none}" "${cdisp:-no}" "${csp:-no}" "${url##*.}" "$url"
 }
 export -f probe
 
@@ -61,14 +64,24 @@ head -n "${SAMPLE:-100000}" "$URLS" | xargs -P 8 -I{} bash -c 'probe "$@"' _ {} 
   echo "-- Content-Disposition present --"
   cut -f3 "$OUT" | sort | uniq -c
   echo
+  echo "-- Content-Security-Policy present (the post-fix marker) --"
+  cut -f4 "$OUT" | sort | uniq -c
+  echo
   echo "-- extension x Content-Type --"
-  awk -F'\t' '{print $4"\t"$2}' "$OUT" | sort | uniq -c | sort -rn
+  awk -F'\t' '{print $5"\t"$2}' "$OUT" | sort | uniq -c | sort -rn
   echo
   echo "-- HTTP status --"
   cut -f1 "$OUT" | sort | uniq -c
   echo
   echo "-- script-capable types served inline (the RN-S5 exposure) --"
-  awk -F'\t' '$2 ~ /html|svg|javascript|ecmascript|xhtml/ {print $2"\t"$5}' "$OUT" | sort | head -20 | sed 's/^/   /'
+  awk -F'\t' '$2 ~ /html|svg|javascript|ecmascript|xhtml/ {print $2"\t"$6}' "$OUT" | sort | head -20 | sed 's/^/   /'
   N=$(awk -F'\t' '$2 ~ /html|svg|javascript|ecmascript|xhtml/' "$OUT" | wc -l)
   echo "   count: $N"
+  echo
+  # The inverse check is the one that notices a revert: an image served without the
+  # sandbox CSP is the pre-fix bundle answering, and 0 PDFs means 0 legitimate absences.
+  echo "-- inline media types served WITHOUT the sandbox CSP --"
+  M=$(awk -F'\t' '$2 ~ /^image\/|^(video\/mp4|video\/webm)$/ && $4=="no"' "$OUT" | wc -l)
+  echo "   count: $M"
+  awk -F'\t' '$2 ~ /^image\/|^(video\/mp4|video\/webm)$/ && $4=="no" {print $2}' "$OUT" | sort | uniq -c | sort -rn | sed 's/^/   /'
 } | tee "$SUM"
