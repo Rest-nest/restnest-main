@@ -13,11 +13,13 @@
 # somewhere else without editing this file.
 #
 #   MEDIA_BASE_URL   the absolute prefix a stored media URL is rewritten to, no trailing
-#                    slash — the base the Worker puts in responses today
-#   MEDIA_ORIGIN     its scheme://host — the origin that serves /health, every non-media
-#                    route, and must keep serving /media/* through the transition window
-#   MEDIA_HOSTNAME   the bare cookieless media hostname, '' until step 8 binds the domain
-#                    and step 9 flips the base onto it
+#                    slash — since step 9b that is the cookieless media origin, not the
+#                    Worker's dev hostname
+#   MEDIA_ORIGIN     the Worker's own origin: serves /health, every non-media route, and
+#                    /media/* straight from R2. Deliberately NOT derived from
+#                    MEDIA_BASE_URL any more — the two are different hosts now
+#   MEDIA_HOSTNAME   the bare cookieless media hostname, bound on 2026-12-08 (plan §12);
+#                    '' would mean the host gate is inert
 #
 # usage:
 #   SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -44,8 +46,20 @@ _mc_toml_var() { # <name> -> value of `NAME = "value"` in worker/wrangler.toml, 
 MEDIA_BASE_URL="${MEDIA_BASE_URL:-$(_mc_toml_var MEDIA_PUBLIC_BASE_URL)}"
 [[ -n "$MEDIA_BASE_URL" ]] || MEDIA_BASE_URL='https://restnest-staging-api.restnest.workers.dev/media'
 MEDIA_BASE_URL="${MEDIA_BASE_URL%/}"
-MEDIA_ORIGIN="${MEDIA_ORIGIN:-$(printf '%s' "$MEDIA_BASE_URL" | awk -F/ 'NF > 2 { printf "%s//%s", $1, $3 }')}"
-[[ -n "$MEDIA_ORIGIN" ]] || MEDIA_ORIGIN='https://restnest-staging-api.restnest.workers.dev'
+
+# The Worker's OWN origin, and since step 9b it can no longer be derived from
+# MEDIA_BASE_URL: that var is now the cookieless media host, while three consumers read
+# MEDIA_ORIGIN as "the origin that still carries everything" — the census's catalog, the
+# media check's LIVE_API, and the gate's live API side. Pointing them at the media base
+# would send two of them at a host whose /health is a 404, and the third at a host where
+# its own media assertion would pass vacuously: https://staging.restnest.ca has no
+# `location /media`, so nginx answers every media path there with the SPA's index.html at
+# 200 text/html instead of the bytes (KNOWN_ISSUES, RN-S5). Derived from the tracked toml's
+# `name` plus the account's workers.dev subdomain, so it follows a Worker rename instead of
+# pinning a host; RN_WORKERS_DEV_SUBDOMAIN overrides the latter.
+_MC_WORKER_NAME="$(_mc_toml_var name)"
+MEDIA_ORIGIN="${MEDIA_ORIGIN:-https://${_MC_WORKER_NAME:-restnest-staging-api}.${RN_WORKERS_DEV_SUBDOMAIN:-restnest}.workers.dev}"
+MEDIA_ORIGIN="${MEDIA_ORIGIN%/}"
 
 # Deliberately narrower than "whatever the file says", in the same direction as
 # `normalizeMediaHost()` in worker/src/media-type.mjs: a comma list, a wildcard, a space

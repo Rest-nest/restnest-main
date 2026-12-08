@@ -15,7 +15,22 @@ ENVIRONMENT = "staging"
 # worker/.dev.vars for `wrangler dev`; see worker/README.md.
 ALLOWED_ORIGINS = "https://staging.restnest.ca"
 PUBLIC_ADMIN_ORIGIN = "https://staging.restnest.ca"
-MEDIA_PUBLIC_BASE_URL = "https://restnest-staging-api.restnest.workers.dev/media"
+# RN-S5 step 9b: the absolute prefix stored media URLs are rewritten to. It moves onto the
+# cookieless host bound in step 8, which is what makes the media origin the one browsers
+# actually fetch from instead of the Worker's dev hostname.
+#
+# The rewrite is an ordered list, not a one-way door (mediaPrefixPairs, media-type.mjs):
+# the legacy Supabase prefix, DEFAULT_MEDIA_BASE (this value's predecessor,
+# https://restnest-staging-api.restnest.workers.dev/media) and https://$MEDIA_HOST/media/
+# all map onto whatever is configured here, and a pair whose ends are equal is skipped —
+# so URLs already on the media host are left alone and rolling back is setting this var to
+# the old value and redeploying, with no data migration.
+#
+# workers.dev keeps serving /media/* regardless, which is what makes the window between
+# this deploy and any URL cached or bookmarked from the old base survivable. It is also why
+# scripts/media-config.sh derives its API origin from the Worker's own name rather than
+# from this var: this var is now the media host, and the tools need both origins at once.
+MEDIA_PUBLIC_BASE_URL = "https://media-staging.restnest.ca/media"
 # RN-S5's last half, step 1: the hostname of the cookieless media origin. Step 8 bound it
 # on 2026-12-08, so the gate is no longer inert: a request whose *own* URL hostname matches
 # answers only GET|HEAD /media/*, and every other path on that host is a 404 built before
