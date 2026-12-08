@@ -172,7 +172,7 @@ export function PortalHomes({ preview }: { preview: boolean }) {
     }
     setAreas(previous => [...previous, area]); return area;
   }
-  return <section ref={collectionTop} className="scroll-mt-6 space-y-6">
+  return <section ref={collectionTop} className="scroll-mt-6 flex flex-col gap-6">
     {loading ? <p role="status">Loading homes…</p> : null}
     {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
     {hostawayError ? <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{hostawayError}</p> : null}

@@ -34,8 +34,17 @@ export async function POST(request: NextRequest) {
     if (!verified) return NextResponse.json({ error: 'Invalid or expired code.' }, { status: 400, headers: noStoreHeaders() })
 
     // A booking may have been cancelled or reassigned after the code was sent.
+    const db = guestPortalStore()
     const reservation = await getVerifiedReservation(verified.verified_reservation_id, verified.verified_email)
-    if (!reservation) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
+    if (!reservation) {
+      const { data: account, error: accountError } = await db.from('guest_accounts').select('id').eq('email', verified.verified_email).maybeSingle()
+      if (accountError) throw accountError
+      if (!account) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
+      const { data: link, error: linkError } = await db.from('guest_account_bookings').select('reservation_id').eq('account_id', account.id)
+        .eq('reservation_id', verified.verified_reservation_id).maybeSingle()
+      if (linkError) throw linkError
+      if (!link) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
+    }
 
     // The reservation number is required only to establish ownership the first time.
     // After email verification, attach every booking owned by that Hostaway email so
@@ -50,12 +59,12 @@ export async function POST(request: NextRequest) {
           booking_id: String(booking.id),
         })
         if (accountError) throw accountError
-        if (String(booking.id) === String(reservation.id)) linkedVerifiedBooking = true
+        if (String(booking.id) === String(reservation?.id)) linkedVerifiedBooking = true
       }
       if (!history.nextCursor) break
       cursor = history.nextCursor
     }
-    if (!linkedVerifiedBooking) {
+    if (reservation && !linkedVerifiedBooking) {
       const { error: accountError } = await guestPortalStore().rpc('link_verified_guest_booking', {
         guest_email: verified.verified_email,
         booking_id: String(reservation.id),

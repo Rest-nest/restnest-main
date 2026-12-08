@@ -49,6 +49,10 @@ export function directCardCheckoutOrigin(env: Record<string, string | undefined>
   return hostawayCardSetupOrigin(env)
 }
 
+export function inquiryCardCheckoutOrigin(env: Record<string, string | undefined> = process.env) {
+  return env.HOSTAWAY_INQUIRY_CARD_ENABLED === 'true' ? hostawayCardSetupOrigin(env) : null
+}
+
 export function hostawayEtransferSettings(env: Record<string, string | undefined> = process.env) {
   const origin = hostawayReviewOrigin(env) && hostawayCheckoutOrigin(env)
   const email = env.HOSTAWAY_ETRANSFER_EMAIL?.trim()

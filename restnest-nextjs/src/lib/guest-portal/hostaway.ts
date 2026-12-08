@@ -1,8 +1,9 @@
 import 'server-only'
 import { reservationUtcHourToLocal, stayAccessExpiresAt } from './access-window'
-import { bookingMatchesIdentity, bookingMatchesLocalTestInquiry } from './booking-identity'
+import { bookingMatchesDirectInquiry, bookingMatchesIdentity, bookingMatchesLocalTestInquiry } from './booking-identity'
 import { guestAccessPolicy } from './policy'
 import { guestGuideStore } from './store'
+import { invitedInquiryIds } from './inquiry-invitations'
 
 export interface GuestReservation {
   id: number | string
@@ -252,6 +253,18 @@ const matches = (booking: GuestReservation, email: string, number: string) =>
     inquiryId: process.env.GUEST_PORTAL_LOCAL_TEST_INQUIRY_ID,
   })
 
+async function isInvitedInquiry(booking: GuestReservation, email: string, number: string) {
+  return String(booking.id) === number && bookingMatchesDirectInquiry(booking, email)
+    && (await invitedInquiryIds(email, [booking.id])).has(number)
+}
+
+export async function getDirectInquiryForInvite(id: string) {
+  const booking = await hostawayGet<GuestReservation>(`reservations/${encodeURIComponent(id)}`)
+  const email = booking.guestEmail?.trim().toLowerCase() ?? ''
+  return String(booking.id) === id && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    && bookingMatchesDirectInquiry(booking, email) ? { booking, email } : null
+}
+
 export async function reservationCheckoutAt(reservation: GuestReservation, listingTiming?: Pick<HostawayListingGuide, 'checkOutTime'>): Promise<Date | null> {
   if (reservation.isDatesUnspecified === 1 || !reservation.departureDate) return null
   let checkOutHour = reservationUtcHourToLocal(reservation.departureDate, reservation.checkOutTime)
@@ -303,7 +316,8 @@ export async function findGuestReservation(email: string, number?: string): Prom
   if (/^\d{1,12}$/.test(number)) {
     try {
       const reservation = await hostawayGet<GuestReservation>(`reservations/${number}`)
-      if (matches(reservation, email, number) || (HISTORY_STATUSES.has(reservation.status ?? '') && reservation.guestEmail?.trim().toLowerCase() === email.trim().toLowerCase() && String(reservation.id) === number)) return reservation
+      if (matches(reservation, email, number) || (HISTORY_STATUSES.has(reservation.status ?? '') && reservation.guestEmail?.trim().toLowerCase() === email.trim().toLowerCase() && String(reservation.id) === number)
+        || await isInvitedInquiry(reservation, email, number)) return reservation
     } catch (error) {
       if (!(error instanceof Error) || !/\((403|404)\)/.test(error.message)) throw error
     }
@@ -333,14 +347,19 @@ export async function getVerifiedReservation(id: string, email: string, includeP
   if (includeResources) params.set('includeResources', '1')
   const queryString = params.toString()
   const query = queryString ? `?${queryString}` : ''
-  const reservation = await hostawayGet<GuestReservation>(`reservations/${encodeURIComponent(id)}${query}`)
+  const reservation = await hostawayGet<GuestReservation>(`reservations/${encodeURIComponent(id)}${query}`).catch(error => {
+    if (error instanceof Error && /\((403|404)\)/.test(error.message)) return null
+    throw error
+  })
+  if (!reservation) return null
   const owned = reservation.guestEmail?.trim().toLowerCase() === email.trim().toLowerCase()
-  return owned && (HISTORY_STATUSES.has(reservation.status ?? '') || matches(reservation, email, id)) ? reservation : null
+  return owned && (HISTORY_STATUSES.has(reservation.status ?? '') || matches(reservation, email, id)
+    || await isInvitedInquiry(reservation, email, id)) ? reservation : null
 }
 
 export async function getAuthorizedReservation(id: string, email: string, includePayments = false): Promise<GuestReservation | null> {
   const reservation = await getVerifiedReservation(id, email, includePayments)
-  if (!reservation || reservation.status === 'cancelled') return null
+  if (!reservation || reservation.status === 'cancelled' || reservation.status === 'inquiry') return null
   const expiry = await reservationAccessExpiresAt(reservation)
   return expiry && Date.now() < expiry.getTime() ? { ...reservation, accessExpiresAt: expiry.toISOString() } : null
 }
@@ -356,9 +375,11 @@ export async function getGuestBookingHistory(email: string, afterId?: string): P
       return [] as GuestReservation[]
     }),
   ])
+  const invited = await invitedInquiryIds(email, reservations.filter(reservation => bookingMatchesDirectInquiry(reservation, email)).map(reservation => reservation.id))
   return {
     bookings: [...staged, ...reservations.filter((reservation) =>
-      (HISTORY_STATUSES.has(reservation.status ?? '') || matches(reservation, email, String(reservation.id))) && reservation.guestEmail?.trim().toLowerCase() === email,
+      (HISTORY_STATUSES.has(reservation.status ?? '') || matches(reservation, email, String(reservation.id))
+        || invited.has(String(reservation.id))) && reservation.guestEmail?.trim().toLowerCase() === email,
     )],
     nextCursor: reservations.length === 50 ? String(reservations[reservations.length - 1].id) : null,
   }

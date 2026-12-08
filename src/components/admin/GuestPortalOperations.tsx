@@ -8,6 +8,7 @@ import styles from './GuestPortalOperations.module.css';
 import { GuestPortalSettings } from './GuestPortalSettings';
 import { PortalHomes } from './PortalHomes';
 import { PortalBookingDialog, type PortalBookingRow } from './PortalBookingDialog';
+import { InquiryInviteDialog } from './InquiryInviteDialog';
 import { PortalGuestDialog, type PortalGuestProfile } from './PortalGuestDialog';
 import { PortalRewards } from './PortalRewards';
 import type { Booking } from '../../lib/supabase';
@@ -161,6 +162,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   const [requestPage, setRequestPage] = useState(1);
   const [requestPageSize, setRequestPageSize] = useState(10);
   const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null);
+  const [inquiryInvite, setInquiryInvite] = useState<{ id: number; guest: string } | null>(null);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [requests, setRequests] = useState<StaffRequest[]>([]);
   const [areas, setAreas] = useState<{ id: string; name: string }[]>([]);
@@ -361,7 +363,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     } catch { setError('The response could not be saved.'); } finally { setBusy(false); }
   }
 
-  return <div className={`${styles.workspace} space-y-6`}>
+  return <div className={`${styles.workspace} flex flex-col gap-6`}>
     <header className={styles.sectionHeader}><div><h1>{section === 'Guests' ? 'Stay guests' : section === 'Homes' ? 'Homes & house guides' : section}</h1><p>{sectionDescriptions[section]}</p></div></header>
     {error || (!demo && bookingsError) ? <p role="alert" className="text-sm text-red-700">{error || bookingsError}</p> : null}
     {notice ? <p role="status" className="border-l-2 border-[#667085] bg-gray-50 p-3 text-sm">{notice}</p> : null}
@@ -438,8 +440,12 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
                   >
                     {resolvingTransferId === row.id ? 'Confirming…' : 'Confirm e-transfer'}
                   </button> : statusOf(row) === 'inquiry' && row.hostawayId ? (
-                    <a href={`https://dashboard.hostaway.com/reservations/${row.hostawayId}`}
-                      target="_blank" rel="noopener noreferrer" className={secondary}>Open inquiry in Hostaway</a>
+                    <div className="flex flex-wrap gap-2">
+                      {!demo ? <button type="button" className={secondary}
+                        onClick={() => setInquiryInvite({ id: row.hostawayId!, guest: row.guest })}>Guest invitation</button> : null}
+                      <a href={`https://dashboard.hostaway.com/reservations/${row.hostawayId}`}
+                        target="_blank" rel="noopener noreferrer" className={secondary}>Open in Hostaway</a>
+                    </div>
                   ) : transferId ? <a href={`https://dashboard.hostaway.com/reservations/${transferId}`}
                     target="_blank" rel="noopener noreferrer" className={secondary}>Manage in Hostaway</a> : null}
                 </td> : null}
@@ -511,6 +517,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
       </div> : null}
     </section> : null}
     {section === 'Settings' ? <GuestPortalSettings preview={demo} /> : null}
+    {inquiryInvite ? <InquiryInviteDialog reservationId={inquiryInvite.id} guest={inquiryInvite.guest} onClose={() => setInquiryInvite(null)} /> : null}
     {selectedGuest ? <PortalGuestDialog key={selectedGuest.id} guest={selectedGuest} onClose={() => setSelectedGuestId(null)} onOpenBooking={booking => { setSelectedGuestId(null); setSelectedBooking(booking); }} onOpenRewards={() => { setSelectedGuestId(null); onSectionChange('Rewards'); }} /> : null}
     {selectedBooking ? <PortalBookingDialog
       key={selectedBooking.id}

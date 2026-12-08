@@ -8,6 +8,7 @@ import GuestSkeleton from './GuestSkeleton'
 import { demoBookings } from '@/lib/guest-portal/catalog'
 import GuestAccountMenu from './GuestAccountMenu'
 import GuestStayPaymentSummary from './GuestStayPaymentSummary'
+import GuestInquiryOffer from './GuestInquiryOffer'
 import type { GuestGuideData } from './GuestGuideExperience'
 
 const GuestRewards = dynamic(() => import('./GuestRewards'), { loading: () => <GuestSkeleton label="Loading your rewards" /> })
@@ -17,11 +18,13 @@ const GuestGuideExperience = dynamic(() => import('./GuestGuideExperience'), { l
 
 interface Stay {
   number: string
+  confirmationCode?: string | null
   guestName: string
   listingName: string
   listingImageUrl?: string | null
   checkIn: string | null
   checkOut: string | null
+  guests?: number | null
   status: string | null
   accessExpiresAt?: string
 }
@@ -65,6 +68,10 @@ export interface PaymentSummary {
   directBalanceAvailable?: boolean
   directBalancePending?: boolean
   balanceDueDate?: string
+  inquiryDueToday?: number
+  inquiryCardAvailable?: boolean
+  inquiryFinalizationPending?: boolean
+  inquiryExpired?: boolean
   charges?: Array<{ id: number; type: string; title: string; amount: number; currency: string; paymentMethod: string; status: string; date: string | null }>
   chargesAvailable?: boolean
   bookingFees?: Array<{ id: number; title: string; amount: number; currency: string }>
@@ -138,8 +145,8 @@ function BookingHistoryRow({ booking, busy, onOpen }: {
       </div>
       {booking.canAccess !== false && booking.status !== 'cancelled' ? (
         <button type="button" className={`${styles.signOut} ${styles.bookingAction}`} disabled={busy}
-          onClick={() => onOpen(booking.number)} aria-label={`Open stay at ${booking.listingName}, reservation ${booking.number}`}>
-          Open stay <span aria-hidden="true">→</span>
+          onClick={() => onOpen(booking.number)} aria-label={`${booking.status === 'inquiry' ? 'Review offer for' : 'Open stay at'} ${booking.listingName}, reservation ${booking.number}`}>
+          {booking.status === 'inquiry' ? 'Review offer' : 'Open stay'} <span aria-hidden="true">→</span>
         </button>
       ) : null}
     </article>
@@ -188,7 +195,7 @@ function BookingHistory({ bookings, busy, loading, error, onOpen }: {
   )
 }
 
-export default function GuestPortal({ initialEmail = '', initialReservation = '', returnTo, openPayments }: { initialEmail?: string; initialReservation?: string; returnTo?: string; openPayments?: boolean }) {
+export default function GuestPortal({ initialEmail = '', initialReservation = '', returnTo, openOffer, openPayments }: { initialEmail?: string; initialReservation?: string; returnTo?: string; openOffer?: boolean; openPayments?: boolean }) {
   const sessionVersion = useRef(0)
   const guideRequest = useRef<{ version: number; promise: Promise<void> } | null>(null)
   const paymentRequest = useRef<{ version: number; promise: Promise<void> } | null>(null)
@@ -241,12 +248,12 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
       if (entryStay) {
         const available = new Set(result.bookings.filter(booking => booking.status !== 'cancelled').map(booking => booking.number))
         available.add(entryStay.number)
-        setActiveView(available.size === 1 ? 'stay' : 'history')
+        setActiveView(openOffer || entryStay.status === 'inquiry' || available.size === 1 ? 'stay' : 'history')
       }
     } catch (cause) {
       if (version === sessionVersion.current) {
         setSectionError(cause instanceof Error ? cause.message : 'Booking history is unavailable.')
-        if (entryStay) setActiveView('history')
+        if (entryStay) setActiveView(openOffer || entryStay.status === 'inquiry' ? 'stay' : 'history')
       }
     } finally {
       if (version === sessionVersion.current) {
@@ -254,20 +261,29 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
         if (entryStay) setStep('stay')
       }
     }
-  }, [])
+  }, [openOffer])
 
   useEffect(() => {
     let cancelled = false
     // Both endpoints authenticate independently using the existing session cookie.
     // Start history alongside the stay lookup while preserving the landing-page choice.
-    const historyResponse = fetch('/api/guest/history', { cache: 'no-store' }).catch(() => null)
-    fetch('/api/guest/stay', { cache: 'no-store' })
+    const historyResponse = openOffer ? undefined : fetch('/api/guest/history', { cache: 'no-store' }).catch(() => null)
+    const currentStay = () => fetch('/api/guest/stay', { cache: 'no-store' })
+    const offeredStay = async () => {
+      const response = await fetch('/api/guest/select-booking', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reservationId: initialReservation }),
+      })
+      return response.ok ? currentStay() : response
+    }
+    const stayResponse = openOffer ? offeredStay() : currentStay()
+    stayResponse
       .then(async (response) => {
         if (response.ok) {
           const result = await response.json() as { reservation: Stay }
           return { stay: result.reservation, account: null }
         }
-        if (response.status !== 403) return null
+        if (openOffer || response.status !== 403) return null
         const accountResponse = await fetch('/api/guest/account', { cache: 'no-store' })
         if (!accountResponse.ok) return null
         const result = await accountResponse.json() as { account: { guestName: string } }
@@ -282,7 +298,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
       })
       .catch(() => { if (!cancelled) setStep('identify') })
     return () => { cancelled = true }
-  }, [loadAccountHistory, openPayments, returnTo])
+  }, [initialReservation, loadAccountHistory, openOffer, openPayments, returnTo])
 
   useEffect(() => {
     if (step !== 'stay' || !stay?.accessExpiresAt) return
@@ -448,7 +464,8 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
     finally { if (paymentRequest.current?.promise === promise) paymentRequest.current = null }
   }, [])
 
-  const paymentsAvailable = step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true'
+  const isInquiry = step === 'stay' && stay?.status === 'inquiry'
+  const paymentsAvailable = isInquiry || step === 'demo' || process.env.NEXT_PUBLIC_GUEST_PAYMENTS_ENABLED === 'true'
   const stayNumber = stay?.number
   useEffect(() => {
     setOpenPaymentForm(false)
@@ -516,7 +533,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
 
   return (
     <main ref={pageStart} className={`${styles.page} ${step === 'stay' || step === 'demo' || step === 'account' ? styles.dashboard : ''}`}>
-      {step === 'stay' || step === 'demo' || step === 'account' ? <GuestAccountMenu name={stay?.guestName ?? accountName} busy={busy} onSignOut={signOut} onInvoices={step === 'stay' || step === 'demo' ? () => { void openSection('invoices') } : undefined} onHistory={() => { void openSection('history') }} /> : null}
+      {step === 'stay' || step === 'demo' || step === 'account' ? <GuestAccountMenu name={stay?.guestName ?? accountName} busy={busy} onSignOut={signOut} onInvoices={!isInquiry && (step === 'stay' || step === 'demo') ? () => { void openSection('invoices') } : undefined} onHistory={() => { void openSection('history') }} /> : null}
       <div className={styles.shell}>
         {step === 'account' ? <>
           <div className={styles.stayHeader}>
@@ -534,11 +551,13 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
             </div>
             <div className={styles.portalWorkspace}>
             <nav className={styles.stayNav} aria-label="Guest portal sections">
-              <button type="button" className={activeView === 'stay' ? styles.activeNav : ''} onClick={() => setActiveView('stay')} aria-current={activeView === 'stay' ? 'page' : undefined}>My stay</button>
+              <button type="button" className={activeView === 'stay' ? styles.activeNav : ''} onClick={() => setActiveView('stay')} aria-current={activeView === 'stay' ? 'page' : undefined}>{isInquiry ? 'Booking offer' : 'My stay'}</button>
+              {!isInquiry ? <>
               <button type="button" className={activeView === 'guide' ? styles.activeNav : ''} onClick={() => { void openGuide() }} aria-current={activeView === 'guide' ? 'page' : undefined}>Stay guide</button>
               <button type="button" className={activeView === 'experiences' ? styles.activeNav : ''} onClick={() => setActiveView('experiences')} aria-current={activeView === 'experiences' ? 'page' : undefined}>Concierge</button>
               <button type="button" className={activeView === 'payments' ? styles.activeNav : ''} onClick={() => openSection('payments')} aria-current={activeView === 'payments' ? 'page' : undefined}>Payments</button>
               <button type="button" className={activeView === 'rewards' ? styles.activeNav : ''} onClick={() => setActiveView('rewards')} aria-current={activeView === 'rewards' ? 'page' : undefined}>Rewards</button>
+              </> : null}
               <button type="button" className={activeView === 'help' ? styles.activeNav : ''} onClick={() => setActiveView('help')} aria-current={activeView === 'help' ? 'page' : undefined}>Help</button>
             </nav>
             <div className={styles.workspaceContent}>
@@ -548,28 +567,32 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
                 {stay.listingImageUrl ? <GuestImage src={stay.listingImageUrl} alt="" aria-hidden="true" className={styles.stayImage} fill sizes="(max-width: 700px) 100vw, (max-width: 1400px) 90vw, 1240px" loading="eager" fetchPriority="high" /> : null}
                 <div className={styles.stayTopCopy}>
                   <p className={`${styles.eyebrow} ${styles.eyebrowLight}`}>Welcome, {stay.guestName.split(' ')[0]}</p>
-                  <h1>{stay.listingName}</h1><p>Reservation #{stay.number}</p>
+                  <h1>{stay.listingName}</h1><p>{openOffer && stay.confirmationCode ? 'Confirmation #' + stay.confirmationCode : 'Reservation #' + stay.number}</p>
                 </div>
                 {step !== 'demo' ? <span className={styles.reservationStatus}>{bookingStatusLabel(stay.status)}</span> : null}
               </div>
-              <div className={styles.stayDates}>
+              <div className={`${styles.stayDates}${isInquiry && stay.guests ? ` ${styles.inquiryDates}` : ''}`}>
                 <div><p className={styles.eyebrow}>Check-in</p><p>{formatDate(stay.checkIn)}</p></div>
                 <div><p className={styles.eyebrow}>Check-out</p><p>{formatDate(stay.checkOut)}</p></div>
+                {isInquiry && stay.guests ? <div><p className={styles.eyebrow}>Guests</p><p>{stay.guests}</p></div> : null}
               </div>
-              {paymentsAvailable ? <GuestStayPaymentSummary
+              {isInquiry ? <GuestInquiryOffer key={stay.number} reservationId={stay.number} payment={payment} error={paymentError} onRetry={() => {
+                if (paymentError) void loadPayment()
+                else window.location.reload()
+              }} onHelp={() => setActiveView('help')} /> : paymentsAvailable ? <GuestStayPaymentSummary
                 payment={payment} error={paymentError} loading={!payment && !paymentError}
                 showPaymentAction={step !== 'demo' && !['inquiry', 'cancelled'].includes(stay.status ?? '')}
                 onDetails={() => { void openSection('payments') }}
                 onFinalize={() => { void openSection('payments', false, true) }}
                 onRetry={() => { void loadPayment() }}
               /> : null}
-              <div className={styles.stayActions}>
+              {!isInquiry ? <div className={styles.stayActions}>
                 {canOpenGuide ? <button type="button" className={styles.signOut} onClick={() => { void openGuide() }}>Open stay guide</button> : null}
                 {(step === 'demo' || process.env.NEXT_PUBLIC_GUEST_SERVICES_ENABLED === 'true') ? <button type="button" className={styles.signOut} onClick={() => setActiveView('experiences')}>Add to your stay</button> : null}
                 <button type="button" className={styles.signOut} onClick={() => setActiveView('help')}>Contact RestNest</button>
-              </div>
+              </div> : null}
             </section> : null}
-            {activeView === 'stay' ? <div className={styles.homeRewards}><div><p className={styles.eyebrow}>Your rewards</p><h2>Every stay has a next chapter.</h2><p>Earn 2 points per CAD $1 of eligible spending with RestNest rewards.</p></div><button type="button" className={styles.signOut} onClick={() => setActiveView('rewards')}>View rewards ↗</button></div> : null}
+            {activeView === 'stay' && !isInquiry ? <div className={styles.homeRewards}><div><p className={styles.eyebrow}>Your rewards</p><h2>Every stay has a next chapter.</h2><p>Earn 2 points per CAD $1 of eligible spending with RestNest rewards.</p></div><button type="button" className={styles.signOut} onClick={() => setActiveView('rewards')}>View rewards ↗</button></div> : null}
             {activeView === 'stay' && step === 'demo' ? <div className={styles.demoStayGroups}>{['upcoming', 'past'].map(group => <details key={group} className={styles.accordion}><summary>{group === 'upcoming' ? 'More upcoming stays' : 'Past stays'}</summary>{demoBookings.filter(item => item.status === group && item.number !== stay.number).map(item => <article key={item.number} className={styles.invoiceRow}><div><p className={styles.eyebrow}>{item.area}</p><h3>{item.listingName}</h3><p>{formatDate(item.checkIn)} — {formatDate(item.checkOut)}</p></div><button type="button" className={styles.signOut} onClick={() => { if (item.status === 'past') { setActiveView('invoices'); return } setStay({ ...item, status: 'demo' }); setGuide(null); setPayment(null) }}>{item.status === 'past' ? 'View invoice' : 'View stay'}</button></article>)}</details>)}</div> : null}
             {activeView === 'experiences' && !servicesAvailable ? <section className={styles.detailSection} aria-label="Concierge"><p className={styles.eyebrow}>Make yourself at home</p><h2>Concierge</h2><p>Online service requests are not available yet. Contact RestNest to discuss services for your stay.</p><button type="button" className={styles.primaryAction} onClick={() => setActiveView('help')}>Contact RestNest</button></section> : null}
             {activeView === 'guide' && !canOpenGuide ? <section className={styles.detailSection} aria-label="Property guide"><p className={styles.eyebrow}>Your home, thoughtfully prepared</p><h2>Stay guide</h2><p>{guideUnavailableReason}</p><button type="button" className={styles.primaryAction} onClick={() => setActiveView('help')}>Contact RestNest</button></section> : null}
@@ -609,8 +632,12 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
                   <p className={styles.eyebrow}>RestNest guest access</p>
                   {step === 'identify' ? (
                     <>
-                      <h1 className={styles.welcomeTitle}>Welcome to your stay.</h1>
-                      <p className={styles.description}>Enter your booking email and Hostaway reservation number. We will send a secure sign-in code to link your booking to your account.</p>
+                      <h1 className={openOffer ? `${styles.welcomeTitle} ${styles.offerTitle}` : styles.welcomeTitle}>
+                        {openOffer ? 'Review your booking offer.' : 'Welcome to your stay.'}
+                      </h1>
+                      <p className={styles.description}>{openOffer
+                        ? 'Use the email and reservation number from your invitation. We’ll email you a sign-in code so you can set up your account and review your offer.'
+                        : 'Enter your booking email and Hostaway reservation number. We will send a secure sign-in code to link your booking to your account.'}</p>
                       <form onSubmit={requestCode} className={styles.form} aria-busy={busy}>
                         <div className={styles.field}><label htmlFor="guest-email">Email address</label><input id="guest-email" type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></div>
                         {!returningGuest ? <div className={styles.field}><label htmlFor="guest-reservation">Hostaway reservation number</label><input id="guest-reservation" type="text" autoComplete="off" required maxLength={64} pattern="[a-zA-Z0-9-]{1,64}" value={reservationNumber} onChange={event => setReservationNumber(event.target.value.trim())} placeholder="Your reservation number" /><small className={styles.codeHint}>Only needed when linking a booking for the first time.</small></div> : <p className={styles.codeHint}>Use the email you previously verified. Your linked bookings remain in your account.</p>}
@@ -628,7 +655,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
                           <input id="verification-code" className={styles.codeCapture} type="text" inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" required maxLength={6} value={code} readOnly={busy} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} aria-describedby="verification-code-hint" />
                           <div className={styles.codeBoxes} aria-hidden="true">{Array.from({ length: 6 }, (_, index) => <span key={index} className={`${styles.codeBox} ${index === Math.min(code.length, 5) ? styles.codeBoxCurrent : ''}`}>{code[index] || ''}</span>)}</div>
                         </div><small id="verification-code-hint" className={styles.codeHint}>Enter the 6-digit code. You can also paste it.</small></div>
-                        <button type="submit" disabled={busy} className={styles.submit}>{busy ? 'Verifying…' : 'Open my stay'}<span aria-hidden="true">→</span></button>
+                        <button type="submit" disabled={busy} className={styles.submit}>{busy ? 'Verifying…' : openOffer ? 'Open booking offer' : 'Open my stay'}<span aria-hidden="true">→</span></button>
                       </form>
                       <button type="button" onClick={() => { setStep('identify'); setCode(''); setError(''); setMessage('') }} className={styles.textButton}>Edit sign-in details</button>
                     </>

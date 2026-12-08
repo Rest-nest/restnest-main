@@ -5,7 +5,16 @@ import { PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js'
 
 const button = 'min-h-12 bg-gold px-5 py-3 text-sm font-semibold text-white hover:bg-gold/90 disabled:opacity-50'
 
-export default function CheckoutCardForm({ due, direct, balanceOnly, onVerified }: { due: string; direct?: boolean; balanceOnly?: boolean; onVerified: (setupIntentId: string) => Promise<void> }) {
+export default function CheckoutCardForm({ due, direct, balanceOnly, onVerified, consent, submitLabel, returnUrl, onBusy }: {
+  due: string
+  direct?: boolean
+  balanceOnly?: boolean
+  onVerified: (setupIntentId: string) => Promise<void>
+  consent?: string
+  submitLabel?: string
+  returnUrl?: string
+  onBusy?: (busy: boolean) => void
+}) {
   const stripe = useStripe()
   const elements = useElements()
   const running = useRef(false)
@@ -17,17 +26,18 @@ export default function CheckoutCardForm({ due, direct, balanceOnly, onVerified 
     if (!stripe || !elements || running.current) return
     running.current = true
     setBusy(true)
+    onBusy?.(true)
     setError('')
     try {
-      const returnUrl = window.location.origin + window.location.pathname + window.location.search
+      const returnAddress = returnUrl ?? (window.location.origin + window.location.pathname + window.location.search)
       if (direct) {
-        const result = await stripe.confirmPayment({ elements, redirect: 'if_required', confirmParams: { return_url: returnUrl } })
+        const result = await stripe.confirmPayment({ elements, redirect: 'if_required', confirmParams: { return_url: returnAddress } })
         if (result.error || result.paymentIntent?.status !== 'requires_capture') {
           throw new Error(result.error?.message || 'The card could not be authorized.')
         }
         await onVerified(result.paymentIntent.id)
       } else {
-        const result = await stripe.confirmSetup({ elements, redirect: 'if_required', confirmParams: { return_url: returnUrl } })
+        const result = await stripe.confirmSetup({ elements, redirect: 'if_required', confirmParams: { return_url: returnAddress } })
         if (result.error || result.setupIntent?.status !== 'succeeded') {
           throw new Error(result.error?.message || 'The card could not be verified.')
         }
@@ -38,15 +48,16 @@ export default function CheckoutCardForm({ due, direct, balanceOnly, onVerified 
     } finally {
       running.current = false
       setBusy(false)
+      onBusy?.(false)
     }
   }
 
   return <form onSubmit={submit} className="space-y-4">
     <PaymentElement />
-    <p className="text-sm text-dark/70">{direct ? `By continuing, you authorize the payment of ${due}.` : `By continuing, you authorize the payment of ${due} and any remaining balance on the date shown.`}</p>
+    <p className="text-sm text-dark/70">{consent ?? (direct ? `By continuing, you authorize the payment of ${due}.` : `By continuing, you authorize the payment of ${due} and any remaining balance on the date shown.`)}</p>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <button type="submit" disabled={!stripe || !elements || busy} className={button}>
-      {busy ? 'Processing…' : balanceOnly ? `Pay ${due}` : `Confirm booking · ${due}`}
+      {busy ? 'Processing…' : submitLabel ?? (balanceOnly ? `Pay ${due}` : `Confirm booking · ${due}`)}
     </button>
   </form>
 }

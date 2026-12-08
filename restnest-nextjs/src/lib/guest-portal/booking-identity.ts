@@ -6,6 +6,12 @@ interface BookingIdentity {
   status?: string | null
 }
 
+export function bookingMatchesDirectInquiry(booking: BookingIdentity & { channelId?: number | string | null }, email: string) {
+  const normalizedEmail = email.trim().toLowerCase()
+  return Boolean(normalizedEmail) && booking.status === 'inquiry' && Number(booking.channelId) === 2000
+    && booking.guestEmail?.trim().toLowerCase() === normalizedEmail
+}
+
 export function bookingMatchesIdentity(booking: BookingIdentity, email: string, number: string): boolean {
   const normalizedEmail = email.trim().toLowerCase()
   const normalizedNumber = number.trim().toLowerCase()

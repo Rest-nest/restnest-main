@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
     if (linkError) throw linkError
     if (!linked) return NextResponse.json({ error: 'This booking is not linked to your account.' }, { status: 403, headers })
     const reservation = await getVerifiedReservation(session.reservationId, session.email, true)
-    if (!reservation || reservation.status === 'cancelled') return NextResponse.json({ error: 'This booking is not eligible.' }, { status: 403, headers })
+    if (!reservation || reservation.status === 'cancelled' || reservation.status === 'inquiry') return NextResponse.json({ error: 'This booking is not eligible.' }, { status: 403, headers })
     const eligible = eligibleAccommodationAmount(reservation)
     if (eligible == null) return NextResponse.json({ error: 'Eligible accommodation cost is unavailable.' }, { status: 409, headers })
     const maxPoints = maximumStayRedemptionPoints(Math.round(eligible * 100))

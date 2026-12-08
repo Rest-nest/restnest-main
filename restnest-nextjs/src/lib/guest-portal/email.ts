@@ -70,6 +70,21 @@ export async function sendGuestInvitation(to: string, name: string, reservationN
   await sendResendEmail(to, guestInvitationEmail(name, reservationNumber), `guest-invitation/${reservationNumber}`)
 }
 
+export async function sendInquiryEmail(to: string, number: string, url: string, key: string, confirmed = false) {
+  const subject = confirmed ? 'Your RestNest booking is confirmed' : 'Review your RestNest booking offer'
+  const instructions = confirmed
+    ? 'Open the guest app to view your confirmed stay and payment information.'
+    : 'Open the guest app and enter your booking email and reservation number. You can set up your account and review your offer before deciding when to finalize.'
+  const action = confirmed ? 'Open your guest app' : 'Review your booking offer'
+  const text = `${subject}\n\nReservation number: ${number}\n${instructions}\n\n${url}`
+  const content = `
+<h1 style="margin:0 0 16px;color:#273039;font-family:Georgia,serif;font-size:32px;font-weight:400;">${subject}</h1>
+<p style="color:#59636c;font-size:15px;line-height:1.7;">${instructions}</p>
+<p style="margin:20px 0;font-size:16px;">Reservation number <strong>${escapeHtml(number)}</strong></p>
+<a style="display:inline-block;padding:14px 24px;background:#806a4d;color:white;text-decoration:none;font-weight:700;" href="${escapeHtml(url)}">${action}</a>`
+  await sendResendEmail(to, guestEmail(subject, instructions, content, text), key)
+}
+
 async function sendResendEmail(to: string, message: GuestEmail, idempotencyKey?: string): Promise<void> {
   const key = process.env.RESEND_API_KEY
   const sender = process.env.GUEST_PORTAL_FROM_EMAIL

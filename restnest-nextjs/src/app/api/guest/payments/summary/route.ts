@@ -20,6 +20,7 @@ export async function GET(request: NextRequest) {
     if (!session) return NextResponse.json({ error: 'Sign in to download your summary.' }, { status: 401, headers: noStoreHeaders() })
     const reservation = await getVerifiedReservation(session.reservationId, session.email, true, true)
     if (!reservation) return NextResponse.json({ error: 'Booking unavailable.' }, { status: 403, headers: noStoreHeaders() })
+    if (reservation.status === 'inquiry') return NextResponse.json({ error: 'The invoice is available after the booking is confirmed.' }, { status: 409, headers: noStoreHeaders() })
     const { payment } = await response.json()
     const test = String(reservation.id).startsWith('RN-STG-')
     const listing = reservation.listingMapId ? await getListingGuestGuide(reservation.listingMapId).catch(() => null) : null

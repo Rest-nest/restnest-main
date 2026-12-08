@@ -12,5 +12,6 @@ export default async function GuestPage({ searchParams }: { searchParams: Promis
   const { email = '', reservation = '', returnTo, view } = await searchParams
   const checkoutReturn = checkoutMode() === 'staging' && typeof returnTo === 'string'
     && /^\/booking\/checkout\?property=[a-f0-9-]{36}$/i.test(returnTo) ? returnTo : undefined
-  return <GuestPortal initialEmail={email} initialReservation={reservation} returnTo={checkoutReturn} openPayments={view === 'payments'} />
+  const openOffer = view === 'offer' && /^[1-9]\d{0,11}$/.test(reservation)
+  return <GuestPortal initialEmail={email} initialReservation={reservation} returnTo={checkoutReturn} openOffer={openOffer} openPayments={view === 'payments'} />
 }

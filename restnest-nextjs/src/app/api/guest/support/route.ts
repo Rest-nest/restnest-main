@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
     const { id, topic, offerId, message } = body
     if (offerId != null) {
       if (process.env.GUEST_PORTAL_SERVICES_ENABLED !== 'true' || topic !== 'Concierge request') return respond({ error: 'Service unavailable.' }, 400)
-      if (!await stayIsCurrent(booking)) return respond({ error: 'Services are unavailable after checkout.' }, 403)
+      if (booking.status === 'inquiry' || !await stayIsCurrent(booking)) return respond({ error: 'Services are available for confirmed stays before checkout.' }, 403)
       const offers = await eligibleOffers(booking.listingMapId)
       if (!offers.some(offer => offer.id === offerId)) return respond({ error: 'Service unavailable for this stay.' }, 400)
     }

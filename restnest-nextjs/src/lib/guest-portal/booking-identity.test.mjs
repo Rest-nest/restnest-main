@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bookingMatchesIdentity, bookingMatchesLocalTestInquiry } from './booking-identity.ts'
+import { bookingMatchesDirectInquiry, bookingMatchesIdentity, bookingMatchesLocalTestInquiry } from './booking-identity.ts'
+
+test('only a direct Hostaway inquiry with the matching email qualifies for an invitation', () => {
+  const inquiry = { id: 42, channelId: 2000, status: 'inquiry', guestEmail: 'guest@example.com' }
+  assert.equal(bookingMatchesDirectInquiry(inquiry, ' Guest@Example.com '), true)
+  assert.equal(bookingMatchesDirectInquiry(inquiry, 'other@example.com'), false)
+  assert.equal(bookingMatchesDirectInquiry({ ...inquiry, guestEmail: '' }, ''), false)
+  assert.equal(bookingMatchesDirectInquiry({ ...inquiry, channelId: 2002 }, inquiry.guestEmail), false)
+  assert.equal(bookingMatchesDirectInquiry({ ...inquiry, status: 'cancelled' }, inquiry.guestEmail), false)
+})
 
 const booking = { id: 42, reservationId: 'RN-2604', confirmationCode: 'ABC123', guestEmail: 'Guest@example.com', status: 'new' }
 
