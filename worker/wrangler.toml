@@ -16,15 +16,27 @@ ENVIRONMENT = "staging"
 ALLOWED_ORIGINS = "https://staging.restnest.ca"
 PUBLIC_ADMIN_ORIGIN = "https://staging.restnest.ca"
 MEDIA_PUBLIC_BASE_URL = "https://restnest-staging-api.restnest.workers.dev/media"
-# RN-S5's last half, step 1: the hostname of the cookieless media origin. Left EMPTY
-# on purpose until the DNS/custom-domain binding exists (plan §5 step 8, owner) — with
-# no value the host gate never fires and this deploy behaves byte-for-byte like the
-# last one. When it is set, a request whose *own* URL hostname matches answers only
-# GET|HEAD /media/*; every other path on that host is a 404 that cannot carry a
-# Set-Cookie, which is the point: media bugs then land on an origin with no credentials.
-# The comparison never uses X-Forwarded-Host/Host, which a direct caller can forge
-# (RN-S1's lesson). Flipping the base URL below to the same host is step 9.
-MEDIA_HOST = ""
+# RN-S5's last half, step 1: the hostname of the cookieless media origin. Step 8 bound it
+# on 2026-12-08, so the gate is no longer inert: a request whose *own* URL hostname matches
+# answers only GET|HEAD /media/*, and every other path on that host is a 404 built before
+# corsHeaders(), before the CSRF check and before routing, so it cannot carry a Set-Cookie
+# whatever the router grows later. That is the point — media bugs then land on an origin
+# with no credentials to steal. The comparison never uses X-Forwarded-Host/Host, which a
+# direct caller can forge (RN-S1's lesson).
+#
+# The binding, for the record: proxied CNAME `media-staging` ->
+# restnest-staging-api.restnest.workers.dev (dns record 93245cff29674480d1d479a0a06ef7b7)
+# plus zone route `media-staging.restnest.ca/*` -> restnest-staging-api (route
+# e24eef8a206f4ed18db9e5a5e1486a37). Nothing else in the zone moved: the apex, `www`, MX
+# and the existing `*.restnest.ca` wildcard are untouched.
+#
+# Empty remains the safe value — with no value the gate never fires and a deploy is
+# byte-for-byte inert, which is why steps 1-7 shipped hours before this was set.
+# Flipping MEDIA_PUBLIC_BASE_URL above onto this host is step 9, and it is deliberately a
+# SEPARATE deploy: this one changes which hostnames the gate recognises, that one changes
+# which absolute URLs the Worker hands out, and doing both at once means a broken media
+# page cannot be traced to either.
+MEDIA_HOST = "media-staging.restnest.ca"
 
 [[d1_databases]]
 binding = "DB"

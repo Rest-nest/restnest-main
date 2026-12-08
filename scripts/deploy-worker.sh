@@ -617,6 +617,31 @@ fi
 # DNS binding is missing or points at a box that runs the old bundle.
 # Deeper behaviour (every route refused, no Set-Cookie under a forged session, preflight
 # shape) is scripts/media-host-gate-check.sh, which needs a place to seed an object.
+#
+# These are the only probes in this script whose expected answer depends on a var that was
+# EMPTY in the previous bundle, so a stale edge and a broken flip are indistinguishable
+# unless the probe waits for its own discriminator: on the old bundle
+# `https://$MEDIA_HOSTNAME/health` is a 200 from the ordinary router, on the new one it is
+# the gate's 404. `probe`'s two attempts are a 15-second floor, and activation outlasted
+# that on `8480ac74`, where the script printed "new bundle answering after 0s" while a
+# retired origin still echoed 60 seconds later. Same reasoning as `preflight_h` above and
+# `media_head` before it — one marker per assertion, never one shared wait.
+wait_media_gate() {
+  local waited=0 code
+  while :; do
+    code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' "https://$MEDIA_HOSTNAME/health" 2>/dev/null || echo 000)
+    # 404 is the gate. 200 is the stale bundle and 000 is the record or route still
+    # propagating; both keep waiting rather than being read as an answer.
+    [[ "$code" == "404" ]] && { printf '  media origin gate answering after %ss (/health -> 404)\n' "$waited"; return; }
+    if (( waited >= 90 )); then
+      printf '  [warn] %s/health answered %s after %ss, not the 404 the gate gives; probing anyway\n' \
+        "$MEDIA_HOSTNAME" "$code" "$waited"
+      return
+    fi
+    sleep 10; waited=$((waited + 10))
+  done
+}
+
 echo "==> the cookieless media origin, if one is configured"
 if [[ -z "$MEDIA_HOSTNAME" ]]; then
   echo '  [skip] MEDIA_HOST is empty in worker/wrangler.toml: no media origin exists yet (plan step 8)'
@@ -624,6 +649,7 @@ elif [[ -z "$MEDIA_FIRST" ]]; then
   echo '  [FAIL] MEDIA_HOST is set but no media object was sampled — nothing to probe with'
   FAILED=$((FAILED + 1))
 else
+  wait_media_gate
   probe 'media origin serves the sampled object' 200 "https://$MEDIA_HOSTNAME$MEDIA_FIRST"
   probe 'media origin refuses /health'           404 "https://$MEDIA_HOSTNAME/health"
   probe 'media origin refuses a login POST'      404 \
