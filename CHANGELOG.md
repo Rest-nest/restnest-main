@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-08 (later still) — the wildcard is deleted: `*.restnest.ca` is gone and every phantom name now `NXDOMAIN`s
+
+Executed with the owner's `Zone → DNS → Edit` token scoped to this zone alone. `DELETE …/dns_records/64e71ce329b4576b1bdd33adb930caa8` returned `{"result":{"id":"64e71ce329b4576b1bdd33adb930caa8"},"success":true,"errors":[],"messages":[]}`. That is the weakest available evidence — the endpoint asked to delete saying it deleted — so it was followed by four independent checks, and the zone went **37 → 36 records**.
+
+| check | result |
+| --- | --- |
+| zone re-read | 36 records, `wildcard_rows 0`, `dead_ip_rows 0`, all 11 keep-names present |
+| authoritative NS, 5 phantom names | `media.`, `api.`, `cdn.`, an invented name, `dev.` — all **`NXDOMAIN`**, no answer |
+| authoritative NS, 8 real names | apex, `www`, `staging`, `media-staging`, `supabase`, `mail`, `admin`, `send` unchanged |
+| served traffic | `restnest.ca` 200, `www` 200, `staging` 200, `staging:8443` 200, `/properties` 200, and a real object through `media-staging` **200 `image/jpeg` 389,627 bytes** — byte-identical to the earlier measurement of the same object |
+
+§9's failure mode is now closed by measurement rather than argument: a mistyped hostname under the zone fails loudly at the authoritative NS instead of resolving past the edge, its WAF and its TLS to a dead IP that `proxied=false` was pointing straight at. §14 carries the full 37-record inventory that made the single delete safe, including the correction that `65.108.145.78` is probably the owner's own retired staging server rather than a stranger's — the rDNS that implied otherwise is generic Hetzner naming and proves only that it is someone's Hetzner instance.
+
+**Still open, flagged with record ids and deliberately untouched:** two apex SPF rows (`fdd63e51ff9115f2cd489071e18f5c55`, `f93adfcb5302028a88b654b34987d3f5`), which RFC 7208 §4.1 makes a `permerror` so SPF is *inert* rather than weak and the intended `-all` never runs anywhere; and three `_dmarc` policies. Merging them has to account for the `send`/`rsend` + `resend._domainkey` path as a third mail system. Production mail, outside the requested scope, and both need a DNS write.
+
+**The same typo twice, and the second one is the lesson.** The first verification loop contained `api.restrest.ca` and printed an empty line indistinguishable from a deleted record; nothing caught it because the loop's fourth name was *deliberately* nonexistent. Then the same misspelling recurred in the post-delete check (`staging.restrest.ca:8443` → `code=000`), caught only because `000` is visibly not a plausible pass. The difference between the two is worth keeping: a `dig` loop whose expected value *is* empty cannot fail on a misspelling, while an HTTP check fails loudly on one. The corrected verification asserts an expected value per name and carries a positive control — `staging.restnest.ca`, which must keep answering — so the negative results are only believed after the loop is shown to work.
+
 ## 2026-12-08 (later still) — the legacy DNS cleanup was one record, not four, and the zone file said so
 
 Plan §14 followed the read of the `restnest.ca` zone through the owner's credential, and it overturned two things the plan had carried since 2026-12-03. §9 described retiring "`media.restnest.ca`/`api.restnest.ca`/`cdn.restnest.ca` and the wildcard"; the zone's 37 records contain **no `api`, `media` or `cdn` row at all** — those three were always one wildcard record counted three times, so the whole cleanup is a single delete of `A *.restnest.ca` → `65.108.145.78` (`64e71ce329b4576b1bdd33adb930caa8`), which is also the **only** row in the zone carrying that IP.
@@ -10,7 +27,7 @@ Plan §14 followed the read of the `restnest.ca` zone through the owner's creden
 
 **Two production-mail defects, flagged with their record ids and deliberately not touched.** The apex has **two** SPF rows (`fdd63e51ff9115f2cd489071e18f5c55`, `f93adfcb5302028a88b654b34987d3f5`), and RFC 7208 §4.1 tells a checker to treat that as `permerror` — so SPF is not weak here, it is *inert*, and the `-all` the owner intended never runs. `_dmarc` has **three** policies, two `p=none` and one `p=quarantine; adkim=s; aspf=s`. Merging them has to account for the `send`/`rsend` + `resend._domainkey` path as a third mail system. Both are production mail, both are outside the requested scope, both need a DNS write.
 
-**The zone was read, not written.** The `DELETE` returned `10405 Method not allowed for this authentication scheme` — the handover had asked for a `Zone → DNS → Read` token and then handed over a write, which cannot work; the delete needs `Zone → DNS → Edit`. Confirmed unchanged afterwards from the authoritative NS: all three legacy names still answer `65.108.145.78`, and apex / `www` / `staging` / `staging:8443` still 200 and `media-staging` still 404 on `/health`. Also recorded as a lesson: the first handover's verification loop contained a typo (`api.restrest.ca`) that printed an empty result, and because the loop's fourth name was *deliberately* nonexistent nothing in the output distinguished a correct empty from a typo's empty — a check that accepts an empty answer without asserting the expected value is not a check.
+**The first write was refused, and that was the handover's error.** A `DELETE` returned `10405 Method not allowed for this authentication scheme` — the handover had asked for a `Zone → DNS → Read` token and then handed over a write, which cannot work; the delete needs `Zone → DNS → Edit`. Confirmed unchanged afterwards from the authoritative NS: all three legacy names still answer `65.108.145.78`, and apex / `www` / `staging` / `staging:8443` still 200 and `media-staging` still 404 on `/health`. *(Superseded by the entry above: the owner then minted an Edit-scoped token and the delete ran.)* Also recorded as a lesson: the first handover's verification loop contained a typo (`api.restrest.ca`) that printed an empty result, and because the loop's fourth name was *deliberately* nonexistent nothing in the output distinguished a correct empty from a typo's empty — a check that accepts an empty answer without asserting the expected value is not a check.
 
 ## 2026-12-08 (later) — step 9b is live, the census is clean, and the flip broke the public site's image allowlist
 
