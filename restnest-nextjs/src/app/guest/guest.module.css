@@ -781,12 +781,7 @@
   .externalActions>*{width:100%}
 }
 
-.dashboard .stayPaymentActions .primaryAction {
-  border-color: #5b4936;
-  background: #5b4936;
-  color: #fff;
-}
-.dashboard .stayPaymentActions .primaryAction:hover { background: #423527; }
+.dashboard .stayPaymentActions .primaryAction { color: var(--ink); }
 @media (max-width: 700px) {
   .dashboard .stayCardWithPayment .stayTop { min-height: 226px; padding-block: 1.25rem; }
   .dashboard .stayCardWithPayment .stayTop h1 { font-size: clamp(2rem, 8vw, 2.75rem); }
@@ -812,6 +807,23 @@
 .inquiryBreakdown dl > div { display: flex; justify-content: space-between; gap: 1rem; padding-block: .35rem; }
 .inquiryBreakdown dd { margin: 0; white-space: nowrap; }
 
+.inquiryActions:not(:empty) {
+  justify-content: flex-start;
+  gap: .625rem;
+  margin-block-start: 1rem;
+}
+.inquiryActions > .primaryAction { justify-content: center; padding-inline: 1.25rem; }
+.dashboard .inquiryActions > * + .inquiryContact {
+  border-color: transparent;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.dashboard .inquiryActions > * + .inquiryContact:hover:not(:disabled) {
+  border-color: transparent;
+  background: #f4f0ea;
+}
+
 .inquiryFinalize {
   grid-column: 1 / -1;
   padding: clamp(1rem, 4vw, 2rem);
@@ -820,33 +832,20 @@
 }
 
 .inquiryFinalize h3 { margin: 0 0 1rem; font-size: clamp(1.5rem, 3vw, 2rem); }
-.inquiryFinalize h4 { margin: 0 0 .75rem; font-size: 1rem; font-weight: 600; }
-.inquiryFinalizeGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  gap: clamp(1.25rem, 4vw, 2.5rem);
-}
-.inquirySchedule { margin: 0 0 1.5rem; }
-.inquirySchedule > div, .inquiryInstallments li {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: .75rem;
-  padding-block: .75rem;
-  border-bottom: 1px solid var(--line);
-}
-.inquirySchedule dd, .inquiryInstallments strong { margin: 0; white-space: nowrap; }
-.inquiryInstallments { padding: 0; margin: 0; list-style: none; }
-.inquiryInstallments small { display: block; color: var(--muted); }
+.inquiryCardForm { max-width: 34rem; }
+.inquiryCardForm > p { margin: 0 0 1rem; }
 .inquiryFinalizeActions { display: flex; flex-wrap: wrap; gap: .625rem; margin-top: 1.25rem; }
 .dashboard .inquiryFinalize button { justify-content: center; min-height: 44px; }
 .dashboard .inquiryFinalize button:focus-visible { outline: 2px solid #675036; outline-offset: 3px; }
-.dashboard .inquiryFinalize form button { background: #5b4936; }
-.dashboard .inquiryFinalize form button:hover:not(:disabled) { background: #423527; }
+.dashboard .inquiryFinalize form button {
+  background: var(--gold);
+  color: var(--ink);
+}
+.dashboard .inquiryFinalize form button:hover:not(:disabled) { background: #bda88c; }
 
 @media (max-width: 700px) {
-  .inquiryOffer, .inquiryFinalizeGrid { grid-template-columns: minmax(0, 1fr); }
-  .inquiryFinalizeGrid form button { width: 100%; }
+  .inquiryOffer { grid-template-columns: minmax(0, 1fr); }
+  .inquiryCardForm form button { width: 100%; }
 }
 
 @media (max-width: 480px) {

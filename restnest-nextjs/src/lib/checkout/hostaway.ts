@@ -23,7 +23,7 @@ export async function readHostawayQuote(listingId: number, startingDate: string,
   return read(`listings/${listingId}/calendar/priceDetails`, { startingDate, endingDate, numberOfGuests, version: 2, ...(components?.length ? { components } : {}) })
 }
 
-export async function verifyHostawayAvailability(listingId: number, quote: Pick<Quote, 'checkIn' | 'checkOut' | 'nights'>, options: { honorStayRules?: boolean } = {}) {
+export async function verifyHostawayAvailability(listingId: number, quote: Quote) {
   const query = new URLSearchParams({ startDate: quote.checkIn, endDate: quote.checkOut })
   const calendar = await read(`listings/${listingId}/calendar?${query}`)
   if (!Array.isArray(calendar)) throw new Error('Hostaway calendar unavailable')
@@ -32,9 +32,8 @@ export async function verifyHostawayAvailability(listingId: number, quote: Pick<
   const last = days.get(quote.checkOut)
   const start = Date.parse(quote.checkIn)
   const nights = Array.from({ length: quote.nights }, (_, index) => new Date(start + index * 86_400_000).toISOString().slice(0, 10))
-  const violatesStayRules = first && last && (hostawayFlag(first.closedOnArrival) || hostawayFlag(last.closedOnDeparture)
-    || quote.nights < (first.minimumStay || 1) || (first.maximumStay > 0 && quote.nights > first.maximumStay))
-  if (!first || !last || (options.honorStayRules !== false && violatesStayRules)
+  if (!first || !last || hostawayFlag(first.closedOnArrival) || hostawayFlag(last.closedOnDeparture)
+    || quote.nights < (first.minimumStay || 1) || (first.maximumStay > 0 && quote.nights > first.maximumStay)
     || !nights.every(day => hostawayFlag(days.get(day)?.isAvailable))) {
     throw new CheckoutError('Those dates are no longer available. Start a new checkout.', 409)
   }
@@ -178,6 +177,12 @@ export async function attachHostawayCheckoutCard(reservationId: number, paymentM
   return card && { ...card, reservationId: normalizeCheckoutId(card.reservationId) }
 }
 
+export async function hasHostawayAutoPaymentRules() {
+  const rules = await read('guestPayments/autoPayment')
+  if (!Array.isArray(rules)) throw new Error('Hostaway auto-payment rules are unavailable')
+  return rules.length > 0
+}
+
 const normalizeCheckoutId = (value: unknown) => typeof value === 'string' && /^[1-9]\d{0,11}$/.test(value) ? Number(value) : value
 
 export async function readHostawayCheckoutReservation(reservationId: number) {
@@ -206,10 +211,6 @@ export async function readHostawayCheckoutCharges(reservationId: number) {
 }
 
 export async function confirmHostawayTransferInquiry(reservationId: number) {
-  return confirmHostawayInquiry(reservationId)
-}
-
-export async function confirmHostawayInquiry(reservationId: number) {
   return read(`reservations/${reservationId}`, { status: 'new' }, 'PUT')
 }
 

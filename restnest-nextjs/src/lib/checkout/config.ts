@@ -50,7 +50,7 @@ export function directCardCheckoutOrigin(env: Record<string, string | undefined>
 }
 
 export function inquiryCardCheckoutOrigin(env: Record<string, string | undefined> = process.env) {
-  return env.HOSTAWAY_INQUIRY_CARD_ENABLED === 'true' ? hostawayCardSetupOrigin(env) : null
+  return env.HOSTAWAY_INQUIRY_SAVE_CARD_ENABLED === 'true' ? hostawayCardSetupOrigin(env) : null
 }
 
 export function hostawayEtransferSettings(env: Record<string, string | undefined> = process.env) {

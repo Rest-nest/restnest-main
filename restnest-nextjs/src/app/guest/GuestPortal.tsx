@@ -68,9 +68,9 @@ export interface PaymentSummary {
   directBalanceAvailable?: boolean
   directBalancePending?: boolean
   balanceDueDate?: string
-  inquiryDueToday?: number
   inquiryCardAvailable?: boolean
   inquiryFinalizationPending?: boolean
+  inquiryCardSaved?: boolean
   inquiryExpired?: boolean
   charges?: Array<{ id: number; type: string; title: string; amount: number; currency: string; paymentMethod: string; status: string; date: string | null }>
   chargesAvailable?: boolean
@@ -547,7 +547,7 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
           <>
             <div className={styles.portalContext}>
               <div><span className={styles.eyebrow}>RestNest / guest space</span><strong>{stay.listingName}</strong></div>
-              <span className={styles.contextReference}>Reservation #{stay.number}</span>
+              {isInquiry && activeView === 'stay' ? null : <span className={styles.contextReference}>Reservation #{stay.number}</span>}
             </div>
             <div className={styles.portalWorkspace}>
             <nav className={styles.stayNav} aria-label="Guest portal sections">
@@ -569,7 +569,9 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
                   <p className={`${styles.eyebrow} ${styles.eyebrowLight}`}>Welcome, {stay.guestName.split(' ')[0]}</p>
                   <h1>{stay.listingName}</h1><p>{openOffer && stay.confirmationCode ? 'Confirmation #' + stay.confirmationCode : 'Reservation #' + stay.number}</p>
                 </div>
-                {step !== 'demo' ? <span className={styles.reservationStatus}>{bookingStatusLabel(stay.status)}</span> : null}
+                {step !== 'demo' ? <span className={styles.reservationStatus}>
+                  {isInquiry && payment?.inquiryExpired ? 'Offer expired' : bookingStatusLabel(stay.status)}
+                </span> : null}
               </div>
               <div className={`${styles.stayDates}${isInquiry && stay.guests ? ` ${styles.inquiryDates}` : ''}`}>
                 <div><p className={styles.eyebrow}>Check-in</p><p>{formatDate(stay.checkIn)}</p></div>
@@ -616,7 +618,6 @@ export default function GuestPortal({ initialEmail = '', initialReservation = ''
             {activeView === 'history' ? <BookingHistory bookings={bookings} busy={busy} loading={sectionLoading} error={sectionError} onOpen={selectBooking} /> : null}
             {activeView === 'rewards' ? <GuestRewards key={stay.number} /> : null}
             {error ? <p role="alert" className={styles.error}>{error}</p> : null}
-            {activeView === 'stay' && step !== 'demo' && stay.status === 'inquiry' ? <p className={styles.stayNote}>Your booking inquiry is awaiting confirmation. The dates shown are requested dates; please check your booking confirmation before making travel plans.</p> : null}
             </div>
             </div>
           </>

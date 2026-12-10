@@ -1,20 +1,18 @@
 'use client'
 
 import { useRef, useState, type FormEvent } from 'react'
-import { PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js'
+import { AddressElement, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js'
 
 const button = 'min-h-12 bg-gold px-5 py-3 text-sm font-semibold text-white hover:bg-gold/90 disabled:opacity-50'
 
-export default function CheckoutCardForm({ due, direct, balanceOnly, onVerified, consent, submitLabel, returnUrl, onBusy }: {
-  due: string
+export default function CheckoutCardForm({ due, direct, balanceOnly, onVerified, consent, submitLabel, returnUrl, onBusy, billingAddress }: {
   direct?: boolean
   balanceOnly?: boolean
   onVerified: (setupIntentId: string) => Promise<void>
-  consent?: string
-  submitLabel?: string
   returnUrl?: string
   onBusy?: (busy: boolean) => void
-}) {
+  billingAddress?: boolean
+} & ({ due: string; consent?: string; submitLabel?: string } | { due?: never; consent: string; submitLabel: string })) {
   const stripe = useStripe()
   const elements = useElements()
   const running = useRef(false)
@@ -53,7 +51,8 @@ export default function CheckoutCardForm({ due, direct, balanceOnly, onVerified,
   }
 
   return <form onSubmit={submit} className="space-y-4">
-    <PaymentElement />
+    <PaymentElement options={billingAddress ? { fields: { billingDetails: { address: 'never', name: 'never' } } } : undefined} />
+    {billingAddress ? <AddressElement options={{ mode: 'billing' }} /> : null}
     <p className="text-sm text-dark/70">{consent ?? (direct ? `By continuing, you authorize the payment of ${due}.` : `By continuing, you authorize the payment of ${due} and any remaining balance on the date shown.`)}</p>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <button type="submit" disabled={!stripe || !elements || busy} className={button}>

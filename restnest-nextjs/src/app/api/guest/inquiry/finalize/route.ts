@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return respond({ error: 'Invalid request origin.' }, 403)
   try {
     const session = await guestSession(request)
-    if (!session) return respond({ error: 'Sign in to finalize your booking.' }, 401)
+    if (!session) return respond({ error: 'Sign in to add a card to your booking offer.' }, 401)
     const body = await request.json().catch(() => null)
     if (!reservationNumber.test(session.reservationId) || body?.reservationId !== session.reservationId
       || !['prepare', 'submit', 'status'].includes(body?.action)) return respond({ error: 'Select your booking offer again.' }, 400)
@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
     if (body.action !== 'status' && (!origin || request.headers.get('origin') !== origin)) {
       return respond({ error: 'Card entry is temporarily unavailable.' }, 503)
     }
-    const key = 'inquiry-finalization:' + guest.reservationId + ':' + body.action
+    const key = 'inquiry-card-save:' + guest.reservationId + ':' + body.action
     if (!(await allowAttempt(key, body.action === 'prepare' ? 10 : 30, '15 minutes'))) {
       return respond({ error: 'There have been several attempts. Please try again in a few minutes.' }, 429)
     }
@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
     return respond(await submitInquiryFinalization(guest, body.setupIntentId))
   } catch (error) {
     if (error instanceof CheckoutError) return respond({ error: error.message }, error.status)
-    console.error('Inquiry finalization request failed')
-    return respond({ error: 'We could not check the booking right now. Please try again shortly.' }, 503)
+    console.error('Inquiry card request failed')
+    return respond({ error: 'We could not check your offer right now. Please try again shortly.' }, 503)
   }
 }

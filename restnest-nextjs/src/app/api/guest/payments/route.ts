@@ -8,8 +8,8 @@ import { directBalanceContext } from '@/lib/checkout/direct-card'
 import { hasOpenHostawayCharge } from '@/lib/checkout/hostaway-payment-state'
 import { guestGuideStore } from '@/lib/guest-portal/store'
 import type { Attempt } from '@/lib/checkout/domain'
-import { inquiryDatesAreOpen, inquiryLocalDate, inquiryPaymentTerms } from '@/lib/guest-portal/inquiry-payment-terms'
-import { inquiryFinalizationExists } from '@/lib/guest-portal/inquiry-invitations'
+import { inquiryDatesAreOpen, inquiryLocalDate, supportsInquiryCardSave } from '@/lib/guest-portal/inquiry-card-policy'
+import { inquiryCardState } from '@/lib/guest-portal/inquiry-invitations'
 
 export const runtime = 'nodejs'
 
@@ -55,7 +55,7 @@ export async function GET(request: NextRequest) {
       getGuestCharges(String(reservation.id)),
       reservation.status !== 'inquiry' && reservation.listingMapId ? getListingFeeSettings(reservation.listingMapId) : Promise.resolve([]),
       directEnabled && reservation.status !== 'inquiry' ? directBalanceContext(Number(reservation.id), session.email) : Promise.resolve(null),
-      inquiry && /^[1-9]\d{0,11}$/.test(session.reservationId) ? inquiryFinalizationExists(session.reservationId, !inquiryOrigin) : Promise.resolve(false),
+      inquiry && /^[1-9]\d{0,11}$/.test(session.reservationId) ? inquiryCardState(session.reservationId, session.email.trim().toLowerCase(), !inquiryOrigin) : Promise.resolve(null),
     ])
     if (chargeResult.status === 'fulfilled') {
       const records = chargeResult.value
@@ -108,15 +108,14 @@ export async function GET(request: NextRequest) {
     const financials = normalizeFinancials(reservation, chargeResult.status === 'fulfilled' ? chargeResult.value : null)
     const today = inquiryLocalDate()
     const inquiryExpired = inquiry && !inquiryDatesAreOpen(reservation, today)
-    const inquiryFinalizationPending = inquiry && finalization.status === 'fulfilled' && finalization.value
-    if (inquiry && (inquiryExpired || inquiryFinalizationPending || finalization.status === 'rejected')) paymentUrl = null
+    const cardState = finalization.status === 'fulfilled' ? finalization.value : null
+    const inquiryFinalizationPending = cardState === 'pending'
+    const inquiryCardSaved = cardState === 'saved'
+    if (inquiry && (inquiryExpired || inquiryFinalizationPending || inquiryCardSaved || finalization.status === 'rejected')) paymentUrl = null
     const inquiryCardAvailable = Boolean(inquiryOrigin && request.headers.get('host') === new URL(inquiryOrigin).host
-      && finalization.status === 'fulfilled' && !inquiryFinalizationPending && chargeResult.status === 'fulfilled'
-      && inquiryPaymentTerms(reservation, chargeResult.value, today))
-    const dueToday = reservation.status === 'inquiry' ? charges.filter(charge =>
-      charge.type === 'charge' && charge.currency === currency && charge.amount > 0 && charge.date?.slice(0, 10) === today
-      && ['awaiting', 'scheduled', 'upcoming', 'due', 'unpaid'].includes(charge.status.toLowerCase()),
-    ) : []
+      && cardState === 'ready' && chargeResult.status === 'fulfilled'
+      && supportsInquiryCardSave(reservation, chargeResult.value, today))
+    if (inquiryOrigin && !inquiryCardAvailable) paymentUrl = null
     const direct = directResult.status === 'fulfilled' ? directResult.value : null
     let balanceDueDate = direct?.dueDate ?? undefined
     let priceBreakdown = (reservation.financeField ?? []).flatMap(field => {
@@ -143,13 +142,13 @@ export async function GET(request: NextRequest) {
         paymentUrl,
         inquiryCardAvailable,
         inquiryFinalizationPending,
+        inquiryCardSaved,
         inquiryExpired,
         directBalancePending: Boolean(direct?.pending),
         directBalanceAvailable: Boolean(direct) && !direct?.pending && (financials.balance ?? 0) >= 0.5 && chargesAvailable
           && ['new', 'modified', 'confirmed'].includes(String(reservation.status).toLowerCase())
           && !charges.some(hasOpenHostawayCharge),
         balanceDueDate,
-        ...(dueToday.length ? { inquiryDueToday: dueToday.reduce((cents, charge) => cents + Math.round(charge.amount * 100), 0) / 100 } : {}),
         charges,
         chargesAvailable,
         bookingFees,

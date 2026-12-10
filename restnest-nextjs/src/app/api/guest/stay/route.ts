@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getVerifiedReservation } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { createServerClient } from '@/lib/supabase-server'
-import { confirmedInquiryStatuses } from '@/lib/guest-portal/inquiry-payment-terms'
+import { confirmedInquiryStatuses } from '@/lib/guest-portal/inquiry-card-policy'
 
 export const runtime = 'nodejs'
 

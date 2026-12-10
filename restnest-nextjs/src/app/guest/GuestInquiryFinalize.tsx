@@ -4,18 +4,16 @@ import { Elements } from '@stripe/react-stripe-js'
 import { loadStripe } from '@stripe/stripe-js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import CheckoutCardForm from '@/components/CheckoutCardForm'
-import type { InquiryPaymentTerms } from '@/lib/guest-portal/inquiry-payment-terms'
 import styles from './guest.module.css'
 
-type CardSetup = { state: 'card'; terms: InquiryPaymentTerms; clientSecret: string; publishableKey: string }
-type Result = CardSetup | { state: 'ready' | 'pending' | 'confirmed' | 'unavailable' }
-const cad = new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD', currencyDisplay: 'code' })
-const formatDate = new Intl.DateTimeFormat('en-CA', { dateStyle: 'long', timeZone: 'UTC' })
+type CardSetup = { state: 'card'; clientSecret: string; publishableKey: string }
+type Result = CardSetup | { state: 'ready' | 'pending' | 'saved' | 'confirmed' | 'unavailable' }
 
-export default function GuestInquiryFinalize({ reservationId, pending, returnedIntent, onConfirmed, onClose, onHelp }: {
+export default function GuestInquiryFinalize({ reservationId, pending, returnedIntent, onSaved, onConfirmed, onClose, onHelp }: {
   reservationId: string
   pending: boolean
   returnedIntent: string | null
+  onSaved: () => void
   onConfirmed: () => void
   onClose: () => void
   onHelp: () => void
@@ -51,6 +49,7 @@ export default function GuestInquiryFinalize({ reservationId, pending, returnedI
         throw new Error(result.error || 'We could not check the booking. Please try again.')
       }
       if (result.state === 'card') setSetup(result)
+      if (result.state === 'saved') onSaved()
       if (result.state === 'confirmed') onConfirmed()
       if (result.state === 'pending') {
         setVerifiedIntent(null)
@@ -63,7 +62,7 @@ export default function GuestInquiryFinalize({ reservationId, pending, returnedI
       running.current = false
       setBusy(false)
     }
-  }, [reservationId, onConfirmed])
+  }, [reservationId, onConfirmed, onSaved])
 
   useEffect(() => {
     if (started.current) return
@@ -73,8 +72,6 @@ export default function GuestInquiryFinalize({ reservationId, pending, returnedI
     else if (!pending) void request('prepare')
   }, [pending, request, returnedIntent])
 
-  const terms = setup?.terms
-  const due = cad.format((terms?.dueTodayCents ?? 0) / 100)
   function stripeReturnUrl() {
     const url = new URL('/api/guest/inquiry/finalize', window.location.origin)
     url.searchParams.set('reservation', reservationId)
@@ -82,42 +79,28 @@ export default function GuestInquiryFinalize({ reservationId, pending, returnedI
   }
 
   return <section className={styles.inquiryFinalize} aria-labelledby="inquiry-finalize-title" aria-busy={busy}>
-    <h3 id="inquiry-finalize-title" ref={heading} tabIndex={-1}>{submitted ? 'Booking confirmation pending' : 'Finalize your booking'}</h3>
+    <h3 id="inquiry-finalize-title" ref={heading} tabIndex={-1}>{submitted ? 'Card status pending' : 'Add a card'}</h3>
     {error ? <p role="alert" className={styles.error}>{error}</p> : null}
     {unavailable ? <p role="status">This offer has changed. Contact RestNest for the latest details.</p>
       : submitted || verifiedIntent ? <>
         <p role="status" className={styles.paymentHint}>{submitted
-          ? 'We’re checking your booking with the host. You can return here later to see whether it’s confirmed.'
-          : 'Your card was verified. We’re checking whether the booking can be confirmed.'}</p>
+          ? 'We haven’t confirmed that your card was saved. Check its status here or contact RestNest for help.'
+          : 'Your card was verified. We’re adding it to your booking offer.'}</p>
         <button type="button" className={styles.primaryAction} disabled={busy}
           onClick={() => void request(verifiedIntent ? 'submit' : 'status', verifiedIntent ?? undefined)}>
-          {busy ? 'Checking…' : 'Check booking status'}
+          {busy ? 'Checking…' : 'Check card status'}
         </button>
-      </> : terms && stripe && setup ? <div className={styles.inquiryFinalizeGrid}>
-        <div>
-          <dl className={styles.inquirySchedule}>
-            <div><dt>Booking total</dt><dd>{cad.format(terms.totalCents / 100)}</dd></div>
-            <div><dt>Scheduled for today</dt><dd><strong>{due}</strong></dd></div>
-            <div><dt>Scheduled after today</dt><dd>{cad.format((terms.totalCents - terms.dueTodayCents) / 100)}</dd></div>
-          </dl>
-          <h4>Payment schedule</h4>
-          <ul className={styles.inquiryInstallments}>{terms.installments.map(item => <li key={item.id}>
-            <span>{item.title}<small>{formatDate.format(new Date(item.date))}</small></span>
-            <strong>{cad.format(item.amountCents / 100)}</strong>
-          </li>)}</ul>
-        </div>
-        <div>
-          <h4>Secure card details</h4>
-          <Elements stripe={stripe} options={{ clientSecret: setup.clientSecret }}>
-            <CheckoutCardForm due={due} onBusy={setVerifying} returnUrl={typeof window === 'undefined' ? undefined : stripeReturnUrl()}
-              submitLabel="Confirm booking" consent="By confirming, you authorize RestNest to charge this card according to the payment schedule shown."
-              onVerified={async id => {
-                setVerifiedIntent(id)
-                await request('submit', id)
-              }} />
-          </Elements>
-        </div>
-      </div> : busy || !error ? <p role="status" className={styles.paymentHint}>Checking your payment schedule and loading secure card details…</p>
+      </> : stripe && setup ? <div className={styles.inquiryCardForm}>
+        <p className={styles.paymentHint}><strong>CA$0.00 at card setup.</strong> RestNest will confirm your booking and arrange payment separately.</p>
+        <Elements stripe={stripe} options={{ clientSecret: setup.clientSecret }}>
+          <CheckoutCardForm billingAddress onBusy={setVerifying} returnUrl={typeof window === 'undefined' ? undefined : stripeReturnUrl()}
+            submitLabel="Save card" consent="By saving this card, you authorize RestNest to use it for future payments for this booking under the booking terms."
+            onVerified={async id => {
+              setVerifiedIntent(id)
+              await request('submit', id)
+            }} />
+        </Elements>
+      </div> : busy || !error ? <p role="status" className={styles.paymentHint}>Loading secure card details…</p>
         : <button type="button" className={styles.primaryAction} onClick={() => void request('prepare')}>Try again</button>}
     <div className={styles.inquiryFinalizeActions}>
       {!verifiedIntent && !submitted ? <button type="button" className={styles.signOut} disabled={busy || verifying} onClick={onClose}>Back to offer</button> : null}
