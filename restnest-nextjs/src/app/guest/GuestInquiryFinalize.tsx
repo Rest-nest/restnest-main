@@ -21,7 +21,7 @@ export default function GuestInquiryFinalize({ reservationId, pending, returnedI
   const [setup, setSetup] = useState<CardSetup | null>(null)
   const [verifiedIntent, setVerifiedIntent] = useState(returnedIntent)
   const [submitted, setSubmitted] = useState(pending)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(Boolean(returnedIntent))
   const [verifying, setVerifying] = useState(false)
   const [error, setError] = useState('')
   const [unavailable, setUnavailable] = useState(false)
@@ -29,6 +29,7 @@ export default function GuestInquiryFinalize({ reservationId, pending, returnedI
   const running = useRef(false)
   const started = useRef(false)
   const stripe = useMemo(() => setup ? loadStripe(setup.publishableKey) : null, [setup])
+  const showStatus = unavailable || submitted || Boolean(verifiedIntent)
 
   const request = useCallback(async (action: 'prepare' | 'submit' | 'status', setupIntentId?: string) => {
     if (running.current) return
@@ -67,10 +68,13 @@ export default function GuestInquiryFinalize({ reservationId, pending, returnedI
   useEffect(() => {
     if (started.current) return
     started.current = true
-    heading.current?.focus()
     if (returnedIntent) void request('submit', returnedIntent)
     else if (!pending) void request('prepare')
   }, [pending, request, returnedIntent])
+
+  useEffect(() => {
+    heading.current?.focus()
+  }, [showStatus])
 
   function stripeReturnUrl() {
     const url = new URL('/api/guest/inquiry/finalize', window.location.origin)
@@ -78,19 +82,32 @@ export default function GuestInquiryFinalize({ reservationId, pending, returnedI
     return url.toString()
   }
 
-  return <section className={styles.inquiryFinalize} aria-labelledby="inquiry-finalize-title" aria-busy={busy}>
-    <h3 id="inquiry-finalize-title" ref={heading} tabIndex={-1}>{submitted ? 'Card status pending' : 'Add a card'}</h3>
+  if (showStatus) {
+    const title = unavailable ? 'Booking offer updated'
+      : busy ? (verifiedIntent ? 'Saving your card' : 'Checking card status') : 'Card status pending'
+    const description = unavailable ? 'Contact RestNest for the latest details.'
+      : busy ? 'Please keep this page open while we check that your card was saved.'
+        : 'Check whether your card was saved, or contact RestNest for help.'
+
+    return <section className={`${styles.inquiryFinalize} ${styles.inquiryFinalizeStatus}`} aria-labelledby="inquiry-finalize-title">
+      {busy ? <span className={styles.inquiryProgress} aria-hidden="true" /> : null}
+      <h3 id="inquiry-finalize-title" ref={heading} tabIndex={-1}>{title}</h3>
+      <p role="status" className={styles.paymentHint}>{description}</p>
+      {error ? <p role="alert" className={styles.error}>{error}</p> : null}
+      {!busy ? <div className={styles.inquiryFinalizeActions}>
+        {!unavailable ? <button type="button" className={styles.primaryAction} onClick={() => {
+          heading.current?.focus()
+          void request(verifiedIntent ? 'submit' : 'status', verifiedIntent ?? undefined)
+        }}>Check card status</button> : null}
+        <button type="button" className={styles.signOut} disabled={verifying} onClick={onHelp}>Contact RestNest</button>
+      </div> : null}
+    </section>
+  }
+
+  return <section className={styles.inquiryFinalize} aria-labelledby="inquiry-finalize-title" aria-busy={busy || verifying}>
+    <h3 id="inquiry-finalize-title" ref={heading} tabIndex={-1}>Add a card</h3>
     {error ? <p role="alert" className={styles.error}>{error}</p> : null}
-    {unavailable ? <p role="status">This offer has changed. Contact RestNest for the latest details.</p>
-      : submitted || verifiedIntent ? <>
-        <p role="status" className={styles.paymentHint}>{submitted
-          ? 'We haven’t confirmed that your card was saved. Check its status here or contact RestNest for help.'
-          : 'Your card was verified. We’re adding it to your booking offer.'}</p>
-        <button type="button" className={styles.primaryAction} disabled={busy}
-          onClick={() => void request(verifiedIntent ? 'submit' : 'status', verifiedIntent ?? undefined)}>
-          {busy ? 'Checking…' : 'Check card status'}
-        </button>
-      </> : stripe && setup ? <div className={styles.inquiryCardForm}>
+    {stripe && setup ? <div className={styles.inquiryCardForm}>
         <p className={styles.paymentHint}><strong>CA$0.00 at card setup.</strong> RestNest will confirm your booking and arrange payment separately.</p>
         <Elements stripe={stripe} options={{ clientSecret: setup.clientSecret }}>
           <CheckoutCardForm billingAddress onBusy={setVerifying} returnUrl={typeof window === 'undefined' ? undefined : stripeReturnUrl()}
@@ -103,7 +120,7 @@ export default function GuestInquiryFinalize({ reservationId, pending, returnedI
       </div> : busy || !error ? <p role="status" className={styles.paymentHint}>Loading secure card details…</p>
         : <button type="button" className={styles.primaryAction} onClick={() => void request('prepare')}>Try again</button>}
     <div className={styles.inquiryFinalizeActions}>
-      {!verifiedIntent && !submitted ? <button type="button" className={styles.signOut} disabled={busy || verifying} onClick={onClose}>Back to offer</button> : null}
+      <button type="button" className={styles.signOut} disabled={busy || verifying} onClick={onClose}>Back to offer</button>
       <button type="button" className={styles.signOut} disabled={busy || verifying} onClick={onHelp}>Contact RestNest</button>
     </div>
   </section>

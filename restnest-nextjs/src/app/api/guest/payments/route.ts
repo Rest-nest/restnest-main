@@ -50,12 +50,14 @@ export async function GET(request: NextRequest) {
     const directEnabled = Boolean(directCardCheckoutOrigin()) && /^[1-9]\d{0,11}$/.test(String(reservation.id))
       && Number(reservation.channelId) === 2000 && reservation.currency === 'CAD'
     const inquiry = reservation.status === 'inquiry'
+    const confirmed = ['new', 'modified', 'confirmed'].includes(String(reservation.status).toLowerCase())
     const inquiryOrigin = inquiry ? inquiryCardCheckoutOrigin() : null
     const [chargeResult, feeResult, directResult, finalization] = await Promise.allSettled([
       getGuestCharges(String(reservation.id)),
       reservation.status !== 'inquiry' && reservation.listingMapId ? getListingFeeSettings(reservation.listingMapId) : Promise.resolve([]),
       directEnabled && reservation.status !== 'inquiry' ? directBalanceContext(Number(reservation.id), session.email) : Promise.resolve(null),
-      inquiry && /^[1-9]\d{0,11}$/.test(session.reservationId) ? inquiryCardState(session.reservationId, session.email.trim().toLowerCase(), !inquiryOrigin) : Promise.resolve(null),
+      (inquiry || confirmed) && /^[1-9]\d{0,11}$/.test(session.reservationId)
+        ? inquiryCardState(session.reservationId, session.email.trim().toLowerCase(), !inquiryOrigin) : Promise.resolve(null),
     ])
     if (chargeResult.status === 'fulfilled') {
       const records = chargeResult.value
@@ -146,7 +148,7 @@ export async function GET(request: NextRequest) {
         inquiryExpired,
         directBalancePending: Boolean(direct?.pending),
         directBalanceAvailable: Boolean(direct) && !direct?.pending && (financials.balance ?? 0) >= 0.5 && chargesAvailable
-          && ['new', 'modified', 'confirmed'].includes(String(reservation.status).toLowerCase())
+          && confirmed
           && !charges.some(hasOpenHostawayCharge),
         balanceDueDate,
         charges,

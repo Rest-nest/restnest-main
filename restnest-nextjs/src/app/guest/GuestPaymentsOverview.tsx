@@ -26,13 +26,16 @@ export default function GuestPaymentsOverview({ payment, demo, initiallyFinalizi
         {!demo && (payment.directBalancePending || payment.directBalanceAvailable) ? finalizing
           ? <GuestBalancePayment amountCents={Math.round((payment.balance ?? 0) * 100)} due={money(payment.balance, payment.currency)} deadline={balanceDeadline}
             pending={payment.directBalancePending} onClose={() => setFinalizing(false)} onPaid={() => { setFinalizing(false); onRefresh() }} />
-          : <button type="button" className={styles.primaryAction} onClick={() => setFinalizing(true)}>{payment.directBalancePending ? 'Check payment status' : 'Finalize payment'}</button>
+          : <button type="button" className={`${styles.primaryAction} ${styles.paymentBalanceAction}`} onClick={() => setFinalizing(true)}>{payment.directBalancePending ? 'Check payment status' : 'Finalize payment'}</button>
           : null}
         {payment.paymentUrl && (payment.balance ?? 0) > 0 && !payment.directBalanceAvailable && !payment.directBalancePending ? (
-          <a className={`${styles.primaryAction} ${styles.guestHostedPayment}`} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">
+          <a className={`${styles.primaryAction} ${styles.paymentBalanceAction}`} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">
             Continue to payment in Hostaway <span aria-hidden="true">↗</span>
           </a>
         ) : null}
+        {payment.inquiryCardSaved && !demo ? <p className={styles.bookingCardSaved}>
+          <span aria-hidden="true">✓</span> Card saved for this booking
+        </p> : null}
         <GuestPaymentActivity charges={payment.charges} available={payment.chargesAvailable} />
       </article>
       <article className={styles.paymentPanel}><p className={styles.eyebrow}>Here when you need us</p><h3>Payment assistance</h3>

@@ -625,6 +625,18 @@
 .paymentBalance>div{display:grid;gap:8px}
 .paymentBalance span{font-size:12px;color:var(--muted);line-height:1.7}
 .paymentBalance>strong{white-space:nowrap}
+.bookingCardSaved {
+  display: flex;
+  align-items: baseline;
+  gap: .625rem;
+  margin: 1.25rem 0 0;
+  padding-block-start: .875rem;
+  border-block-start: 1px solid var(--line);
+  color: var(--ink);
+  font-size: var(--guest-control);
+  font-weight: 600;
+}
+.bookingCardSaved > span { color: #6d583d; }
 .paymentActivityTitle{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#806a4d;margin:26px 0 12px}
 .guestPaymentList { margin: 0; padding: 0; list-style: none; }
 .guestPaymentItem {
@@ -658,9 +670,10 @@
   background: #f8edeb;
   color: #82342c;
 }
-.guestHostedPayment { margin-top: 1rem; }
+.paymentBalanceAction,
+.paymentBalance + .paymentPanel { margin-block-start: 1rem; }
 @media (max-width: 480px) {
-  .guestHostedPayment { justify-content: center; width: 100%; }
+  .paymentBalanceAction { justify-content: center; inline-size: 100%; }
 }
 .paymentHint{font-size:12px;line-height:1.8;color:var(--muted);margin:14px 0 0}
 .paymentPanelActions{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}
@@ -781,7 +794,6 @@
   .externalActions>*{width:100%}
 }
 
-.dashboard .stayPaymentActions .primaryAction { color: var(--ink); }
 @media (max-width: 700px) {
   .dashboard .stayCardWithPayment .stayTop { min-height: 226px; padding-block: 1.25rem; }
   .dashboard .stayCardWithPayment .stayTop h1 { font-size: clamp(2rem, 8vw, 2.75rem); }
@@ -832,18 +844,40 @@
 }
 
 .inquiryFinalize h3 { margin: 0 0 1rem; font-size: clamp(1.5rem, 3vw, 2rem); }
+.inquiryFinalizeStatus {
+  inline-size: 100%;
+  max-inline-size: 36rem;
+  justify-self: center;
+  padding-block: clamp(1.5rem, 4vw, 2.5rem);
+  text-align: center;
+}
+.inquiryFinalizeStatus h3 { margin-block-end: .5rem; }
+.inquiryFinalizeStatus .paymentHint { max-inline-size: 38ch; margin: 0 auto; }
+.inquiryFinalizeStatus .inquiryFinalizeActions { justify-content: center; }
+.inquiryProgress {
+  display: block;
+  inline-size: 1.625rem;
+  block-size: 1.625rem;
+  margin: 0 auto 1rem;
+  border: 2px solid var(--line);
+  border-block-start-color: var(--gold);
+  border-radius: 50%;
+  animation: inquiry-spin .85s linear infinite;
+}
+@keyframes inquiry-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .inquiryProgress { animation: none; }
+}
 .inquiryCardForm { max-width: 34rem; }
 .inquiryCardForm > p { margin: 0 0 1rem; }
 .inquiryFinalizeActions { display: flex; flex-wrap: wrap; gap: .625rem; margin-top: 1.25rem; }
 .dashboard .inquiryFinalize button { justify-content: center; min-height: 44px; }
 .dashboard .inquiryFinalize button:focus-visible { outline: 2px solid #675036; outline-offset: 3px; }
-.dashboard .inquiryActions .primaryAction,
 .dashboard .inquiryFinalize form > button[type='submit'] {
   border-color: var(--gold);
   background: var(--gold);
   color: #fff;
 }
-.dashboard .inquiryActions .primaryAction:hover:not(:disabled),
 .dashboard .inquiryFinalize form > button[type='submit']:hover:not(:disabled) { background: #bda88c; }
 
 @media (max-width: 700px) {
