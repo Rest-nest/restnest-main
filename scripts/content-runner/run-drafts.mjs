@@ -99,9 +99,13 @@ async function workerRequest(config, path, body, { timeoutMs } = {}) {
  * The probe request is deliberately not the claim: it is `GET /admin/counts` with no
  * Authorization header, which nginx proxies to the Worker and the Worker answers 401
  * `unauthenticated`. That is the same hop a claim takes, it writes nothing to D1, and it
- * cannot spend an attempt. `/health` would be wrong here for the reason recorded in
- * selfTest: staging's nginx has no `location = /health`, so the SPA answers it and the
- * Worker never gets the request.
+ * cannot spend an attempt. `/health` was rejected here for a reason that no longer holds:
+ * until 2026-12-11 staging's nginx had no `location = /health`, so the SPA answered that
+ * path with a 200 and the Worker never saw the request. nginx now has one
+ * (scripts/add-health-location.sh) and this probe's DEFAULT_API_ORIGIN is the staging host,
+ * so /health would reach the Worker. /admin/counts stays the better of the two regardless:
+ * its 401 `unauthenticated` also proves the auth gate ran, which an unauthenticated 200 from
+ * /health cannot show.
  *
  * Runs only on a failure that already cost the poll (measured 79 claim aborts in 24,598
  * polls over 2026-12-05..12-10), and abandons itself after budgetMs whatever it is doing.
@@ -446,10 +450,13 @@ async function selfTest(config) {
   }
 
   await check('worker reachable', async () => {
-    // Not /health: staging's nginx has no `location = /health`, so that path is
-    // answered by the SPA's index.html with a 200 and proves nothing about the
-    // Worker. /admin/counts is proxied, and only the Worker answers it with 401
-    // `unauthenticated` JSON -- a static root cannot produce that.
+    // Not /health. Until 2026-12-11 that was forced: staging's nginx had no
+    // `location = /health`, so the path was answered by the SPA's index.html with a 200 and
+    // proved nothing about the Worker. nginx has had one since (scripts/add-health-location.sh)
+    // and this config's default origin is the staging host, so /health would now reach the
+    // Worker. /admin/counts is still the better probe: only the Worker answers it with 401
+    // `unauthenticated` JSON, which also proves the auth gate ran -- a static root cannot
+    // produce that, and an unauthenticated 200 from /health cannot show it.
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 15_000)
     try {

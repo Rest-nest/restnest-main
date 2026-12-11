@@ -454,14 +454,21 @@ fi
 # no naturally-unsafe object to catch. Header presence is the proof of *which* bundle is
 # deployed; the type rule below is the invariant that must never break.
 #
-# Media is fetched from $WORKER_ORIGIN, not $BASE, and measured 2026-12-07 says why:
-# staging.restnest.ca has no `location /media`, so nginx's SPA catch-all answers every
+# Media is fetched from $WORKER_ORIGIN, not $BASE. Measured 2026-12-07 that was forced:
+# staging.restnest.ca had no `location /media`, so nginx's SPA catch-all answered every
 # media path with index.html — HTTP/2 200, content-type: text/html, cf-cache-status: HIT,
-# x-robots-tag: noindex — while the same path on the Worker origin returns image/jpeg.
-# Probing the browser origin would therefore assert that a React bundle types R2 objects.
-# It is the same trap as /health above — that one now has a `location = /health`
-# (2026-12-11, scripts/add-health-location.sh) and /media still has none — and it
-# is also why rows store absolute Worker-origin media URLs instead of root-relative ones.
+# x-robots-tag: noindex — while the same path on the Worker origin returned image/jpeg, and
+# probing the browser origin would have asserted that a React bundle types R2 objects.
+# On 2026-12-11 scripts/add-media-location.sh gave both staging blocks `location ^~ /media/`,
+# so $BASE now returns the same bytes as $WORKER_ORIGIN: proved by md5 equality across the
+# media host, the Worker origin and $BASE for two real keys, and again from the origin's own
+# :80 and :443 listeners via --resolve, which the Cloudflare edge cannot exercise.
+# The gate still probes $WORKER_ORIGIN, for the reason given at /health above: it is the
+# origin that runs the bundle, so a broken nginx proxy cannot mask a Worker problem and a
+# Worker problem cannot mask a broken proxy. What changed is that $BASE is no longer *wrong*
+# here — but conflating the two would still turn one signal into two that agree by
+# construction. Rows still store absolute media URLs, which is what makes the media host a
+# var flip rather than a rebuild.
 echo "==> media is typed by the Worker, not by the file (RN-S5) @ $WORKER_ORIGIN"
 # The write half needs a session, so only its reachability is assertable from here: 401
 # rather than 404 is the marker that POST /admin/media shipped and the gate runs before

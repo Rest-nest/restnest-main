@@ -50,13 +50,20 @@ MEDIA_BASE_URL="${MEDIA_BASE_URL%/}"
 # The Worker's OWN origin, and since step 9b it can no longer be derived from
 # MEDIA_BASE_URL: that var is now the cookieless media host, while three consumers read
 # MEDIA_ORIGIN as "the origin that still carries everything" — the census's catalog, the
-# media check's LIVE_API, and the gate's live API side. Pointing them at the media base
-# would send two of them at a host whose /health is a 404, and the third at a host where
-# its own media assertion would pass vacuously: https://staging.restnest.ca has no
-# `location /media`, so nginx answers every media path there with the SPA's index.html at
-# 200 text/html instead of the bytes (KNOWN_ISSUES, RN-S5). Derived from the tracked toml's
-# `name` plus the account's workers.dev subdomain, so it follows a Worker rename instead of
-# pinning a host; RN_WORKERS_DEV_SUBDOMAIN overrides the latter.
+# media check's LIVE_API, and the gate's live API side. Pointing them at the media base would
+# send two of them at a host whose /health is a 404, and a media assertion run there proves
+# only that the media host serves media, which is the thing already assumed. Derived from the
+# tracked toml's `name` plus the account's workers.dev subdomain, so it follows a Worker
+# rename instead of pinning a host; RN_WORKERS_DEV_SUBDOMAIN overrides the latter.
+#
+# Why not https://staging.restnest.ca, the other obvious "everything" host: until 2026-12-11
+# it had no `location /media`, so nginx answered every media path there with the SPA's
+# index.html at 200 text/html instead of the bytes, and a media assertion against it passed
+# without testing anything (KNOWN_ISSUES, RN-S5). scripts/add-media-location.sh added
+# `location ^~ /media/` to both staging blocks that day, and its gate proved md5 equality
+# against this origin and against the media host for two real keys, so that particular
+# vacuous pass is gone. The rule survives it: probe the origin that runs the bundle, so a
+# broken proxy cannot hide a Worker fault and a Worker fault cannot hide a broken proxy.
 _MC_WORKER_NAME="$(_mc_toml_var name)"
 MEDIA_ORIGIN="${MEDIA_ORIGIN:-https://${_MC_WORKER_NAME:-restnest-staging-api}.${RN_WORKERS_DEV_SUBDOMAIN:-restnest}.workers.dev}"
 MEDIA_ORIGIN="${MEDIA_ORIGIN%/}"
