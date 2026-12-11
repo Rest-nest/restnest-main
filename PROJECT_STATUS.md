@@ -1,7 +1,7 @@
 # RestNest Project Status
 
-**Last updated:** 2026-12-01  
-**Status:** D1 target accepted for staging; staging D1 created and data-level parity verified; production untouched.
+**Last updated:** 2026-12-11  
+**Status:** D1 target accepted for staging; staging D1 created, data-level parity verified and the staging Worker live on `staging.restnest.ca`; production untouched. See "Migration, security and the content queue, 2026-12-02 → 2026-12-11" below for what happened after the 12-01 snapshot.
 
 ## Confirmed product decisions
 
@@ -90,6 +90,8 @@ Local reference commit `d309765` in `/root/restnest-app` (`main` ahead of `origi
 
 Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.js lint command now runs but still reports pre-existing errors; they are not suppressed or claimed fixed.
 
+**Annotation, 2026-12-11: rows 2 and 3 of the table above were true on 2026-11-28 and false from 2026-12-02.** The merges `d2812ae` and `ea4d9a0` resolved both files back to the pre-repair handover snapshot `9918387`, and simplified history hides it — `git log -- <path>` shows a single commit and `git log -S` finds nothing, so the repairs looked like they had never been made. A third repair made *after* the import — `bdb010f`'s `lucide-react@^0.446.0` declaration, added because the first CI run caught `TS2307` — was reverted by the same merges, which is why the legacy job has been red since. All three are restored verbatim from their verified commits (`dccf9c5`, `389dec7`, `eb1002f`); row 1 survived. The verification column is also weaker than it reads: `npm run build` inside `restnest-react/` on the VPS exits 0 even with the dependency undeclared, because the root admin app's `node_modules` satisfies the import by upward resolution. The honest verification is an isolated copy — `git archive` into a clean directory, built in a `node:22` container — which is what reproduced CI's single `TS2307` and what proves the fix. Details in `CHANGELOG.md` for 2026-12-11 and `KNOWN_ISSUES.md` under "Build and tooling".
+
 ## Canonical source import and CI (Phase 2, commit `4d41e47` + `accda39`)
 
 - [x] All 560 tracked source files imported into `Rest-nest/restnest-main` from source commit `d309765`, including the three repairs. Canonical `README.md` preserved; source README saved as `README.source.md`. No `.env` files or secrets included.
@@ -167,6 +169,26 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 - [ ] Application integration is not complete: photo managers, users/RPC, guest-portal settings and analytics still call Supabase directly.
 - [ ] No browser E2E journeys, Hostaway/booking reconciliation, realtime latency measurement, DNS change or production deployment have been performed.
 
+## Migration, security and the content queue, 2026-12-02 → 2026-12-11
+
+Back-filled on 2026-12-11 from the repository's own records (`CHANGELOG.md`, `KNOWN_ISSUES.md`, `docs/security/`, `docs/database/`) and from the staging Worker's published versions. This summarises what those records say; it is not a fresh re-verification of ten days of work. Commits and Worker versions are quoted as recorded, and **every SHA recorded before 2026-12-05 is stale** because history was rewritten that day.
+
+**Staging is live.** The public site and the admin panel are served from the D1/Worker/R2 stack on the VPS at `staging.restnest.ca` (preview on `:8443`), media from the R2-backed `media-staging.restnest.ca`, and the content runner is a systemd unit polling the Worker's queue. Re-checked on 2026-12-11: `GET /health` → 200, `restnest-content-runner.service` → `active`, one `tick_failed` in the preceding three hours.
+
+**Production `restnest.ca` DNS, data and mail were not modified.** Two production-mail defects were found and deliberately left for an owner decision: two apex SPF rows (SPF `permerror` per RFC 7208 §4.1, which makes the record inert) and three `_dmarc` policies, with a third mail path (`send`/`rsend` → `*.forge.rmta.net`) able to forge the domain.
+
+**The `*.restnest.ca` wildcard pointing at `65.108.145.78` was deleted on 2026-12-08.** It was one record, not four: `api`, `media` and `cdn` had never been rows, the wildcard simply counted three times. The zone went 37 → 36 records and the phantom names now return NXDOMAIN. Evidence in `docs/security/MEDIA_COOKIELESS_ORIGIN_PLAN.md` §14.
+
+**Security review RN-S1…RN-S33 ran across the week.** The changes that moved live staging behaviour, with the Worker versions recorded for them: media content-type allowlisting on write and read (`c84e79c8`); the `/media` CORS narrowing from wildcard to allowlist echo (`e83122d9`), with a census of 1,649/1,649 objects refusing a foreign origin; the tightened `ALLOWED_ORIGINS` allowlist (`615d284`/`0e79519`, live as `8480ac74`), where `.dev.vars` replaced `[vars]` and an `ALLOWED_ORIGIN` alias had been a live grant path; and the cookieless media origin (`ee08f59` + `36b3f9a`, deployed as `8480ac74-fec2-4356-9c21-83c5b3d3168b`, then `92dd4742` once `MEDIA_HOST` was set and the gate re-measured live on 2026-12-09). A leaked 12 MB D1 state directory was purged from git history, the two VPS backups holding it were deleted, and the exposed staging sessions were invalidated with a password reset. GitHub still holds unreachable objects (#54).
+
+**The content queue wedged and was fixed.** Three lost claims wedged the head of an unfiltered `ORDER BY created_at ASC LIMIT 1` queue forever and starved every healthy job behind it silently. An attempt is now counted when a result is *reported* rather than when a job is *claimed*, and the claim handler retires a `queued` row that can never be claimed inside a bounded `CONTENT_CLAIM_PICKS = 5` loop (`65ae5f8`, live 2026-12-11 as Worker `514a59cb-9423-4325-aefc-9212b4261451`). A separate 2026-12-07 freeze was the account-wide D1 write quota rather than application code: the stale-job reap was an unconditional UPDATE on a ~20 s poll (~4,100 writes/day) and is now gated by `hasStaleJobQuery`.
+
+**The runner's poll stall has an address family.** Over 1,000 transport-log lines, all 20 stalls started on an IPv6 Cloudflare edge (11/248 = 4.4%, 9/241 = 3.7%) while 0 of 510 IPv4 attempts stalled and every IPv4 attempt answered 200. Keepalive is not the win it appeared to be: a successful connect costs p50 0.016 s against a healthy `request_time` p50 of 0.437 s. Three fixes are supported by the data and all three need the operator; none is in. `content-engine:dev` remains missing from `package.json` and deliberately not guessed at.
+
+**CI was red for a week and is now five of five green** — run `48851763814` at `eb1002f`, `completed` / `success`, every job green and no step `skipped`. Two independent causes. The admin job ran `npm test`, `npm run content-engine:typecheck` and `npm run content-engine:test` while the root `package.json` defined none of them, so the step died on `Missing script: "test"` and the engine steps were `skipped` behind it; all three are restored and verified against the tree (29 helper tests, engine typecheck rc 0, 9 engine tests). The legacy job was red on `PropertyGallery.tsx` JSX syntax errors and on an undeclared `lucide-react`; both were lost in the 2026-12-02 merges `d2812ae`/`ea4d9a0` and restored verbatim at `389dec7` and `eb1002f`. **The trap that cost the week: building a sub-app inside the monorepo working tree is not a faithful CI proxy** — the root admin app's `node_modules` satisfies an undeclared import by upward resolution, so `npm run build` in `restnest-react/` exited 0 while CI exited 2. Sub-app builds are now verified from an isolated `git archive` in a `node:22` container.
+
+**Three build-time side effects were found in the legacy app; one is fixed, two are recorded.** `postbuild` runs `scripts/ping-search-engines.mjs`, which POSTs eight production `restnest.ca` URLs to Bing, Yandex and IndexNow.org unless `RESTNEST_INDEXNOW=true` — the gate was lost in the same merges and restored at `dccf9c5`, and CI was protected only by `tsc -b` failing, since npm runs `postbuild` solely when `build` succeeds. `vite.config.ts` and `scripts/generate-sitemap-routes.mjs` embed a Supabase anon JWT and default to `https://supabase.restnest.ca`, querying published slugs at config-load time on every build including CI's; it is read-only and its failure is swallowed by a `try`/`catch` that only logs, so an unreachable project shrinks the sitemap silently. Both are owner decisions, not fixes made here.
+
 ## Not yet verified
 
 - [x] Live database provider, schema, object inventory and production row counts verified read-only through the Supabase MCP export.
@@ -197,9 +219,9 @@ Logs: `/tmp/react-build-final.log`, `/tmp/next-lint-final.log`. Note: the Next.j
 | D1 staging migration | Data-level parity verified | `worker/`, `docs/database/D1_STAGING.md`; 38/38 counts, 17,633 rows, FK check clean | Auth, storage, realtime, RLS replacement; functional parity |
 | D1 application rewrite | Phase 4 in progress | Admin auth adapter, generic row API, counts, bookings/accounting, cursor polling, accounting store migration and 17 Worker tests; core admin hooks migrated | Remaining admin components (photo/users/analytics), browser E2E, cutover |
 | D1 cutover readiness | Plan, rollback drill, parity and reconciliation evidence | `docs/database/D1_PARITY_VERIFICATION.md`, `D1_ROLLBACK_TEST.md`, `D1_RECONCILIATION.md`, `D1_ADMIN_API.md`, `D1_PRODUCTION_CUTOVER_PLAN.md` | Browser E2E, remaining client migration, explicit production approval |
-| CI and staging | CI green, staging pending | `.github/workflows/ci.yml` active; run `46171646831` success (4/4 jobs); first run caught and fixed undeclared dependency | Cloudflare access, real secrets |
+| CI and staging | CI 5/5 green; staging live | Run `48851763814` (`eb1002f`) `completed`/`success`, every job green, no step skipped; staging Worker `/health` 200 and the runner `active` on 2026-12-11 | Sub-app builds must be verified from an isolated copy, never the monorepo tree |
 | Public website | Ready for parity audit | Next.js 16 and legacy Vite apps imported into canonical; builds verified | Feature-parity matrix; pre-existing lint errors |
-| Source tooling repairs | Imported | Canonical commit `4d41e47` contains all three repairs | None |
+| Source tooling repairs | Three lost in merges, three restored | All three were at `4d41e47`; the 12-02 merges `d2812ae`/`ea4d9a0` reverted the IndexNow gate and the gallery fix and also removed `bdb010f`'s `lucide-react` declaration. Restored verbatim at `dccf9c5`, `389dec7`, `eb1002f`; the Next.js lint repair survived | The legacy tree's future is still an owner decision (RN-S15 / RN-S25 / RN-S33); the Supabase URL default in its build config is untouched |
 | Admin application | Builds; automation UI added | Vite React admin with First-party tab and Content Studio; build exit 0 | 182 admin lint errors (scoped) |
 | Core integrations | Not started | Hostaway/Twilio/Mailgun/Resend references found | Credentials and runtime verification |
 | Analytics | Code complete, staging pending | Consent-gated collector, migrations, adapters and admin panel; 45/45 tests pass | No live DB or provider credentials; retention policy unconfirmed |
