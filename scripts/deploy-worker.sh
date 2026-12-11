@@ -43,6 +43,13 @@ fi
 FOREIGN_ORIGIN="https://attacker.example"   # never allowlisted; CSRF probe source
 BOGUS_COOKIE="restnest_session=$(printf '0%.0s' {1..64})"
 FAILED=0
+# Where probe() puts a response body. A file rather than a variable because bash
+# drops NUL bytes from command substitution and says so on stderr ("warning: command
+# substitution: ignored null byte in input") -- which the RN-S5 media probe triggered on
+# every JPEG, noise in a script whose whole job is a readable gate. mktemp so two runs on
+# one box cannot read each other's leftovers, and the trap keeps /tmp clean on any exit.
+PROBE_BODY="$(mktemp "${TMPDIR:-/tmp}/restnest-probe-body.XXXXXX")"
+trap 'rm -f "$PROBE_BODY"' EXIT
 
 if [[ -z "${SKIP_DEPLOY:-}" ]]; then
   if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
@@ -86,11 +93,20 @@ wait_for_bundle() {
 
 probe() { # <label> <expected-code(s, |-separated)> <curl args...>
   local label="$1" expected="$2"; shift 2
-  local attempt out code body mark
+  local attempt code body mark
   for attempt in 1 2; do
-    out=$(curl -s -m 20 -w '\n%{http_code}' "$@") || out=$'\n000'
-    code="${out##*$'\n'}"
-    body="${out%$'\n'*}"
+    # Body to $PROBE_BODY, status to stdout. The old form piped both through one
+    # variable (`-w '\n%{http_code}'`, then split on the last newline), which made the
+    # status depend on the body's own newlines and handed every binary response to bash's
+    # NUL-stripping. curl prints 000 and exits non-zero on a connect failure, so the
+    # fallback is only for the case where it prints nothing at all.
+    code=$(curl -s -m 20 -o "$PROBE_BODY" -w '%{http_code}' "$@" 2>/dev/null) || code=000
+    [[ "$code" =~ ^[0-9]{3}$ ]] || code=000
+    # First 512 bytes kept as printable ASCII only: a preview of what the endpoint said,
+    # not a dump of what it transferred. Dropping the other bytes rather than just the NULs
+    # is what keeps the log plain text -- the RN-S5 probe fetches a JPEG, and its remaining
+    # high bytes made every grep on the deploy output answer "binary file matches".
+    body=$(head -c 512 "$PROBE_BODY" 2>/dev/null | LC_ALL=C tr -cd ' -~' || true)
     [[ "$code" =~ ^($expected)$ ]] && break
     # Only the retry is quiet; a second failure prints below as it always did.
     [[ "$attempt" == 1 ]] && { printf '  [....] %-40s %s, retrying\n' "$label" "$code"; sleep 15; }
