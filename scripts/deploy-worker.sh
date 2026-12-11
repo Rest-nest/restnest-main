@@ -28,10 +28,16 @@ BASE="${STAGING_BASE:-https://staging.restnest.ca}"
 # Origin the deployed SPA actually sends, and which ALLOWED_ORIGINS lists
 # (worker/wrangler.toml). Overridable so the same probes run against a local sim.
 SAME_ORIGIN="${SAME_ORIGIN:-https://staging.restnest.ca}"
-# Origin whose /health is the Worker's own JSON. It cannot be $BASE: nginx has no
-# `location = /health`, so that path falls through to `location /` and answers the
-# SPA's index.html with a 200 -- a "health 200" probe on $BASE proves the host is up
-# and nothing about which bundle is deployed. A local sim serves both, so it falls
+# Origin whose /health is the Worker's own JSON. It was $BASE's problem, not
+# $BASE's address: nginx had no `location = /health`, so that path fell through to
+# `location /` and answered the SPA's index.html with a 200 -- a "health 200" probe
+# on $BASE proved the host was up and nothing about which bundle was deployed. On
+# 2026-12-11 `scripts/add-health-location.sh` gave both staging blocks an exact
+# `location = /health` proxying the Worker, so $BASE/health now answers the same
+# JSON. This gate still probes WORKER_ORIGIN, deliberately: it is the origin that
+# runs the bundle, so a broken nginx proxy cannot mask a Worker problem and a
+# Worker problem cannot mask a broken proxy -- conflating the two would turn one
+# signal into two that agree by construction. A local sim serves both, so it falls
 # back to $BASE there.
 if [[ -n "${WORKER_ORIGIN:-}" ]]; then
   :
@@ -453,8 +459,9 @@ fi
 # media path with index.html — HTTP/2 200, content-type: text/html, cf-cache-status: HIT,
 # x-robots-tag: noindex — while the same path on the Worker origin returns image/jpeg.
 # Probing the browser origin would therefore assert that a React bundle types R2 objects.
-# It is the same trap as /health above, and it is also why rows store absolute
-# Worker-origin media URLs instead of root-relative ones.
+# It is the same trap as /health above — that one now has a `location = /health`
+# (2026-12-11, scripts/add-health-location.sh) and /media still has none — and it
+# is also why rows store absolute Worker-origin media URLs instead of root-relative ones.
 echo "==> media is typed by the Worker, not by the file (RN-S5) @ $WORKER_ORIGIN"
 # The write half needs a session, so only its reachability is assertable from here: 401
 # rather than 404 is the marker that POST /admin/media shipped and the gate runs before
