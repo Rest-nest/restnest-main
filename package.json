@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test src/lib/*.test.mjs scripts/content-runner/*.test.mjs",
+    "content-engine:typecheck": "tsc --noEmit -p admin-server/tsconfig.json",
+    "content-engine:test": "files=$(find admin-server/src -name '*.test.mjs' | sort); if [ -z \"$files\" ]; then echo 'no admin-server engine tests found'; exit 1; fi; tsx --test $files"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",
