@@ -11,6 +11,7 @@ import {
   childEnv,
   contentFromResponse,
   describeEmptyResponse,
+  describeErrorCause,
   flattenMessages,
   formatLine,
   hostOf,
@@ -21,6 +22,8 @@ import {
   readConfig,
   redact,
   resolveHermesModel,
+  shouldLogIdle,
+  transportField,
   usageFromReport,
 } from './runner-core.mjs'
 
@@ -300,4 +303,79 @@ test('an answer with no text says which fix applies', () => {
   assert.match(describeEmptyResponse({ choices: [{ finish_reason: 'stop', message: { content: null, reasoning: 'only thinking' } }] }), /reasoning only/)
   assert.match(describeEmptyResponse({}), /no content field/)
   assert.equal(contentFromResponse({ choices: [{ message: { content: null, reasoning_content: 'thinking' } }] }), '')
+})
+
+// --- the transport question ------------------------------------------------
+//
+// 250 `tick_failed` lines are in this runner's journal since 2026-12-04 and not one of them
+// can say which phase of node -> Cloudflare -> nginx -> Cloudflare -> Worker it waited in.
+// These are the controls that make a failure line readable.
+
+test('a claim is held to a shorter ceiling than a report', () => {
+  assert.equal(config().claimTimeoutMs, 10_000)
+  assert.equal(config({ RUNNER_CLAIM_TIMEOUT_MS: '12000' }).claimTimeoutMs, 12_000)
+  assert.equal(config({ RUNNER_CLAIM_TIMEOUT_MS: '250' }).claimTimeoutMs, 2_000, 'clamped up: a sub-second ceiling would abort on load spike alone')
+  assert.equal(config({ RUNNER_CLAIM_TIMEOUT_MS: '999999' }).claimTimeoutMs, 60_000)
+  assert.equal(config({ RUNNER_CLAIM_TIMEOUT_MS: 'soon' }).claimTimeoutMs, 10_000, 'unreadable is not a crash')
+  // The ordering is the point: a poll cycle must fail and retry inside its own cadence,
+  // while a report is allowed to wait longer because losing one costs a finished draft.
+  assert.ok(config().claimTimeoutMs < config().reportTimeoutMs)
+})
+
+test('a failure says what the socket reported, not just that fetch failed', () => {
+  // The real shapes, from node 24: an aborted ceiling arrives as a DOMException with no
+  // cause, an unreachable path arrives as TypeError('fetch failed') with the syscall
+  // underneath it.
+  const aborted = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })
+  assert.equal(describeErrorCause(aborted), 'AbortError This operation was aborted')
+
+  const timedOut = Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('connect ETIMEDOUT 104.21.81.117:443'), { code: 'ETIMEDOUT' }),
+  })
+  const described = describeErrorCause(timedOut)
+  assert.match(described, /ETIMEDOUT/, 'the code survives')
+  assert.match(described, /104\.21\.81\.117:443/, 'and so does the edge address, which is the part curl prints and fetch never did')
+  assert.ok(described.indexOf('ETIMEDOUT') === described.lastIndexOf('ETIMEDOUT'), 'stated once, not three times')
+
+  const resolver = new AggregateError(
+    [Object.assign(new Error('queryA EAI_AGAIN staging.restnest.ca'), { code: 'EAI_AGAIN' })],
+    'all queries failed for staging.restnest.ca',
+  )
+  assert.match(describeErrorCause(Object.assign(new TypeError('fetch failed'), { cause: resolver })), /EAI_AGAIN/)
+
+  assert.equal(describeErrorCause(undefined), '')
+  assert.equal(describeErrorCause({}), '')
+  // A deep chain is truncated rather than dumped, because it goes into a journal field.
+  assert.ok(describeErrorCause(Object.assign(new Error('a'), { cause: Object.assign(new Error('b'), { cause: Object.assign(new Error('c'), { cause: new Error('d') }) }) })).split(' <- ').length <= 3)
+})
+
+test('phase timings read in the order the path spends them', () => {
+  assert.equal(
+    transportField({ dns: 3.4, connect: 28.6, tls: 41, ttfb: 30_012, total: 30_085, address: '104.21.81.117,172.67.159.208' }),
+    'dns=3ms connect=29ms tls=41ms ttfb=30012ms total=30085ms via=104.21.81.117,172.67.159.208',
+  )
+  // A probe that died at connect must not look like one that got a slow answer.
+  assert.equal(transportField({ dns: 4, connect: 2_998 }), 'dns=4ms connect=2998ms')
+  assert.equal(transportField({ ttfb: 12 }), 'ttfb=12ms')
+  assert.equal(transportField({}), '')
+  assert.equal(transportField(undefined), '')
+  assert.equal(transportField({ dns: -5 }), 'dns=0ms')
+  assert.equal(transportField({ dns: 4, address: 'has space "quoted"' }), 'dns=4ms via=hasspacequoted')
+})
+
+test('an idle poll says something without filling the journal', () => {
+  // First observation of a state always prints.
+  assert.equal(shouldLogIdle({ reason: 'queue_empty', previousReason: null, sinceLastMs: 0 }), true)
+  // Then it is quiet for five minutes, and says it again rather than going silent forever.
+  assert.equal(shouldLogIdle({ reason: 'queue_empty', previousReason: 'queue_empty', sinceLastMs: 60_000 }), false)
+  assert.equal(shouldLogIdle({ reason: 'queue_empty', previousReason: 'queue_empty', sinceLastMs: 301_000 }), true)
+  // A tick that produced work is not idle news.
+  assert.equal(shouldLogIdle({ reason: 'processed', previousReason: null, sinceLastMs: 0 }), false)
+  assert.equal(shouldLogIdle({ reason: '', previousReason: null, sinceLastMs: 0 }), false)
+  // The one that matters: rows waiting and nothing handed out is the 2026-12-10 failure, and
+  // it never waits for the throttle.
+  assert.equal(shouldLogIdle({ reason: 'claim_taken', previousReason: 'claim_taken', sinceLastMs: 1_000, queued: 4 }), true)
+  assert.equal(shouldLogIdle({ reason: 'retired_exhausted', previousReason: 'retired_exhausted', sinceLastMs: 1_000, queued: 1 }), true)
+  // queue_empty claiming a queued count is the Worker contradicting itself; not news.
+  assert.equal(shouldLogIdle({ reason: 'queue_empty', previousReason: 'queue_empty', sinceLastMs: 1_000, queued: 3 }), false)
 })

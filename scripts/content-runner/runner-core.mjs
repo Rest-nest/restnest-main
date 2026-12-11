@@ -81,6 +81,7 @@ Environment (see install-runner.sh, which prompts for the secrets):
   RUNNER_HERMES_MODEL          upstream model id for the proxy, default ${DEFAULT_HERMES_MODEL}
   RUNNER_HERMES_BIN            cli mode only, default /home/hermes/.local/bin/hermes
   RUNNER_POLL_SECONDS          idle wait between claims (default 20)
+  RUNNER_CLAIM_TIMEOUT_MS      ceiling for a claim round trip (default 10000)
   RUNNER_ALLOW_PRODUCTION_ORIGIN  must be '1' to point at restnest.ca
 `
 
@@ -158,6 +159,14 @@ export function readConfig(env = process.env) {
     maxJobs: clampNumber(env.RUNNER_MAX_JOBS, 1, 1, 5),
     timeoutMs: clampNumber(env.RUNNER_HERMES_TIMEOUT_MS, 420_000, 15_000, 1_800_000),
     reportTimeoutMs: clampNumber(env.RUNNER_REPORT_TIMEOUT_MS, 30_000, 5_000, 120_000),
+    // A claim is a read plus one guarded UPDATE; the Worker answers a healthy one in
+    // milliseconds, so the ceiling is short on purpose. It was safe to lower only once
+    // 65ae5f8 stopped counting an attempt for a claim whose response never arrived --
+    // before that, a 10 s ceiling on a 20 s poll would have spent a topic's three
+    // attempts on transport inside a minute. The report keeps its 30 s because losing a
+    // report really does cost a finished draft: only the stale-claim reaper brings the
+    // job back, up to 900 s later.
+    claimTimeoutMs: clampNumber(env.RUNNER_CLAIM_TIMEOUT_MS, 10_000, 2_000, 60_000),
     workDir,
     usageDir: `${workDir.replace(/\/+$/, '')}/usage`,
     cli: {
@@ -392,4 +401,87 @@ export function formatLine(level, event, fields = {}) {
 
 export function isHttpRetryable(status) {
   return status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504
+}
+
+/**
+ * The transport reason behind a failed fetch.
+ *
+ * Node reports every unreachable or aborted round trip as `TypeError: fetch failed`, and
+ * puts everything useful one level down in `.cause`: an `AbortError` when our own timer
+ * fired, a syscall error carrying `ETIMEDOUT` / `ECONNRESET` / `EPIPE` when a socket died,
+ * an `AggregateError` of `EAI_AGAIN` when the resolver never answered. The journal used to
+ * carry only the two messages node allows -- "fetch failed" and "This operation was
+ * aborted" -- which cannot separate a dead path from a slow Worker, and those need opposite
+ * fixes. Reads the chain up to three levels and never invents a cause: '' when there is
+ * nothing to report.
+ *
+ * No credential can appear here. The chain is socket-level, and the caller redacts again.
+ */
+export function describeErrorCause(error, { max = 180 } = {}) {
+  const steps = []
+  // With no cause underneath, the error itself is the whole story -- and its `name` is the
+  // part worth having, because `AbortError` says our ceiling fired while `TypeError` says
+  // the socket did.
+  let node = error?.cause ?? error
+  for (let depth = 0; node && depth < 3; depth += 1) {
+    if (typeof node === 'string') {
+      if (node.trim()) steps.push(node.trim())
+      break
+    }
+    const codes = Array.isArray(node.errors)
+      ? node.errors.map((inner) => String(inner?.code ?? inner?.name ?? '')).filter(Boolean).slice(0, 3).join(',')
+      : ''
+    const message = String(node.message ?? '').trim()
+    const name = String(node.name ?? '').trim()
+    const code = String(node.code ?? '').trim()
+    // The message usually carries the syscall and the address ("connect ETIMEDOUT
+    // 104.21.81.117:443"), so it leads; name and code only add themselves when the message
+    // did not already say them.
+    let step = message || name || code
+    if (codes && !step.includes(codes)) step = `${step} [${codes}]`
+    if (code && !step.includes(code)) step = `${step} ${code}`
+    if (name && name !== 'Error' && !step.includes(name)) step = `${name} ${step}`
+    if (step.trim()) steps.push(step.trim())
+    node = node.cause
+  }
+  return steps.join(' <- ').slice(0, max)
+}
+
+/**
+ * Socket timings as one journal field, in the order the path spends them: name resolution,
+ * TCP, TLS, then the wait for the first byte. Fields a probe never reached are absent
+ * rather than zero, so `dns=4ms connect=2998ms` reads as a connect problem and
+ * `dns=4ms connect=31ms tls=44ms ttfb=30012ms` reads as one on the far side.
+ */
+export function transportField(timings = {}) {
+  const order = [['dns', 'dns'], ['connect', 'connect'], ['tls', 'tls'], ['ttfb', 'ttfb'], ['total', 'total']]
+  const parts = []
+  for (const [key, label] of order) {
+    const value = Number(timings[key])
+    if (Number.isFinite(value)) parts.push(`${label}=${Math.max(0, Math.round(value))}ms`)
+  }
+  const address = String(timings.address ?? '').trim()
+  if (address) parts.push(`via=${address.replace(/[\s"]/g, '')}`)
+  return parts.join(' ')
+}
+
+/**
+ * Whether an idle poll earns a journal line.
+ *
+ * A runner that claims nothing is doing its job, and one line every 20 s is 4,300 lines a
+ * day of nothing happening. The opposite failure is what this exists for: 2026-12-10 had
+ * the queue report `queued` rows and hand out nothing, and `tick()` dropped the reason, so
+ * the journal stayed silent through all of it. Hence -- announce a state change, keep
+ * saying it at a slow cadence, and never throttle the one reason that means work exists
+ * and is not being handed out.
+ */
+export function shouldLogIdle({ reason, previousReason = null, sinceLastMs = null, queued = 0, everyMs = 300_000 } = {}) {
+  const clean = String(reason ?? '').trim()
+  if (!clean || clean === 'processed') return false
+  // `claim_taken` and `retired_exhausted` both mean a row is waiting and nobody got it.
+  // With one runner on one queue that should not happen while the queue is healthy, so
+  // every instance is worth reading, not one per five minutes.
+  if (Number(queued) > 0 && clean !== 'queue_empty') return true
+  if (clean !== String(previousReason ?? '')) return true
+  return !Number.isFinite(Number(sinceLastMs)) || Number(sinceLastMs) >= everyMs
 }

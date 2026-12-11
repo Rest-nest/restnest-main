@@ -12,9 +12,12 @@
 // opens a credential file and never logs one.
 
 import { spawn } from 'node:child_process'
+import dns from 'node:dns/promises'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import net from 'node:net'
 import { dirname } from 'node:path'
 import process from 'node:process'
+import tls from 'node:tls'
 import {
   ConfigError,
   USAGE,
@@ -22,6 +25,7 @@ import {
   childEnv,
   contentFromResponse,
   describeEmptyResponse,
+  describeErrorCause,
   flattenMessages,
   formatLine,
   inspectModelCatalogue,
@@ -31,6 +35,8 @@ import {
   readConfig,
   redact,
   resolveHermesModel,
+  shouldLogIdle,
+  transportField,
   usageFromReport,
 } from './runner-core.mjs'
 
@@ -50,7 +56,9 @@ function sleep(ms) {
 
 async function workerRequest(config, path, body, { timeoutMs } = {}) {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs ?? config.reportTimeoutMs)
+  const ceiling = timeoutMs ?? config.reportTimeoutMs
+  const timer = setTimeout(() => controller.abort(), ceiling)
+  const startedAt = Date.now()
   try {
     const response = await fetch(`${config.apiOrigin}${path}`, {
       method: body ? 'POST' : 'GET',
@@ -63,21 +71,157 @@ async function workerRequest(config, path, body, { timeoutMs } = {}) {
       signal: controller.signal,
     })
     const payload = await response.json().catch(() => ({}))
-    return { status: response.status, ok: response.ok, payload }
+    return { status: response.status, ok: response.ok, payload, ms: Date.now() - startedAt, ceilingMs: ceiling }
+  } catch (error) {
+    // What node says for a round trip that never finished is "This operation was aborted"
+    // or "fetch failed" -- a message about the call site, not about the path. 82 of those
+    // are in this runner's journal with nothing next to them. These four fields are what
+    // makes one readable: how long it actually waited, what it was allowed to wait, whether
+    // that was its own timer, and what the socket underneath reported.
+    error.elapsedMs = Date.now() - startedAt
+    error.ceilingMs = ceiling
+    error.timedOut = controller.signal.aborted
+    error.causeText = describeErrorCause(error)
+    throw error
   } finally {
     clearTimeout(timer)
   }
 }
 
+/**
+ * Measure the path to the API host phase by phase, after a round trip already failed.
+ *
+ * fetch cannot say where its time went, and the question the aborts kept raising -- is the
+ * wait in the node -> Cloudflare -> nginx -> Cloudflare -> Worker path, and in which of
+ * those hops -- needs numbers this process can produce itself. So this repeats the three
+ * steps the real request takes (getaddrinfo, TCP, TLS), then times one first byte.
+ *
+ * The probe request is deliberately not the claim: it is `GET /admin/counts` with no
+ * Authorization header, which nginx proxies to the Worker and the Worker answers 401
+ * `unauthenticated`. That is the same hop a claim takes, it writes nothing to D1, and it
+ * cannot spend an attempt. `/health` would be wrong here for the reason recorded in
+ * selfTest: staging's nginx has no `location = /health`, so the SPA answers it and the
+ * Worker never gets the request.
+ *
+ * Runs only on a failure that already cost the poll (measured 79 claim aborts in 24,598
+ * polls over 2026-12-05..12-10), and abandons itself after budgetMs whatever it is doing.
+ */
+async function transportProbe(config, { budgetMs = 8_000 } = {}) {
+  const url = new URL(config.apiOrigin)
+  const host = url.hostname
+  const secure = url.protocol !== 'http:'
+  const port = Number(url.port || (secure ? 443 : 80))
+  const timings = {}
+  const startedAt = Date.now()
+  const mark = (key) => { timings[key] = Date.now() - startedAt }
+  let socket = null
+  let stream = null
+  try {
+    const lookups = await dns.lookup(host, { all: true, verbatim: true })
+    mark('dns')
+    const addresses = lookups.map((entry) => entry.address).filter(Boolean)
+    if (addresses.length) timings.address = addresses.slice(0, 4).join(',')
+
+    socket = await new Promise((resolve, reject) => {
+      const plain = net.connect({ host, port })
+      plain.once('connect', () => resolve(plain))
+      plain.once('error', reject)
+      plain.setTimeout(budgetMs, () => plain.destroy(new Error(`connect exceeded ${budgetMs}ms`)))
+    })
+    mark('connect')
+
+    if (secure) {
+      stream = await new Promise((resolve, reject) => {
+        const wrapped = tls.connect({ socket, servername: host, ALPNProtocols: ['http/1.1'] })
+        wrapped.once('secureConnect', () => resolve(wrapped))
+        wrapped.once('error', reject)
+        wrapped.setTimeout(budgetMs, () => wrapped.destroy(new Error(`tls exceeded ${budgetMs}ms`)))
+      })
+      mark('tls')
+    } else {
+      stream = socket
+    }
+
+    const head = await new Promise((resolve, reject) => {
+      let settled = false
+      stream.once('data', (chunk) => {
+        settled = true
+        // The status line is the whole answer: 401 proves the Worker saw it, 504 proves
+        // nginx gave up on the Worker, and nothing at all proves the path is dead.
+        resolve(chunk.subarray(0, 40).toString('latin1').replace(/[\r\n]+/g, ' ').trim())
+      })
+      stream.once('error', reject)
+      stream.setTimeout(budgetMs, () => { if (!settled) reject(new Error(`ttfb exceeded ${budgetMs}ms`)) })
+      stream.write(`GET /admin/counts HTTP/1.1\r\nHost: ${host}\r\nAccept: application/json\r\nConnection: close\r\n\r\n`)
+    })
+    mark('ttfb')
+    if (head) timings.head = head
+    return timings
+  } catch (error) {
+    timings.error = redact(String(error?.code ?? error?.message ?? error), secrets).slice(0, 90)
+    return timings
+  } finally {
+    try { stream?.destroy?.() } catch { /* already gone */ }
+    try { socket?.destroy?.() } catch { /* already gone */ }
+    mark('total')
+  }
+}
+
+/** Journal fields for one probe. An unmeasured phase is absent, never zero. */
+function transportFields(transport) {
+  if (!transport) return { transport: 'probe unavailable' }
+  const out = { transport: transportField(transport) }
+  if (transport.error) out.probe_error = transport.error
+  if (transport.head) out.probe_head = transport.head
+  if (!out.transport) out.transport = 'nothing measured'
+  return out
+}
+
+/**
+ * A claim that came back and was refused still knows how long it took and what it was
+ * allowed to take, and the failure line is only worth reading if it says both: `500` after
+ * 29,981ms against a 10,000ms ceiling is a different event from `401` after 90ms.
+ */
+function namedClaimError(result, message) {
+  const error = new Error(message)
+  error.elapsedMs = result.ms
+  error.ceilingMs = result.ceilingMs
+  return error
+}
+
 async function claimJob(config) {
-  const result = await workerRequest(config, '/admin/content/jobs/claim', {})
+  let result
+  try {
+    result = await workerRequest(config, '/admin/content/jobs/claim', {}, { timeoutMs: config.claimTimeoutMs })
+  } catch (error) {
+    // A claim that threw is the only place this loop can see the path from the inside, and
+    // the failure is about to cost a poll, so spend one request finding out which phase.
+    error.transport = await transportProbe(config)
+    throw error
+  }
+  // A slow claim that still succeeds is the leading indicator of the stall: the poll is
+  // eating half its ceiling, which is what the next one failing looks like one poll early.
+  if (result.ms * 2 >= config.claimTimeoutMs) {
+    log('warn', 'claim_slow', { ms: result.ms, ceiling_ms: config.claimTimeoutMs, status: result.status })
+  }
   // 503 means the Worker has no HUDS_RUNNER_TOKEN yet, 401 means the wrong one.
   // Both are configuration, not a queue problem, so they surface as their own text.
-  if (result.status === 503) throw new Error('worker refused: runner token is not configured on the Worker')
-  if (result.status === 401) throw new Error('worker refused: runner token does not match HUDS_RUNNER_TOKEN')
-  if (!result.ok) throw new Error(`claim failed with ${result.status}`)
+  if (result.status === 503) throw namedClaimError(result, 'worker refused: runner token is not configured on the Worker')
+  if (result.status === 401) throw namedClaimError(result, 'worker refused: runner token does not match HUDS_RUNNER_TOKEN')
+  if (!result.ok) {
+    const error = namedClaimError(result, `claim failed with ${result.status} after ${result.ms}ms`)
+    error.transport = await transportProbe(config)
+    throw error
+  }
   if (!result.payload.job) {
-    return { job: null, reason: String(result.payload.reason ?? (Number(result.payload.queued ?? 0) > 0 ? 'claim_taken' : 'queue_empty')) }
+    return {
+      job: null,
+      ms: result.ms,
+      // `reason` is what the Worker decided (queue_empty / claim_taken / retired_exhausted);
+      // the fallback keeps an older bundle's answer readable.
+      reason: String(result.payload.reason ?? (Number(result.payload.queued ?? 0) > 0 ? 'claim_taken' : 'queue_empty')),
+      queued: Number(result.payload.queued ?? 0),
+    }
   }
   return { job: result.payload.job, prompt: result.payload.prompt ?? {}, contract: result.payload.contract ?? {} }
 }
@@ -276,6 +420,11 @@ async function processJob(config, claim) {
   }
 }
 
+/**
+ * One cycle. An idle claim returns `{ job: null, reason, queued, ms }` and the caller
+ * decides whether that earns a journal line (shouldLogIdle) -- it used to be discarded
+ * here, which is why a queue that reported work and handed out nothing left no trace.
+ */
 async function tick(config) {
   const claim = await claimJob(config)
   if (!claim.job) return claim
@@ -456,6 +605,10 @@ async function main() {
     production: config.production ? 'YES' : 'no',
     poll_seconds: config.pollSeconds,
     max_jobs: args.maxJobs ?? config.maxJobs,
+    // Printed so a later `claim_idle`/`tick_failed` line can be read against the ceiling
+    // that was in force then. Two builds of this runner differ only here.
+    claim_ceiling_ms: config.claimTimeoutMs,
+    report_ceiling_ms: config.reportTimeoutMs,
     hermes: config.mode === 'cli' ? config.cli.bin : config.http.url,
     model: config.mode === 'cli' ? (config.cli.model || 'agent default') : config.http.model,
   })
@@ -476,6 +629,9 @@ async function main() {
   process.on('SIGINT', () => stop('SIGINT'))
 
   let consecutiveFailures = 0
+  // Last idle state the loop wrote about, so a queue that stays empty says so once every
+  // five minutes instead of once every twenty seconds.
+  const idle = { reason: null, at: 0 }
   while (!stopping) {
     const perTick = args.maxJobs ?? config.maxJobs
     let processed = 0
@@ -484,14 +640,44 @@ async function main() {
         const outcome = await tick(config)
         if (outcome.reason === 'processed') processed += 1
         consecutiveFailures = 0
-        if (!outcome.job) break
+        if (!outcome.job) {
+          if (shouldLogIdle({
+            reason: outcome.reason,
+            previousReason: idle.reason,
+            sinceLastMs: Date.now() - idle.at,
+            queued: outcome.queued,
+          })) {
+            log('info', 'claim_idle', {
+              reason: outcome.reason,
+              queued: outcome.queued ?? 0,
+              ms: outcome.ms,
+              ceiling_ms: config.claimTimeoutMs,
+            })
+            idle.reason = outcome.reason
+            idle.at = Date.now()
+          }
+          break
+        }
       } catch (error) {
         consecutiveFailures += 1
         const waitSeconds = Math.min(300, config.pollSeconds * 2 ** Math.min(consecutiveFailures, 5))
-        log('error', 'tick_failed', {
+        const fields = {
           error: redact(error instanceof Error ? error.message : String(error), secrets),
           retry_in_seconds: waitSeconds,
-        })
+          // Which ceiling this failure is against: a claim is held to
+          // RUNNER_CLAIM_TIMEOUT_MS, a report to RUNNER_REPORT_TIMEOUT_MS, and a line that
+          // does not say which reads as the other one. Absent when the error came from
+          // somewhere with no ceiling at all -- a Hermes failure, say.
+          phase: typeof error?.ceilingMs === 'number'
+            ? (error.ceilingMs === config.claimTimeoutMs ? 'claim' : 'report')
+            : undefined,
+          ceiling_ms: error?.ceilingMs,
+          ms: error?.elapsedMs,
+          timed_out: error?.timedOut ? 'yes' : undefined,
+          cause: error?.causeText || undefined,
+          ...transportFields(error?.transport),
+        }
+        log('error', 'tick_failed', fields)
         await sleep(waitSeconds * 1000)
         break
       }
