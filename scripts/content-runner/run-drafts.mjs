@@ -225,7 +225,11 @@ async function runHermesHttp(config, { prompt, jobId, attempt }) {
 
 async function processJob(config, claim) {
   const job = claim.job
-  const attempt = Number(job.attempt_count ?? 1)
+  // The Worker counts attempts when a result is reported, not when a job is claimed, so
+  // attempt_count is how many generations this topic has already been told about and the
+  // one starting now is the next. (A claim whose response was lost no longer spends an
+  // attempt here, which is the whole point of the change.)
+  const attempt = Number(job.attempt_count ?? 0) + 1
   const prompt = flattenMessages(claim.prompt?.messages)
   if (!prompt) {
     await report(config, `/admin/content/jobs/${job.id}/fail`, { error: 'runner received no prompt from the Worker' }, 'fail')

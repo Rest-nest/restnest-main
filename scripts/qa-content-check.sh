@@ -344,7 +344,7 @@ run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
 check 'claim succeeded'                 200 "$CODE"
 check 'claimed job is ours'        "$JOB_ID" "$(printf '%s' "$BODY" | pick 'd["job"]["id"]')"
 check 'job is now running'         running "$(printf '%s' "$BODY" | pick 'd["job"]["status"]')"
-check 'first attempt counted'             1 "$(printf '%s' "$BODY" | pick 'd["job"]["attempt_count"]')"
+check 'the claim spends no attempt'         0 "$(printf '%s' "$BODY" | pick 'd["job"]["attempt_count"]')"
 check 'only approved sources ship'        1 "$(printf '%s' "$BODY" | pick 'len(d["prompt"]["approvedSources"])')"
 # heldSources is a presentation list built from the sources handed to the
 # handler, and the claim query only selects verification_status='verified',
@@ -379,14 +379,18 @@ check 'no article written'             False "$(printf '%s' "$BODY" | pick 'd["a
 check 'no orphan article row'             0 "$(scalar "SELECT count(*) FROM content_articles WHERE topic_id='$TOPIC_ID'")"
 run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
 check 'the re-queued job comes back' "$JOB_ID" "$(printf '%s' "$BODY" | pick 'd["job"]["id"]')"
-check 'second attempt counted'            2 "$(printf '%s' "$BODY" | pick 'd["job"]["attempt_count"]')"
+# Attempt accounting moved from the claim to the report, because a claim whose response
+# never reached the runner -- one poll in ~300 in the live journal -- used to spend an
+# attempt on a generation that never happened. So the count is the number of drafts the
+# Worker was actually told about.
+check 'the bad draft counted one attempt'   1 "$(printf '%s' "$BODY" | pick 'd["job"]["attempt_count"]')"
 run_api POST "/admin/content/jobs/$JOB_ID/complete" "$TOKEN" '{}'
 check 'an empty report re-queues too'   422 "$CODE"
 check 'the error names the content' True "$(printf '%s' "$BODY" | pick '"no content" in d["error"]')"
 
 echo "==> a valid draft becomes an article, unpublished"
 run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
-check 'third attempt counted'             3 "$(printf '%s' "$BODY" | pick 'd["job"]["attempt_count"]')"
+check 'two bad reports, two attempts'       2 "$(printf '%s' "$BODY" | pick 'd["job"]["attempt_count"]')"
 DRAFT=$(node -e '
 const para = "Kelowna sits on Okanagan Lake, and the short-term rental rules that decide whether a host may take a booking are set by the province rather than by the city, so a guest comparing listings should read the registration number on the page before paying a deposit. ";
 const NL = String.fromCharCode(10, 10)
@@ -419,6 +423,9 @@ check 'numeric figures become warnings' True "$(printf '%s' "$BODY" | pick 'isin
 check 'job recorded usage'             1234 "$(scalar "SELECT token_usage FROM content_generation_jobs WHERE id='$JOB_ID'")"
 check 'job records the provider'  qa-runner "$(scalar "SELECT provider FROM content_generation_jobs WHERE id='$JOB_ID'")"
 check 'job is a success'             success "$(scalar "SELECT status FROM content_generation_jobs WHERE id='$JOB_ID'")"
+# The success is the third generation and the third count, which is what keeps the
+# panel's attempts column honest now that the claim no longer writes it.
+check 'the third generation counted'      3 "$(scalar "SELECT attempt_count FROM content_generation_jobs WHERE id='$JOB_ID'")"
 check 'draft is labelled automation' automation "$(scalar "SELECT source_type FROM content_articles WHERE id='$ARTICLE_ID'")"
 check 'revision 1 stored'                 1 "$(scalar "SELECT count(*) FROM content_article_revisions WHERE article_id='$ARTICLE_ID'")"
 # The seam this whole batch exists for: content_articles.body stays the Markdown the
@@ -595,6 +602,40 @@ check 'the failure names the slug'       True "$(printf '%s' "$BODY" | pick 'any
 check 'the real link is not blamed'      True "$(printf '%s' "$BODY" | pick 'not any("qa-lakeside-loft" in (c.get("detail") or "") for c in d["validation"]["checks"] if not c["passed"])')"
 check 'it lands on FAILED_VALIDATION' FAILED_VALIDATION "$(printf '%s' "$BODY" | pick 'd["status"]')"
 check 'nothing was published for it'     0 "$(scalar "SELECT count(*) FROM content_publication_jobs WHERE article_id IN (SELECT id FROM content_articles WHERE title='qa A guide that invents a property')")"
+
+echo "==> a job that used its attempts retires instead of starving the queue"
+# The deadlock this batch exists for: the selector is ordered by created_at, so a row
+# left at the cap by claim-time accounting came back as "nothing to do" forever while
+# every job queued behind it never ran. scratch/runner-wedge-proof.mjs reproduces that
+# with the previous builders; this is the deployed handler giving the other answer --
+# and the first poll retires the head and hands out the healthy job in the same call.
+DEAD_TOPIC=$(req POST /admin/content/topics '{"title":"qa dead job at the head of the queue","description":"starvation"}'; printf '%s' "$BODY" | pick 'd["topicId"]')
+req POST /admin/content/generate "{\"topicId\":\"$DEAD_TOPIC\"}"
+DEAD_JOB=$(printf '%s' "$BODY" | pick 'd["jobId"]')
+d1 "UPDATE content_generation_jobs SET attempt_count=3, created_at='2026-11-01T00:00:00.000Z' WHERE id='$DEAD_JOB'"
+LIVE_TOPIC=$(req POST /admin/content/topics '{"title":"qa job queued behind a dead one","description":"starvation"}'; printf '%s' "$BODY" | pick 'd["topicId"]')
+req POST /admin/content/generate "{\"topicId\":\"$LIVE_TOPIC\"}"
+LIVE_JOB=$(printf '%s' "$BODY" | pick 'd["jobId"]')
+run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
+check 'the job behind a dead head runs' "$LIVE_JOB" "$(printf '%s' "$BODY" | pick 'd["job"]["id"]')"
+check 'the head was retired, not hidden' failed "$(scalar "SELECT status FROM content_generation_jobs WHERE id='$DEAD_JOB'")"
+check 'and says why' 'attempts exhausted without a report' "$(scalar "SELECT last_error FROM content_generation_jobs WHERE id='$DEAD_JOB'")"
+
+# The other shape, which is the common one: nothing behind the exhausted head, so the
+# poll that retires it is an idle one. Its figures have to describe work a claim can
+# still take -- the old COUNT reported "1 queued" about a job nothing could ever run,
+# which is how the wedge looked from the panel.
+DEAD2_TOPIC=$(req POST /admin/content/topics '{"title":"qa dead job with nothing behind it","description":"starvation"}'; printf '%s' "$BODY" | pick 'd["topicId"]')
+req POST /admin/content/generate "{\"topicId\":\"$DEAD2_TOPIC\"}"
+DEAD2_JOB=$(printf '%s' "$BODY" | pick 'd["jobId"]')
+d1 "UPDATE content_generation_jobs SET attempt_count=3 WHERE id='$DEAD2_JOB'"
+run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
+check 'the exhausted row is not handed out'   None "$(printf '%s' "$BODY" | pick 'd["job"]')"
+check 'the poll reports what it retired'         1 "$(printf '%s' "$BODY" | pick 'd["retired_exhausted"]')"
+check 'and calls the queue empty'                0 "$(printf '%s' "$BODY" | pick 'd["queued"]')"
+run_api POST /admin/content/jobs/claim "$TOKEN" '{}'
+check 'a clean poll says nothing extra'  True "$(printf '%s' "$BODY" | pick 'd["job"] is None and "retired_exhausted" not in d')"
+d1 "UPDATE content_generation_jobs SET status='failed', last_error='closed by qa-content-check', updated_at='2026-12-05T00:00:00.000Z' WHERE id='$LIVE_JOB'"
 
 echo "==> the weekly sizing gate"
 req POST /admin/content/generate-weekly '{}'

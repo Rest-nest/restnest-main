@@ -276,9 +276,19 @@ export function topicRow(row: RawRow | null | undefined): TopicRow | null
 export function articleRow(row: RawRow | null | undefined): ArticleRow | null
 export function jobRow(row: RawRow | null | undefined): JobRow | null
 
+/** The head of the queue, with the attempt count the caller needs to tell a lost claim from an exhausted row. */
 export function oldestQueuedJob(): SqlQuery
+/** Counts nothing -- a successful claim with no attempt spent. The guard against a capped row stays. */
 export function claimJobQuery(id: string, now: string, maxAttempts?: number): SqlQuery
+/** Read before reapStaleJobsQuery: the poll is ~4,100 writes a day against an account-wide D1 write quota. */
+export function hasStaleJobQuery(olderThanIso: string): SqlQuery
 export function reapStaleJobsQuery(now: string, olderThanIso: string, seconds?: number): SqlQuery
+/** Retire a `queued` row that can never be claimed again, so it stops head-of-line starving the queue. */
+export function terminaliseExhaustedJobQuery(id: string, now: string, maxAttempts?: number): SqlQuery
+/** The only place an attempt is counted. Guarded on status='running' so a late report cannot resurrect a reaped row. */
+export function reportOutcomeJobQuery(id: string, now: string, errorText: string, nextStatus: string): SqlQuery
+/** The idle poll's `queued` figure: rows a claim can still take. */
+export function claimableQueuedCountQuery(maxAttempts?: number): SqlQuery
 export function isStale(claimedAtIso: string | null | undefined, nowMs: number, seconds?: number): boolean
 export function jobIdempotencyKey(topicId: string, promptVersion?: string): string
 

@@ -335,9 +335,21 @@ export function jobRow(row) {
 
 // --- queue queries ---------------------------------------------------------
 
+/**
+ * The head of the queue.
+ *
+ * `attempt_count` travels with the id because the caller has to separate two
+ * outcomes that both look like "nothing to do": another runner took the row
+ * first, or the row has used its attempts and can never be claimed again. The
+ * selection is deliberately unfiltered -- a `WHERE attempt_count < max` here
+ * would hide an exhausted row at the front of the queue forever, and since the
+ * ordering is by `created_at`, every healthy job behind it would starve in
+ * silence. That starvation is not hypothetical: it is what three lost claim
+ * responses do to a queue under the previous accounting.
+ */
 export function oldestQueuedJob() {
   return {
-    sql: `SELECT "id" FROM "content_generation_jobs"
+    sql: `SELECT "id", "attempt_count" FROM "content_generation_jobs"
            WHERE "status" = 'queued'
            ORDER BY "created_at" ASC
            LIMIT 1`,
@@ -350,14 +362,39 @@ export function oldestQueuedJob() {
  * runners that picked the same candidate both send this, and only one gets
  * changes === 1 back. D1 gives no cross-statement transaction, so this guard --
  * not a SELECT-then-UPDATE pair -- is what stops a double generation.
+ *
+ * It no longer touches `attempt_count`. A claim that succeeds server-side but
+ * whose response never reaches the runner -- 79 aborted claims in the 24,598 the
+ * staging log holds for 2026-12-05 to 12-10, one poll in 311 -- used to spend one
+ * of the three attempts on a generation that never started, and after three of them
+ * a topic died quietly. Attempts are counted by reportOutcomeJobQuery instead, which
+ * only ever runs when a runner had a job in hand and produced a result for it. The
+ * guard below stays as a belt: a row at the cap must not be claimed even though
+ * nothing should leave it in `queued` at that count any more.
  */
 export function claimJobQuery(id, now, maxAttempts = 3) {
   return {
     sql: `UPDATE "content_generation_jobs"
              SET "status" = 'running', "claimed_at" = ?, "started_at" = COALESCE("started_at", ?),
-                 "attempt_count" = "attempt_count" + 1, "updated_at" = ?
+                 "updated_at" = ?
            WHERE "id" = ? AND "status" = 'queued' AND "attempt_count" < ?`,
     params: [now, now, now, id, maxAttempts],
+  }
+}
+
+/**
+ * Read-before-write companion to reapStaleJobsQuery. The poll runs every 20
+ * seconds (~4,100 times a day) and the queue is normally empty, so the update
+ * used to write nothing while still consuming a D1 write on every single poll --
+ * against a free-tier budget that is account-wide and has already blocked this
+ * database once. Ask first; only write when there is something to reap.
+ */
+export function hasStaleJobQuery(olderThanIso) {
+  return {
+    sql: `SELECT 1 AS one FROM "content_generation_jobs"
+           WHERE "status" = 'running' AND "claimed_at" IS NOT NULL AND "claimed_at" < ?
+           LIMIT 1`,
+    params: [olderThanIso],
   }
 }
 
@@ -369,6 +406,53 @@ export function reapStaleJobsQuery(now, olderThanIso, seconds = STALE_JOB_SECOND
                  "last_error" = COALESCE("last_error", 'claim expired without a result')
            WHERE "status" = 'running' AND "claimed_at" IS NOT NULL AND "claimed_at" < ?`,
     params: [now, olderThanIso],
+  }
+}
+
+/**
+ * Retire a row that is `queued` but can no longer be claimed. With the claim no
+ * longer counting attempts this should only happen to rows written by the old
+ * accounting, but it is also the only place the condition can be made visible:
+ * leaving such a row in `queued` would report a queue that has work in it while
+ * nothing can ever take it.
+ */
+export function terminaliseExhaustedJobQuery(id, now, maxAttempts = 3) {
+  return {
+    sql: `UPDATE "content_generation_jobs"
+             SET "status" = 'failed', "completed_at" = ?, "updated_at" = ?,
+                 "last_error" = COALESCE(NULLIF("last_error", ''), 'attempts exhausted without a report')
+           WHERE "id" = ? AND "status" = 'queued' AND "attempt_count" >= ?`,
+    params: [now, now, id, maxAttempts],
+  }
+}
+
+/**
+ * What a runner reports back for a job it actually held: the draft path calls
+ * this through the 422 branch, the failure path through POST /fail. This is the
+ * only place an attempt is counted, so an aborted claim costs the queue nothing
+ * but the stale window. `status = 'running'` keeps a reaped row from being
+ * resurrected by a late report.
+ */
+export function reportOutcomeJobQuery(id, now, errorText, nextStatus) {
+  return {
+    sql: `UPDATE "content_generation_jobs"
+             SET "status" = ?, "attempt_count" = "attempt_count" + 1, "claimed_at" = NULL,
+                 "last_error" = ?, "updated_at" = ?, "completed_at" = ?
+           WHERE "id" = ? AND "status" = 'running'`,
+    params: [nextStatus, errorText, now, nextStatus === 'failed' ? now : null, id],
+  }
+}
+
+/**
+ * The idle poll's `queued` figure, counted the way the caller can actually act
+ * on: rows a claim can still take. An exhausted row would otherwise keep the
+ * panel saying "1 queued" while every claim returns nothing.
+ */
+export function claimableQueuedCountQuery(maxAttempts = 3) {
+  return {
+    sql: `SELECT COUNT(*) AS count FROM "content_generation_jobs"
+           WHERE "status" = 'queued' AND "attempt_count" < ?`,
+    params: [maxAttempts],
   }
 }
 

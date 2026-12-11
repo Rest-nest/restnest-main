@@ -3,10 +3,13 @@ import type { D1Adapter } from './adapter'
 import { buildOverview, mediaInternalHosts, overviewQueries, resolveRange } from './analytics-overview.mjs'
 import {
   PROMPT_VERSION,
+  STALE_JOB_SECONDS,
   articleRow,
   booleanFlag,
   buildGenerationPayload,
   claimJobQuery,
+  claimableQueuedCountQuery,
+  hasStaleJobQuery,
   isApprovedUrl,
   isHtmlBody,
   jobIdempotencyKey,
@@ -19,8 +22,10 @@ import {
   pickPropertiesForTopic,
   planTransition,
   reapStaleJobsQuery,
+  reportOutcomeJobQuery,
   selectCoverImage,
   settingsRow,
+  terminaliseExhaustedJobQuery,
   text as contentText,
   toJsonText,
   tokenMatches,
@@ -1522,6 +1527,10 @@ async function handleAdminAnalyticsOverview(context: RouteContext): Promise<Resp
 // walk straight past ADR-004.
 
 const CONTENT_JOB_MAX_ATTEMPTS = 3
+// How many exhausted heads one claim poll may retire before giving up and letting the
+// next poll continue the cleanup. The poll runs every ~20 seconds, so this drains a
+// queue of any length without turning a single claim into an unbounded scan of writes.
+const CONTENT_CLAIM_PICKS = 5
 // related_property_ids is read here even though the panel does not write it yet:
 // a topic pinned to specific homes must generate around them, and the column has
 // existed since 0008 with nothing reading it.
@@ -2218,16 +2227,54 @@ async function handleContentJobClaim(context: RouteContext): Promise<Response> {
 
   const now = nowIso()
   try {
-    // A runner that died holding a job must not wedge the queue.
-    const stale = reapStaleJobsQuery(now, new Date(Date.now() - 900 * 1000).toISOString())
-    await context.db.run(stale.sql, stale.params)
+    const olderThan = new Date(Date.now() - STALE_JOB_SECONDS * 1000).toISOString()
 
-    const candidate = await context.db.first<{ id: string }>(oldestQueuedJob().sql, oldestQueuedJob().params)
-    if (!candidate) {
-      const queued = await context.db.first<{ count: number }>(
-        `SELECT COUNT(*) AS count FROM "content_generation_jobs" WHERE "status" = 'queued'`,
+    // A runner that died holding a job must not wedge the queue. But the reap is an
+    // UPDATE, this endpoint is polled every ~20 seconds (~4,100 writes a day) and the
+    // queue is normally empty -- against a D1 free-tier write limit that is
+    // account-wide and has already frozen this database once. So ask whether anything
+    // is stale before paying for the write; the predicate below is reapStaleJobsQuery's
+    // verbatim, which is what makes skipping it safe.
+    const staleCheck = hasStaleJobQuery(olderThan)
+    if (await context.db.first<{ one: number }>(staleCheck.sql, staleCheck.params)) {
+      const stale = reapStaleJobsQuery(now, olderThan, STALE_JOB_SECONDS)
+      await context.db.run(stale.sql, stale.params)
+    }
+
+    // The head of the queue can be a row that can never be claimed again. Under the
+    // old accounting a claim spent an attempt the moment it succeeded, so a claim
+    // whose response never reached the runner -- 79 aborted claims in the 24,598 the
+    // staging log holds for 2026-12-05 to 12-10, one poll in 311 -- silently burned
+    // one of three attempts on a generation that never happened. Three of those leave
+    // a `queued` row at the cap, and because the selection is ordered by created_at it
+    // starves every healthy job behind it while the panel reports a queue with work in
+    // it. Retire it and look again, a bounded number of times so a pathological queue
+    // cannot turn one poll into a full scan.
+    let retired = 0
+    let candidate: { id: string } | null = null
+    for (let pick = 0; pick < CONTENT_CLAIM_PICKS; pick += 1) {
+      const headQuery = oldestQueuedJob()
+      const head = await context.db.first<{ id: string; attempt_count: number | null }>(
+        headQuery.sql,
+        headQuery.params,
       )
-      return json({ job: null, queued: Number(queued?.count ?? 0) }, 200, headers)
+      if (!head) break
+      if (Number(head.attempt_count ?? 0) < CONTENT_JOB_MAX_ATTEMPTS) {
+        candidate = { id: head.id }
+        break
+      }
+      const exhausted = terminaliseExhaustedJobQuery(head.id, now, CONTENT_JOB_MAX_ATTEMPTS)
+      retired += await context.db.run(exhausted.sql, exhausted.params)
+    }
+
+    if (!candidate) {
+      const countQuery = claimableQueuedCountQuery(CONTENT_JOB_MAX_ATTEMPTS)
+      const queued = await context.db.first<{ count: number }>(countQuery.sql, countQuery.params)
+      const idle: Record<string, unknown> = { job: null, queued: Number(queued?.count ?? 0) }
+      // `retired_exhausted` rides only on the poll that actually retired something, so
+      // the ordinary idle body keeps the exact shape the runner sees today.
+      if (retired > 0) idle.retired_exhausted = retired
+      return json(idle, 200, headers)
     }
 
     const claim = claimJobQuery(candidate.id, now, CONTENT_JOB_MAX_ATTEMPTS)
@@ -2276,7 +2323,7 @@ async function handleContentJobClaim(context: RouteContext): Promise<Response> {
         expects: 'strict JSON with title, excerpt, body, metaTitle, metaDescription',
         body_format: 'Markdown; headings as "##", property links as [Name](/properties/slug)',
         max_body_characters: CONTENT_LIMITS.body,
-        stale_after_seconds: 900,
+        stale_after_seconds: STALE_JOB_SECONDS,
         prompt_version: prompt.prompt_version,
         property_urls: prompt.propertyLinks,
       },
@@ -2310,13 +2357,14 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
         : ''
     const parsed = parseDraft(raw)
     if (!parsed.ok) {
+      // The runner held this job and produced an answer for it, so this is the seam
+      // that counts the attempt. attempt_count is read before the increment, hence the
+      // +1: the third report is the one that ends the topic, which is what the old
+      // claim-time counting produced.
       const attempts = Number(job.attempt_count ?? 0)
-      const status = attempts >= CONTENT_JOB_MAX_ATTEMPTS ? 'failed' : 'queued'
-      await context.db.run(
-        `UPDATE "content_generation_jobs" SET "status" = ?, "claimed_at" = NULL, "last_error" = ?, "updated_at" = ?,
-           "completed_at" = ? WHERE "id" = ?`,
-        [status, contentText(parsed.error, CONTENT_LIMITS.errorText), now, status === 'failed' ? now : null, id],
-      )
+      const status = attempts + 1 >= CONTENT_JOB_MAX_ATTEMPTS ? 'failed' : 'queued'
+      const outcome = reportOutcomeJobQuery(id, now, contentText(parsed.error, CONTENT_LIMITS.errorText), status)
+      await context.db.run(outcome.sql, outcome.params)
       return json({ error: parsed.error, job_status: status, article_written: false }, 422, headers)
     }
 
@@ -2458,10 +2506,16 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
     )
     await context.db.run(`UPDATE "content_articles" SET "blog_post_id" = ? WHERE "id" = ?`, [blogPostId, articleId])
 
+    // attempt_count counts generations that actually ran, and a reported success is one
+    // of them -- otherwise the panel shows 0 for a job that produced an article now
+    // that the claim no longer counts. `status = 'running'` makes the write atomic
+    // against a reap that beat the report here, the same guard the two failure reports
+    // carry.
     await context.db.run(
-      `UPDATE "content_generation_jobs" SET "status" = 'success', "article_id" = ?, "completed_at" = ?,
+      `UPDATE "content_generation_jobs" SET "status" = 'success', "attempt_count" = "attempt_count" + 1,
+         "article_id" = ?, "completed_at" = ?,
          "model" = COALESCE(?, "model"), "provider" = COALESCE(?, "provider"), "token_usage" = ?,
-         "estimated_cost" = ?, "last_error" = NULL, "updated_at" = ? WHERE "id" = ?`,
+         "estimated_cost" = ?, "last_error" = NULL, "updated_at" = ? WHERE "id" = ? AND "status" = 'running'`,
       [
         articleId,
         now,
@@ -2508,13 +2562,15 @@ async function handleContentJobFail(context: RouteContext, id: string): Promise<
     if (!job) return json({ error: 'job_not_found' }, 404, headers)
 
     const attempts = Number(job.attempt_count ?? 0)
-    const status = attempts >= CONTENT_JOB_MAX_ATTEMPTS ? 'failed' : 'queued'
-    await context.db.run(
-      `UPDATE "content_generation_jobs" SET "status" = ?, "claimed_at" = NULL, "last_error" = ?, "updated_at" = ?,
-         "completed_at" = ? WHERE "id" = ? AND "status" = 'running'`,
-      [status, contentText(body.error, CONTENT_LIMITS.errorText) || 'runner reported a failure', now, status === 'failed' ? now : null, id],
+    const status = attempts + 1 >= CONTENT_JOB_MAX_ATTEMPTS ? 'failed' : 'queued'
+    const outcome = reportOutcomeJobQuery(
+      id,
+      now,
+      contentText(body.error, CONTENT_LIMITS.errorText) || 'runner reported a failure',
+      status,
     )
-    return json({ ok: true, job_status: status, attempts }, 200, headers)
+    await context.db.run(outcome.sql, outcome.params)
+    return json({ ok: true, job_status: status, attempts: attempts + 1 }, 200, headers)
   } catch (error) {
     return contentError(context, error, headers, 'fail_report_failed')
   }

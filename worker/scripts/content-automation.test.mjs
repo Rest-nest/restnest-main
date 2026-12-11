@@ -11,7 +11,9 @@ import {
   buildGenerationPayload,
   canTransition,
   claimJobQuery,
+  claimableQueuedCountQuery,
   escapeControlCharsInStrings,
+  hasStaleJobQuery,
   isApprovedUrl,
   isStale,
   jobRow,
@@ -22,8 +24,10 @@ import {
   planTransition,
   publishTargetStatus,
   reapStaleJobsQuery,
+  reportOutcomeJobQuery,
   settingsRow,
   slugify,
+  terminaliseExhaustedJobQuery,
   topicRow,
   tokenMatches,
   bearerToken,
@@ -74,7 +78,8 @@ function queued(database, id = 'job-1', overrides = {}) {
     `INSERT INTO content_generation_jobs (id, topic_id, status, provider, model, prompt_version, attempt_count,
       idempotency_key, created_at, updated_at)
      VALUES (?, ?, 'queued', 'hudsai', 'hermes-agent', ?, 0, ?, ?, ?)`,
-  ).run(id, overrides.topic_id ?? 'topic-1', PROMPT_VERSION, overrides.key ?? `key-${id}`, NOW, NOW)
+  ).run(id, overrides.topic_id ?? 'topic-1', PROMPT_VERSION, overrides.key ?? `key-${id}`,
+    overrides.created_at ?? NOW, NOW)
   return id
 }
 
@@ -495,7 +500,7 @@ test('the claim is atomic and a second runner gets nothing', () => {
 
   const row = database.prepare('SELECT * FROM content_generation_jobs WHERE id = ?').get('job-1')
   assert.equal(row.status, 'running')
-  assert.equal(row.attempt_count, 1)
+  assert.equal(row.attempt_count, 0, 'a claim spends nothing; only a report of a generation counts')
   assert.equal(row.claimed_at, NOW)
 })
 
@@ -575,17 +580,148 @@ test('the unique index and the reuse query agree on what pending means', () => {
   assert.equal(reuse[1].replace(/\s/g, ''), "'queued','running'", 'the index predicate drifted away from the handler')
 })
 
-test('jobs are capped at 3 attempts, so a poisoned brief cannot loop forever', () => {
+test('jobs are capped at 3 reported attempts, so a poisoned brief cannot loop forever', () => {
   const database = db()
   topic(database)
   queued(database, 'job-7', { key: 'k7' })
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     assert.equal(run(database, claimJobQuery('job-7', `2026-12-04T1${attempt}:00:00.000Z`, 3)).changes, 1)
-    database.prepare(`UPDATE content_generation_jobs SET status = 'queued', claimed_at = NULL, last_error = 'provider failed' WHERE id = 'job-7'`).run()
+    const outcome = reportOutcomeJobQuery('job-7', `2026-12-04T1${attempt}:30:00.000Z`, 'provider failed', 'queued')
+    assert.equal(run(database, outcome).changes, 1, 'a report lands only while the runner holds the job')
   }
-  const row = database.prepare('SELECT attempt_count, last_error FROM content_generation_jobs WHERE id = ?').get('job-7')
-  assert.equal(row.attempt_count, 3)
+  const row = database.prepare('SELECT status, attempt_count, last_error FROM content_generation_jobs WHERE id = ?').get('job-7')
+  assert.deepEqual({ ...row }, { status: 'queued', attempt_count: 3, last_error: 'provider failed' })
   assert.equal(run(database, claimJobQuery('job-7', NOW, 3)).changes, 0)
+})
+
+// Measured at the route: 79 of the 24,598 claim polls the staging log holds for 2026-12-05 to
+// 12-10 ended 499 with 0 bytes written -- one poll in 311 -- and each of 2026-12-10's 20 lands
+// within a second of a runner tick_failed. The claim committed in D1 and nobody read the
+// response, so under claim-time attempt counting three of those silently used up a topic's
+// three attempts.
+test('a claim whose response never reached the runner costs no attempt', () => {
+  const database = db()
+  topic(database)
+  queued(database, 'job-lost', { key: 'lost' })
+
+  for (let round = 1; round <= 3; round += 1) {
+    const claimed = `2026-12-04T0${round}:00:00.000Z`
+    assert.equal(run(database, claimJobQuery('job-lost', claimed, 3)).changes, 1)
+    const reap = reapStaleJobsQuery(`2026-12-04T0${round}:16:00.000Z`, `2026-12-04T0${round}:01:00.000Z`, 900)
+    assert.equal(run(database, reap).changes, 1, 'the stale reap is what frees a job no one is holding')
+    const row = database.prepare('SELECT status, attempt_count FROM content_generation_jobs WHERE id = ?').get('job-lost')
+    assert.equal(row.attempt_count, 0, `attempt ${round} was never generated, so it is not an attempt`)
+    assert.equal(row.status, 'queued')
+  }
+
+  // Still claimable, and still counted as work by the idle poll.
+  assert.equal(run(database, claimJobQuery('job-lost', NOW, 3)).changes, 1)
+  const claimable = database.prepare(claimableQueuedCountQuery(3).sql).get(...claimableQueuedCountQuery(3).params)
+  assert.equal(claimable.count, 0, 'the row is running now, not queued')
+})
+
+// The old selector was `ORDER BY created_at LIMIT 1` with no attempt filter and the
+// claim was the only writer of the count, so an exhausted head was returned forever and
+// every job behind it starved. scratch/runner-wedge-proof.mjs reproduces that against
+// the pre-fix builders; this is the same shape with the fix in place.
+test('a queued row at the cap can be retired so the job behind it is reachable', () => {
+  const database = db()
+  topic(database)
+  queued(database, 'job-old', { key: 'old', created_at: '2026-12-04T09:00:00.000Z' })
+  database.prepare('UPDATE content_generation_jobs SET attempt_count = 3 WHERE id = ?').run('job-old')
+  queued(database, 'job-new', { key: 'new', created_at: '2026-12-04T10:00:00.000Z' })
+
+  const head = database.prepare(oldestQueuedJob().sql).get(...oldestQueuedJob().params)
+  assert.equal(head.id, 'job-old', 'the selector stays unfiltered so a stuck head is visible instead of hidden')
+  assert.equal(head.attempt_count, 3, 'the count travels with the id so the caller can name the condition')
+
+  assert.equal(run(database, terminaliseExhaustedJobQuery('job-new', NOW, 3)).changes, 0, 'a claimable row is never retired')
+  assert.equal(run(database, terminaliseExhaustedJobQuery('job-old', NOW, 3)).changes, 1)
+  assert.equal(run(database, terminaliseExhaustedJobQuery('job-old', NOW, 3)).changes, 0, 'retiring is idempotent')
+
+  const retired = database.prepare('SELECT status, last_error, completed_at FROM content_generation_jobs WHERE id = ?').get('job-old')
+  assert.equal(retired.status, 'failed')
+  assert.equal(retired.last_error, 'attempts exhausted without a report')
+  assert.equal(retired.completed_at, NOW, 'a terminal row stamps its end, or the panel shows a failure still in flight')
+
+  const next = database.prepare(oldestQueuedJob().sql).get(...oldestQueuedJob().params)
+  assert.equal(next.id, 'job-new')
+  assert.equal(run(database, claimJobQuery('job-new', NOW, 3)).changes, 1, 'the healthy job is claimable again')
+})
+
+test('a report counts one attempt and cannot resurrect a row it no longer holds', () => {
+  const database = db()
+  topic(database)
+  queued(database, 'job-report', { key: 'report' })
+  run(database, claimJobQuery('job-report', '2026-12-04T11:00:00.000Z', 3))
+
+  assert.equal(run(database, reportOutcomeJobQuery('job-report', '2026-12-04T11:05:00.000Z', 'bad json', 'queued')).changes, 1)
+  const requeued = database.prepare('SELECT status, attempt_count, claimed_at, completed_at, last_error FROM content_generation_jobs WHERE id = ?').get('job-report')
+  assert.deepEqual({ ...requeued }, {
+    status: 'queued', attempt_count: 1, claimed_at: null, completed_at: null, last_error: 'bad json',
+  }, 'a re-queue is not a completion')
+
+  // The runner that reported is gone; the row is queued again, so its late second
+  // report must not count the same generation twice.
+  assert.equal(run(database, reportOutcomeJobQuery('job-report', '2026-12-04T11:06:00.000Z', 'bad json', 'queued')).changes, 0)
+
+  run(database, claimJobQuery('job-report', '2026-12-04T12:00:00.000Z', 3))
+  assert.equal(run(database, reportOutcomeJobQuery('job-report', '2026-12-04T12:05:00.000Z', 'provider down', 'failed')).changes, 1)
+  const failed = database.prepare('SELECT status, attempt_count, completed_at FROM content_generation_jobs WHERE id = ?').get('job-report')
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.attempt_count, 2)
+  assert.equal(failed.completed_at, '2026-12-04T12:05:00.000Z', 'the terminal report stamps completed_at')
+})
+
+test('the reap gate agrees with the reap so an idle queue costs a read, not a write', () => {
+  const database = db()
+  topic(database)
+  const olderThan = '2026-12-04T11:45:00.000Z'
+  const gate = () => database.prepare(hasStaleJobQuery(olderThan).sql).get(...hasStaleJobQuery(olderThan).params)
+
+  assert.ok(!gate(), 'an empty queue says no')
+  assert.equal(run(database, reapStaleJobsQuery(NOW, olderThan, 900)).changes, 0, 'and nothing needed reaping')
+
+  queued(database, 'job-live', { key: 'live' })
+  queued(database, 'job-late', { key: 'late' })
+  run(database, claimJobQuery('job-live', '2026-12-04T11:50:00.000Z', 3))
+  run(database, claimJobQuery('job-late', '2026-12-04T11:00:00.000Z', 3))
+  assert.equal(gate().one, 1, 'the stale claim says yes')
+  assert.equal(run(database, reapStaleJobsQuery(NOW, olderThan, 900)).changes, 1, 'gate and reap agree on the same row')
+
+  // A running row with no claim timestamp is invisible to both, so the gate can never
+  // talk the poll out of a reap the update would have made. job-live stays running
+  // inside the window, which is the other half of the same argument.
+  database.prepare('UPDATE content_generation_jobs SET claimed_at = NULL WHERE id = ?').run('job-late')
+  assert.ok(!gate(), 'no claimed_at is not stale, and the update would not have touched that row either')
+})
+
+test('the idle poll counts only the jobs a claim can still take', () => {
+  const database = db()
+  topic(database)
+  queued(database, 'job-a', { key: 'a' })
+  queued(database, 'job-b', { key: 'b' })
+  queued(database, 'job-c', { key: 'c' })
+  database.prepare('UPDATE content_generation_jobs SET attempt_count = 3 WHERE id = ?').run('job-b')
+  database.prepare(`UPDATE content_generation_jobs SET status = 'running' WHERE id = ?`).run('job-a')
+
+  const claimable = database.prepare(claimableQueuedCountQuery(3).sql).get(...claimableQueuedCountQuery(3).params)
+  assert.equal(claimable.count, 1, 'one queued and claimable; the running row and the exhausted row are not work')
+  const all = database.prepare(`SELECT COUNT(*) AS count FROM content_generation_jobs WHERE "status" = 'queued'`).get()
+  assert.equal(all.count, 2, 'which is exactly what the old figure could not say')
+})
+
+test('attempt accounting lives in the reports, not in the claim', () => {
+  // index.ts is where the rule can silently come back, and only the sim exercises it.
+  const handler = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
+  const uses = (needle) => handler.split(needle).length - 1
+
+  assert.equal(uses('claimJobQuery('), 1, 'the claim is built in one place, so the increment cannot be re-added elsewhere')
+  assert.equal(uses('reportOutcomeJobQuery('), 2, 'the 422 draft report and the /fail report both go through the builder')
+  assert.equal(uses('terminaliseExhaustedJobQuery('), 1)
+  assert.equal(uses('reapStaleJobsQuery('), 1)
+  assert.doesNotMatch(handler, /SET "status" = \?, "claimed_at" = NULL, "last_error" = \?/, 'the hand-written re-queue UPDATE is back, without the running guard')
+  assert.match(handler, /SET "status" = 'success', "attempt_count" = "attempt_count" \+ 1/, 'a reported success is still an attempt in the panel')
 })
 
 // --- runner auth ---------------------------------------------------------
