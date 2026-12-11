@@ -61,4 +61,8 @@ async function notifySearchEngines() {
   console.log('   3. Both will auto-discover new pages via IndexNow + sitemap');
 }
 
-notifySearchEngines();
+if (process.env.RESTNEST_INDEXNOW === 'true') {
+  notifySearchEngines();
+} else {
+  console.log('IndexNow notification skipped (set RESTNEST_INDEXNOW=true to enable).');
+}
