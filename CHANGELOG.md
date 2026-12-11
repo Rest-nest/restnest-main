@@ -24,6 +24,19 @@ So the healthy shape is: the Worker takes ~0.40 s, nginx's connect to Cloudflare
 
 **A prediction the same log can falsify.** With `proxy_connect_timeout` at 5 s instead of the 60 s default, a connect that hangs should now end as nginx's own `504` inside the runner's 10 s ceiling -- a named failure with a `connect_time` attached -- rather than the runner giving up first and nginx recording a `499` with nothing said. If claim `499`s keep appearing at the old rate alongside no `504`s, the stall is not in this connect and this entry was wrong twice.
 
+**That prediction got its first test nine minutes after it was written, and the result was better than predicted.** `claim_slow ms=5866 ceiling_ms=10000 status=200` at 13:46:00, and the same poll as nginx recorded it:
+
+```
+2026-12-11T13:46:00+01:00 "POST /admin/content/jobs/claim" status=200 sent=23
+request_time=5.523  connect_time=-, 0.018  header_time=-, 0.518
+response_time=5.005, 0.518  upstream_status=504, 200
+upstream=[2606:4700:3030::6815:5175]:443, 172.67.159.208:443  conn=13036 conn_requests=1
+```
+
+Two upstreams in one line means nginx tried the first address, gave up, and tried the second. `error.log` has the matching entry for the same connection: `upstream timed out (110: Connection timed out) while connecting to upstream` -- the *connect* phase named by nginx rather than inferred from a duration, and 5.005 s is exactly the ceiling that went in this afternoon. `proxy_next_upstream`'s default (`error timeout`) then retried the IPv4 edge address, which answered `200` in 0.518 s. The runner got a normal claim in 5.866 s inside its new 10 s ceiling, the queue spent nothing, and nginx recorded a `200` with 23 bytes where this same stall used to leave `499 0`. One correction to the paragraph above: the `504` is real but it lives in `upstream_status`, not the client status, because the retry healed it before the runner ever saw a failure -- `claim_slow` is now the signal, not `tick_failed`. And the disappeared `499` is the effect: zero claim `499`s in `access.log` since the 13:34:56 reload, the last one at 13:24:19, thirteen minutes earlier.
+
+**What this sample does not say.** It does not settle an address-family fault. `curl -6` and `curl -4` against `/health` at 13:50 each connect in ~5 ms three times running, so the box's IPv6 route to Cloudflare is not broken; the first edge address nginx tried was simply unresponsive for five seconds. Two of the three historical `peer closed connection in SSL handshake … to upstream` lines in `error.log` do name IPv6 edge addresses (`[2606:4700:3030::…]`, `[2606:4700:3032::…]`), which is a pattern to watch in the new log rather than a conclusion one sample supports.
+
 ## 2026-12-10 — the content queue stops spending an attempt on a claim nobody received
 
 `tick_failed` in the runner's journal started as a transport question and ended as a correctness one. 250 are on record since 2026-12-04 and they reconcile against staging's nginx access log: **161** read `claim failed with 500` — the account-wide D1 write-quota freeze of 2026-12-07 (122) and 2026-12-08 (39), which clears at 00:00 UTC, and `POST /admin/content/jobs/claim` counted the same 161 500s — plus **82** `This operation was aborted`. Over the six complete days 2026-12-05 → 2026-12-10 the rotated logs hold **24,598** claim polls and **79** of them ended `499` with 0 bytes written: **one poll in 311**, about thirteen a day.
