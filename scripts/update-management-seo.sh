@@ -153,8 +153,12 @@ else:
     if "." in old:
         digits = re.search(r"\.(\d+)", old).group(1)
         stamp += "." + f"{now.microsecond:06d}"[: len(digits)]
-    if old.endswith("Z"):
-        stamp += "Z"
+    # Staging rows are Postgres exports and carry '+00:00'; D1 does not add one.
+    # Dropping the suffix would leave a naive timestamp, which JS reads as local
+    # time, so the admin panel would show this edit at the wrong hour.
+    suffix = re.search(r"(Z|[+-]\d{2}(?::?\d{2})?)$", old)
+    if suffix:
+        stamp += suffix.group(1)
     fields["updated_at"] = stamp
 
 # Rollback restores every column this UPDATE changes, from the row as read.
