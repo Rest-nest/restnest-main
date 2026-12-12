@@ -201,7 +201,7 @@ Back-filled on 2026-12-11 from the repository's own records (`CHANGELOG.md`, `KN
 - [ ] Guest OTP implementation details, expiry, session rules and rate limits.
 - [ ] Existing admin roles and permission model.
 - [x] Cloudflare account identity and D1 resources verified read-only; staging D1 created and loaded.
-- [ ] Current production hosting and DNS configuration.
+- [ ] Current production hosting and DNS configuration. #100 sharpened the part that matters: which API origin the production build reads at build time. `restnest.ca/management` serves a build-time prerender (`x-nextjs-cache: HIT`, `s-maxage=31536000`) and this repo's default `RESTNEST_API_ORIGIN` is the staging Worker, so until that is measured an SEO row edit on any store has no proven effect on production.
 - [ ] Existing GA4, GSC and Meta account configuration (adapters are coded but untested against live accounts).
 - [ ] Analytics and content migrations against a real Supabase database.
 - [ ] Legal retention window and consent policy; purge functions are not scheduled and no Supabase migration has been applied.
