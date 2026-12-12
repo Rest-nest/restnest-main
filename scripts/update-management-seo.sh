@@ -235,8 +235,10 @@ echo
 if [[ "$FAILED" == 0 ]]; then
   echo "the /management SEO row on $DATABASE now matches the rebuilt page."
   echo "backup of the previous row: $BACKUP_JSON"
-  echo "to undo (live-fire, rewrites the staging row): cd $WORKER_DIR && npx wrangler d1 execute $DATABASE --remote --file=$ROLLBACK_SQL"
+  echo "to undo (live-fire, rewrites the staging row — paste from a shell with the restnest ssh alias):"
+  echo "  ssh -t restnest 'cd $WORKER_DIR && read -rsp \"token: \" CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN && npx wrangler d1 execute $DATABASE --remote --file=$ROLLBACK_SQL'"
 else
   echo "$FAILED check(s) failed. Row backup: $BACKUP_JSON; rollback file: $ROLLBACK_SQL"
+  echo "  restore it with: ssh -t restnest 'cd $WORKER_DIR && read -rsp \"token: \" CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN && npx wrangler d1 execute $DATABASE --remote --file=$ROLLBACK_SQL'"
   exit 1
 fi
