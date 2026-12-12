@@ -15,7 +15,9 @@
 #   2. /var/log/nginx/restnest-transport.log — upstream connect failures by address family
 #   3. /var/log/nginx/error.log         — nginx's own complaints, grouped
 #   4. journalctl for the two services  — Next preview + content runner, grouped
-# then a short live probe of the asset paths that a log line cannot prove (icons, og:image).
+# then a short live probe of the asset paths that a log line cannot prove (icons, og:image)
+# and 7b, which asks the Worker's public D1 reads on both the box and the origin so a
+# query_failed cannot be mistaken for the transport fault that section 4 measures.
 #
 # Read-only. Nothing here writes to nginx, D1, or any service.
 #
@@ -254,6 +256,29 @@ if [[ -n "$OG" ]]; then
     "$(curl -s -o /dev/null -m 25 -w 'http=%{http_code} type=%{content_type} bytes=%{size_download}' "$OG")"
 fi
 
+hdr "7b. Public D1 reads, on both paths (a 500 here is invisible to every log above)"
+# The access log cannot distinguish a D1 statement failing from a slow upstream: both
+# arrive as a status. This section asks the same six questions of two hosts, so the split
+# is on the page — box (nginx, the family path) versus the Worker origin (no nginx at all).
+# tenant-content is the control: getTenantContent has no try of its own, so a 200 there
+# means env.DB is bound and answering, and a 500 with everything else green is the binding.
+WORKER_ORIGIN="${WORKER_ORIGIN:-https://restnest-staging-api.restnest.workers.dev}"
+APIBODY="/tmp/rn-api-body.$$"
+api() {
+  printf '  %-46s %-58s %s\n' "$2" \
+    "$(curl -s -o "$APIBODY" -m 25 -w 'http=%{http_code} ms=%{time_total} bytes=%{size_download}' "$1$2")" \
+    "$(head -c 48 "$APIBODY" | tr -d '\n')"
+}
+for p in '/api/properties?limit=1' '/api/properties?limit=1&include=none' \
+         '/api/locations' '/api/amenities' '/api/seo-settings?path=/' \
+         '/api/properties/no-such-slug-zz' '/api/tenant-content/home'; do
+  api "$BASE" "$p"
+done
+echo "  -- same paths, direct to the Worker origin (no nginx in the way) --"
+for p in '/api/properties?limit=1' '/api/tenant-content/home'; do api "$WORKER_ORIGIN" "$p"; done
+echo "  (want 200 with a rows array; {\"error\":\"query_failed\"} is a D1 statement failing"
+echo "   inside the Worker, not a transport fault — check the origin rows before blaming nginx)"
+
 rule
 echo "reading the report: section 2 is other people's traffic, section 3 is ours."
 echo "Section 4 is the family-level defect this box had: an IPv6 upstream that stalled."
@@ -261,5 +286,7 @@ echo "scripts/force-ipv4-worker-upstream.sh fixed it, applied 2026-12-12 23:43:5
 echo "so its counts should now read 0 IPv6. Section 6b is what the fix cannot reach: B and"
 echo "C are time spent in front of nginx, and a fast fresh probe under a dead request"
 echo "points at the runner's pooled socket rather than the path."
+echo "Section 7b is a different fault class entirely: a query_failed on both hosts with a"
+echo "green tenant-content control is D1-side, and no nginx directive reaches it."
 [[ -n "${ACCESS_SRC:-}" && "$ACCESS_SRC" != "$ACCESS" ]] && rm -f "$ACCESS_SRC"
 echo "done"
