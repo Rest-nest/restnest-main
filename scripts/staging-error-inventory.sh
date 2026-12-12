@@ -133,6 +133,105 @@ for unit in restnest-preview restnest-content-runner; do
   echo "    (lines matching error/warn/fail: $(journalctl -u "$unit" --since today --no-pager -q 2>/dev/null | grep -aicE 'error|warn|fail|exception|unhandled|ECONN|ETIMEDOUT'))"
 done
 
+hdr "6b. Where a runner abort actually spends its 10 s (A/B/C, joined to the transport log)"
+# Section 4 counts stalls by family; this counts them by LEG. A slow claim can be
+# nginx waiting on the Worker (class A, the hop the resolver fix governs), nginx
+# answering fast while the runner still waited (class B), or a request that never
+# reached this box at all (class C). B and C are in front of nginx, so no nginx
+# directive can fix them. Joining on the second is safe only against the claim
+# path: an unanchored join also matches a monitor's 401 GET /admin/counts and reads
+# a 0.07 s request as the runner's own.
+if [[ -f "$TRANSPORT" ]]; then
+  python3 - "$TRANSPORT" <<'PY'
+import re, subprocess, sys, bisect
+from datetime import datetime
+
+def T(s):
+    return datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S")
+
+claims = []
+for line in open(sys.argv[1], errors="replace"):
+    if "/admin/content/jobs/claim" not in line:
+        continue
+    rt = re.search(r"request_time=([0-9.]+)", line)
+    st = re.search(r" status=([0-9]+)", line)
+    up = re.search(r"upstream=([^ ]+)", line)
+    claims.append((T(line.split()[0]), float(rt.group(1)) if rt else -1,
+                   st.group(1) if st else "-", "[" in (up.group(1) if up else "")))
+claims.sort()
+times = [c[0] for c in claims]
+
+out = subprocess.run(["journalctl", "-u", "restnest-content-runner", "--since", "today",
+                      "--no-pager", "-o", "short-iso"],
+                     capture_output=True, text=True).stdout
+events = []
+for line in out.splitlines():
+    kind = "tick_failed" if "tick_failed" in line else ("claim_slow" if "claim_slow" in line else None)
+    if not kind:
+        continue
+    ms = re.findall(r"\bms=(\d+)", line)
+    if ms:
+        events.append((kind, T(line.split()[0]), int(ms[-1])))
+
+def near(t):
+    i = bisect.bisect_left(times, t)
+    best = None
+    for c in claims[max(0, i - 6):i + 6]:
+        d = (c[0] - t).total_seconds()
+        if -2 <= d <= 2 and (best is None or abs(d) < abs((best[0] - t).total_seconds())):
+            best = c
+    return best
+
+a = b = c = v6 = n499 = 0
+for _kind, t, ms in events:
+    hit = near(t)
+    if hit is None:
+        c += 1
+        continue
+    if hit[1] >= 2.0:
+        a += 1
+    else:
+        b += 1
+    if hit[3]:
+        v6 += 1
+    if hit[2] == "499":
+        n499 += 1
+print("  runner slow/abort events today: %d   claim lines in the transport log: %d" % (len(events), len(claims)))
+print("  (events are --since today, claims are whatever the transport log still holds --")
+print("   logrotate splits the two at midnight, so a run just after 00:00 sees events=0 and a")
+print("   short claim window; that is an empty sample, not a clean bill of health)")
+print("  A) nginx itself took >=2s (the box->Worker hop): %d  [IPv6 named: %d, nginx 499: %d]" % (a, v6, n499))
+print("  B) nginx answered fast, the runner still waited (in front of nginx): %d" % b)
+print("  C) no claim line within +/-2s: the request never landed here: %d" % c)
+if a + b + c < len(events):
+    print("  (unaccounted: %d)" % (len(events) - a - b - c))
+
+# The pooled-socket test: on an abort the runner probes the same URL with a brand-new
+# connection. If that probe is fast, the path is up and the dead thing is the socket the
+# request was already using.
+probe = []
+for line in subprocess.run(["journalctl", "-u", "restnest-content-runner", "--since", "today",
+                            "--no-pager", "-o", "cat"],
+                           capture_output=True, text=True).stdout.splitlines():
+    if "tick_failed" not in line:
+        continue
+    tot = re.findall(r"total=(\d+)ms", line)
+    if tot:
+        probe.append(int(tot[-1]))
+probe.sort()
+if probe:
+    print("  aborts carrying a fresh-connection probe: %d, of which the probe was <1500ms: %d"
+          % (len(probe), sum(1 for p in probe if p < 1500)))
+    print("  probe total p50=%dms p90=%dms max=%dms  (a fast probe under a dead request points"
+          " at the pooled socket, not the path)" % (probe[len(probe) // 2],
+                                                    probe[int(len(probe) * .9)], probe[-1]))
+else:
+    print("  no abort carried a transport probe today, so the pooled-socket test is inconclusive")
+PY
+else
+  echo "  (no transport log at $TRANSPORT)"
+fi
+
 hdr "7. Live asset probes a log line cannot prove"
 # Two hosts, because staging serves two applications from one name: :443 is the Vite
 # admin SPA (whose `location / { try_files ... /index.html; }` answers an asset request
@@ -157,7 +256,10 @@ fi
 
 rule
 echo "reading the report: section 2 is other people's traffic, section 3 is ours."
-echo "Section 4 is the one family-level defect this box has: an IPv6 upstream that"
-echo "stalls. scripts/force-ipv4-worker-upstream.sh rehearses the fix."
+echo "Section 4 is the family-level defect this box had: an IPv6 upstream that stalled."
+echo "scripts/force-ipv4-worker-upstream.sh fixed it, applied 2026-12-12 23:43:55 +01:00,"
+echo "so its counts should now read 0 IPv6. Section 6b is what the fix cannot reach: B and"
+echo "C are time spent in front of nginx, and a fast fresh probe under a dead request"
+echo "points at the runner's pooled socket rather than the path."
 [[ -n "${ACCESS_SRC:-}" && "$ACCESS_SRC" != "$ACCESS" ]] && rm -f "$ACCESS_SRC"
 echo "done"
