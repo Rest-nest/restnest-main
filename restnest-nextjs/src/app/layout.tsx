@@ -15,9 +15,12 @@ export const metadata: Metadata = {
   title: DEFAULT_TITLE,
   description: DEFAULT_DESCRIPTION,
   icons: {
-    icon: [{ url: '/favicon.svg', type: 'image/svg+xml' }],
-    shortcut: ['/favicon.svg'],
-    apple: [{ url: '/favicon.svg', sizes: '180x180', type: 'image/svg+xml' }],
+    icon: [
+      { url: '/favicon.svg', type: 'image/svg+xml' },
+      { url: '/favicon.ico', sizes: '48x48', type: 'image/x-icon' },
+    ],
+    shortcut: ['/favicon.ico'],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   keywords: 'luxury vacation rentals, British Columbia rentals, Kelowna vacation homes, Whistler luxury properties, Vancouver vacation rentals, BC luxury accommodations, holiday homes Canada',
   authors: [{ name: 'RestNest' }],
@@ -112,7 +115,6 @@ export default function RootLayout({
     <html lang="en">
       <head>
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-        <link rel="apple-touch-icon" sizes="180x180" href="/favicon.svg" />
         <meta name="theme-color" content="#C9A14A" />
         <meta name="msapplication-TileColor" content="#C9A14A" />
 
