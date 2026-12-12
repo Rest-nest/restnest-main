@@ -134,44 +134,98 @@ if [[ "$APPLY" != "1" ]]; then
 fi
 
 echo "==> reload"
+RELOAD_TS=$(date '+%Y/%m/%d %H:%M:%S')
 systemctl reload nginx
 sleep 2
 systemctl is-active nginx
 
-echo "==> verify: the Worker is still reachable through both listeners"
-probe() {
-  local label=$1 url=$2; shift 2
-  local code ctype body
-  body=$(curl -s -m 20 "$@" "$url")
-  code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' "$@" "$url")
-  ctype=$(curl -s -m 20 -o /dev/null -w '%{content_type}' "$@" "$url")
-  printf '  %-22s %s %-12s %s\n' "$label" "$code" "$ctype" "$url"
-  printf '    %s\n' "$body"
+fail=0
+BODY="/tmp/rn-ipv4-probe-body.$$"
+
+# One curl per probe, and the expected status is an assertion, not a reminder.
+# A graceful reload leaves old workers draining, so a single failure proves
+# nothing: retry before believing it. Retrying does not soften the check --
+# five bounded attempts, then [FAIL] and a non-zero exit.
+want() {
+  local label=$1 want=$2 url=$3; shift 3
+  local out got ctype try
+  for try in 1 2 3 4 5; do
+    out=$(curl -sS -m 20 -o "$BODY" -w '%{http_code} %{content_type}' "$@" "$url" 2>/dev/null)
+    got=${out%% *}
+    ctype=${out#* }
+    if [[ "$got" == "$want" ]]; then
+      printf '  [ok  ] %-23s %s %-26s %s (try %s)\n' "$label" "$got" "$ctype" "$url" "$try"
+      return 0
+    fi
+    sleep 2
+  done
+  printf '  [FAIL] %-23s got %s, want %s (%s) %s\n' "$label" "$got" "$want" "$ctype" "$url"
+  return 1
 }
-probe 'public 443 (CF path)' 'https://staging.restnest.ca/health'
-probe 'origin 443 direct'    'https://staging.restnest.ca/health' --resolve staging.restnest.ca:443:127.0.0.1 -k
-probe 'origin 80 direct'     'http://staging.restnest.ca/health'  --resolve staging.restnest.ca:80:127.0.0.1
-for path in / /api/properties?limit=1 /admin/rows/guests /media/; do
-  printf '  %-22s %s %s\n' "$path" \
-    "$(curl -s -m 20 -o /dev/null -w '%{http_code}' "https://staging.restnest.ca$path")" \
-    "$(curl -s -m 20 -o /dev/null -w '%{content_type}' "https://staging.restnest.ca$path")"
-done
-echo "  (expect /health 200 application/json on all three; / 200 text/html,"
-echo "   /api/properties 200 json, /admin/rows/guests 401, /media/ 404 JSON)"
+
+echo "==> verify: the config that is actually loaded (nginx -T, not the file)"
+res_n=$(nginx -T 2>/dev/null | grep -c '^\s*resolver .*ipv6=off;' || true)
+var_n=$(nginx -T 2>/dev/null | grep -c '^\s*proxy_pass \$rn_upstream;' || true)
+lit_n=$(nginx -T 2>/dev/null | grep -cE '^\s*proxy_pass\s+https://'"$WORKER_HOST" || true)
+echo "  resolver lines: $res_n (want 2)   variable proxy_pass: $var_n (want 10)   literal: $lit_n (want 0)"
+[[ "$res_n" == "2" && "$var_n" == "10" && "$lit_n" == "0" ]] || { echo "  [FAIL] loaded config is not what this script writes"; fail=$((fail + 1)); }
+
+echo "==> verify: the Worker is still reachable through both listeners"
+want 'public 443 (CF path)' 200 'https://staging.restnest.ca/health' \
+  && printf '    %s\n' "$(head -c 200 "$BODY")" || fail=$((fail + 1))
+want 'origin 443 direct' 200 'https://staging.restnest.ca/health' --resolve staging.restnest.ca:443:127.0.0.1 -k \
+  && printf '    %s\n' "$(head -c 200 "$BODY")" || fail=$((fail + 1))
+want 'origin 80 direct' 200 'http://staging.restnest.ca/health' --resolve staging.restnest.ca:80:127.0.0.1 \
+  && printf '    %s\n' "$(head -c 200 "$BODY")" || fail=$((fail + 1))
+want 'spa shell /' 200 'https://staging.restnest.ca/' || fail=$((fail + 1))
+want 'api query passthrough' 200 'https://staging.restnest.ca/api/properties?limit=1' || fail=$((fail + 1))
+want 'admin auth gate' 401 'https://staging.restnest.ca/admin/rows/guests' || fail=$((fail + 1))
+# /media/ on the admin origin answers the Worker's plain-text not_found; assert
+# the status only, because the type is the Worker's choice, not this config's.
+want 'media prefix routes' 404 'https://staging.restnest.ca/media/' || fail=$((fail + 1))
+echo "  (/health 200 json on all three listeners; / and /api/properties 200;"
+echo "   anonymous /admin/rows/guests 401; /media/ 404 from the Worker, not nginx)"
+
+echo "==> verify: the query string really reaches the Worker"
+one=$(curl -s -m 20 'https://staging.restnest.ca/api/properties?limit=1' | wc -c)
+three=$(curl -s -m 20 'https://staging.restnest.ca/api/properties?limit=3' | wc -c)
+echo "  limit=1 -> $one bytes, limit=3 -> $three bytes"
+if (( three <= one )); then
+  echo "  [FAIL] the response did not grow with the parameter: proxy_pass dropped the query"
+  fail=$((fail + 1))
+fi
 
 echo "==> verify: every upstream this box connects to is now IPv4"
 before=$(wc -l < /var/log/nginx/restnest-transport.log 2>/dev/null || echo 0)
 for i in $(seq 1 25); do curl -s -m 10 -o /dev/null https://staging.restnest.ca/admin/counts; done
 sleep 2
 new=$(( $(wc -l < /var/log/nginx/restnest-transport.log) - before ))
-echo "  transport log grew by $new lines (25 probes)"
 tail -n +"$((before + 1))" /var/log/nginx/restnest-transport.log \
-  | grep -o 'upstream=[^ ]*' | sort | uniq -c | sed 's/^/    /'
+  | grep -o 'upstream=[^ ,]*' | sort | uniq -c | sed 's/^/    /'
 v6=$(tail -n +"$((before + 1))" /var/log/nginx/restnest-transport.log \
-  | grep -o 'upstream=[^ ]*' | grep -c '\[' || true)
+  | grep -c 'upstream=\[' || true)
+echo "  transport log grew by $new lines (25 probes)"
 echo "  IPv6 upstream addresses in this window: $v6 (want 0)"
+if (( new < 20 )); then
+  echo "  [FAIL] fewer than 20 probes were logged: this window proves nothing"
+  fail=$((fail + 1))
+fi
+(( v6 == 0 )) || { echo "  [FAIL] an IPv6 upstream is still being dialled"; fail=$((fail + 1)); }
 
+echo "==> verify: no new upstream errors while the probes ran"
+err_new=$(awk -v b="$RELOAD_TS" '($1 " " $2) >= b' \
+  /var/log/nginx/error.log 2>/dev/null | grep -c 'upstream' || true)
+echo "  error.log upstream lines since the reload: $err_new (want 0)"
+(( err_new == 0 )) || { echo "  [FAIL] nginx logged upstream failures after the reload"; fail=$((fail + 1)); }
+
+rm -f "$BODY"
 echo
 echo "rollback (live-fire: restores the pre-change files and reloads):"
 echo "  cp -a $BACKUP_DIR/restnest $BACKUP_DIR/restnest-tls /etc/nginx/sites-available/ && nginx -t && systemctl reload nginx"
+if (( fail > 0 )); then
+  echo "FAILED: $fail check(s) did not pass. The new config IS loaded and was not reverted"
+  echo "automatically -- use the rollback line above if you want the old behaviour back."
+  exit 1
+fi
+echo "all checks passed: IPv4-only upstream, Worker answering on every listener."
 echo "done"
