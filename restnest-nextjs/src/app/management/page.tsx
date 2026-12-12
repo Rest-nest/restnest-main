@@ -3,13 +3,12 @@ import { getPageMetadata } from '@/lib/seo'
 
 export async function generateMetadata() {
   return getPageMetadata('/management', {
-    title: 'Luxury Property Management | RestNest',
+    title: 'Vacation Rental Management | RestNest',
     description:
-      'Professional luxury property management services in BC. RestNest maximizes your rental income while maintaining the highest standards of property care.',
+      'Full-service vacation rental management in Whistler and the Kelowna area. RestNest handles pricing, bookings, guest support and day-to-day property care, with monthly owner reporting.',
     keywords:
-      'property management, luxury rental management, vacation rental management, British Columbia, owner services',
-    image:
-      'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1740&q=80',
+      'property management, vacation rental management, short term rental management, Whistler, Kelowna, British Columbia, owner services',
+    image: 'https://restnest.ca/restnest-pool-twilight.webp',
   })
 }
 
