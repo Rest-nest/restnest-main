@@ -18,6 +18,11 @@
 # then a short live probe of the asset paths that a log line cannot prove (icons, og:image)
 # and 7b, which asks the Worker's public D1 reads on both the box and the origin so a
 # query_failed cannot be mistaken for the transport fault that section 4 measures.
+# Section 4 also reports the shape that a status count cannot see: a request whose
+# connect_time carries a comma made two upstream attempts, so the first address failed to
+# connect and nginx recovered on the second — 200 at the client, 2.4 s of wall clock.
+# Section 5b counts the opposite direction, where nginx never got an address at all and
+# the request died as a 502 on a DNS lookup.
 #
 # Read-only. Nothing here writes to nginx, D1, or any service.
 #
@@ -83,17 +88,35 @@ import re, sys, collections
 fam = collections.Counter()
 paths = collections.Counter()
 bad = 0
+slow = 0
+retried = 0
+lines = 0
+buckets = collections.Counter()
 for line in open(sys.argv[1], errors='replace'):
     m = re.search(r'upstream=(\S+)', line)
     if not m:
         continue
+    lines += 1
+    rt = re.search(r'request_time=([\d.]+)', line)
+    ct = re.search(r'connect_time=(\S+)', line)
+    if rt and float(rt.group(1)) >= 2.0:
+        slow += 1
+        buckets[line[:13]] += 1
+    # A comma in connect_time means nginx made more than one attempt, and a '-' as the
+    # first entry means the first address never completed a connect at all. nginx then
+    # retried the next one and the request succeeded, so the stall is real but invisible
+    # to a status count: it shows up as 200 after 2.4 s.
+    if ct and ',' in ct.group(1):
+        retried += 1
     c = re.search(r'connect_time=(\S+)', line)
     st = re.search(r'status=(\d+)', line)
     us = re.search(r'upstream_status=(\S+)', line)
     addr = m.group(1)
-    # A stalled connect logs connect_time=- ; a 499/502 with an empty upstream never
-    # connected at all. Either way the family is the point of this table.
-    stalled = (c and c.group(1) == '-') or (st and st.group(1) in ('499', '502', '504'))
+    # A stalled connect logs connect_time=- , or "-," when nginx gave up on the first
+    # address and tried a second one; a 499/502 with an empty upstream never connected at
+    # all. Either way the family is the point of this table, so a leading dash counts even
+    # when the line recovered — that dash is where the two seconds went.
+    stalled = (c and c.group(1).startswith('-')) or (st and st.group(1) in ('499', '502', '504'))
     if not stalled:
         continue
     bad += 1
@@ -105,6 +128,14 @@ for line in open(sys.argv[1], errors='replace'):
     p = re.search(r'"(GET|POST|PUT|PATCH|DELETE) (\S+)', line)
     if p:
         paths[re.sub(r'/[0-9a-f-]{36}', '/:id', p.group(2))] += 1
+print('  lines logged: %d   request_time >= 2 s: %d   of which nginx retried an address: %d'
+      % (lines, slow, retried))
+if buckets:
+    span = len(buckets)
+    print('  stalled-window hours: %d -> %.2f per hour over the hours that saw one'
+          % (span, slow / float(span)))
+    for k in sorted(buckets):
+        print('    %s  %d' % (k, buckets[k]))
 print('  stalled/failed lines: %d' % bad)
 for k, v in fam.most_common():
     print('  %-6s upstream addresses: %d' % (k, v))
@@ -124,6 +155,35 @@ if [[ -r "$ERRLOG" ]]; then
 else
   echo "  (unreadable: $ERRLOG)"
 fi
+
+hdr "5b. Resolution failures on the variable-upstream routes (the cost of the IPv4 pin)"
+# proxy_pass held in a variable is what makes resolver ipv6=off take effect, and it also
+# makes nginx resolve in band: the first request after the cache entry expires waits for
+# the lookup. When that lookup dies the request dies with it -- "could not be resolved
+# (110: Operation timed out)" then a 502 -- and the reply that eventually turns up is
+# logged as "wrong ident" against a transaction id nginx no longer has. Zero of either
+# line exists in any pre-pin error log, so this is the pin's cost and it is countable.
+for f in "$ERRLOG" /var/log/nginx/error.log.1 /var/log/nginx/error.log.*.gz; do
+  [[ -r "$f" ]] || continue
+  if [[ "$f" == *.gz ]]; then
+    n=$(zcat "$f" 2>/dev/null | grep -cE 'could not be resolved|wrong ident' || true)
+  else
+    n=$(grep -cE 'could not be resolved|wrong ident' "$f" || true)
+  fi
+  printf '  %-38s %s\n' "$(basename "$f")" "$n"
+done
+echo "  the failing requests, and what the client got for them:"
+grep -hE 'could not be resolved' "$ERRLOG" 2>/dev/null \
+  | sed -E 's#^([0-9/: -]+)\S* .*request: "([^"]+)".*#\1  \2#' | sed 's/^/    /'
+grep -hE 'could not be resolved' "$ERRLOG" 2>/dev/null \
+  | sed -E 's#^([0-9]{4})/([0-9]{2})/([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}).*request: "[A-Z]+ ([^ ]+).*#\3/\2/\1:\4:\5:\6 \7#' \
+  | while read -r ts path; do
+      line=$(grep -F "[$ts" "$ACCESS" 2>/dev/null | grep -F " $path " | head -1)
+      [[ -n "$line" ]] && printf '    access: status %s  %s\n' "$(awk '{print $9}' <<< "$line")" "$path"
+    done
+echo "  502s on the claim route today: $(grep -F '"POST /admin/content/jobs/claim' "$ACCESS" 2>/dev/null | awk '$9==502' | wc -l)"
+echo "  (fix is in scripts/harden-worker-resolver.sh: a second nameserver to fail over to,"
+echo "   and a longer valid= so the in-band lookup is rare rather than every 30 s)"
 
 hdr "6. Service logs (journalctl, since today)"
 for unit in restnest-preview restnest-content-runner; do
