@@ -2,7 +2,7 @@
 
 **Version:** 1.1.0  
 **Date:** 2026-11-27  
-**Updated:** 2026-12-01 — detailed evidence-backed ADRs are maintained in [`docs/adr/`](docs/adr/).
+**Updated:** 2026-12-13 — D-013 (the public site's origin is resolved in one place). Detailed evidence-backed ADRs are maintained in [`docs/adr/`](docs/adr/).
 
 ## Confirmed decisions
 
@@ -20,6 +20,7 @@
 | D-010 | AI publishing requires human approval. | Confirmed |
 | D-011 | Cloudflare D1 is the target transactional database; ADR-007 supersedes ADR-001 for target direction. Production cutover remains separately approval-gated. | Confirmed |
 | D-012 | D1 migration is a staged application rewrite behind one Worker API; ADR-008 is proposed and requires explicit approval. | Proposed |
+| D-013 | The public site's origin is resolved in exactly one place, `restnest-nextjs/src/lib/site-url.js`, from `NEXT_PUBLIC_SITE_URL` at build time. Its default is the production origin, so a build with no override is unchanged; `scripts/deploy-preview.sh` sets `https://staging.restnest.ca:8443` for the staging preview and validates the value with the module that consumes it. No page, layout, sitemap or schema block holds its own copy of the origin. | Confirmed |
 
 ## Architecture decisions requiring investigation
 
