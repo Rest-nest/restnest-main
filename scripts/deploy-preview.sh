@@ -28,10 +28,56 @@ SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NEXT_PUBLIC_MEDIA_HOST="${NEXT_PUBLIC_MEDIA_HOST:-$MEDIA_HOSTNAME}"
 export NEXT_PUBLIC_MEDIA_HOST
 
+# NEXT_PUBLIC_SITE_URL is a *build-time* value and this script is where staging sets it, for
+# the same reason NEXT_PUBLIC_MEDIA_HOST is set here: src/lib/site-url.js is the one place
+# every absolute URL on a page is resolved from, and both it and src/app/sitemap.ts used to
+# hold a hard-coded 'https://restnest.ca' literal -- so a staging build emitted production
+# canonical, og:url and og:image URLs. Measured 2026-12-13: staging /management emitted
+# https://restnest.ca/restnest-pool-twilight.webp for its og:image and that 404s, while the
+# same file on this preview is 200 image/webp 546,542 B. An operator export still wins.
+#
+# The default is the origin nginx actually serves this preview on. :8443 and not the bare
+# host, because staging.restnest.ca on :443 is the *admin* origin, whose history fallback
+# answers an asset path with the SPA shell at 200 text/html -- a 200 that is not the asset.
+PREVIEW_SITE_URL='https://staging.restnest.ca:8443'
+NEXT_PUBLIC_SITE_URL="${NEXT_PUBLIC_SITE_URL:-$PREVIEW_SITE_URL}"
+export NEXT_PUBLIC_SITE_URL
+
 cd "$APP_DIR"
 
 if [[ ! -f .env.production.local ]]; then
   echo "missing .env.production.local (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY)" >&2
+  exit 1
+fi
+
+# Validated with the module that will consume it, not with a shell pattern: normalizeSiteUrl()
+# answers the production origin for anything it refuses, so "is it a well-formed URL" asked in
+# bash is a different question from "will the build use the value I set". A bash-only check was
+# rehearsed against the module and rejected -- it accepted `https://` and `https://host:99999`,
+# both of which the module refuses, so the build would have shipped production canonical,
+# og:url and og:image URLs out of a staging preview with nothing in the log saying so. The test
+# below is the module's own answer: if the value does not normalize to itself, stop.
+#
+# This is a hard exit, not a FAILED counter: the rest of the script builds and restarts, and a
+# wrong origin baked into a prerendered page is not something a later assertion can undo.
+echo "==> validate NEXT_PUBLIC_SITE_URL against src/lib/site-url.js"
+if ! node - "$APP_DIR/src/lib/site-url.js" <<'NODE'
+const { PRODUCTION_SITE_URL, normalizeSiteUrl } = require(process.argv[2])
+const input = process.env.NEXT_PUBLIC_SITE_URL ?? ''
+const stripped = input.replace(/\/+$/, '')
+const resolved = normalizeSiteUrl(input)
+if (resolved !== stripped) {
+  process.stderr.write(
+    'NEXT_PUBLIC_SITE_URL=' + JSON.stringify(input) +
+    ' does not normalize to itself (module returns ' + JSON.stringify(resolved) +
+    '); a build would fall back to ' + PRODUCTION_SITE_URL + '\n'
+  )
+  process.exit(1)
+}
+process.stdout.write('  module returns ' + resolved + '\n')
+NODE
+then
+  echo "  [FAIL] refusing to build: NEXT_PUBLIC_SITE_URL is malformed" >&2
   exit 1
 fi
 
@@ -41,6 +87,9 @@ else
   echo "==> NEXT_PUBLIC_MEDIA_HOST is empty: MEDIA_HOST is unset in worker/wrangler.toml"
   echo "    this build keeps the pre-step-9 allowlist, so media must still be same-origin with the API"
 fi
+# Printed, not assumed: the origin is baked into a prerendered page at build time, so the
+# build log is the only place that says which one was used without fetching a page.
+echo "==> building with NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL (the origin nginx serves this preview on)"
 
 echo "==> npm ci"
 npm ci --no-audit --no-fund

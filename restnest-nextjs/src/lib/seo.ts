@@ -1,8 +1,14 @@
 import type { Metadata } from 'next'
 import type { SEOSetting } from '@/app/actions'
 import { getSEOByEntity, getSEOByPath } from '@/app/actions'
+// The origin every absolute URL below is resolved against: `canonical`, `og:url`,
+// `metadataBase` and any relative `og_image_url`. It was a hard-coded literal here, and
+// `src/app/sitemap.ts` held a second copy of the same one, so a staging build emitted
+// production URLs. See `src/lib/site-url.js` for what that cost and why the default is
+// unchanged — a build with no override behaves exactly as it did before.
+import { SITE_URL } from '@/lib/site-url'
 
-export const SITE_URL = 'https://restnest.ca'
+export { SITE_URL }
 export const DEFAULT_TITLE = 'RestNest | Luxury Vacation Rentals in British Columbia'
 export const DEFAULT_DESCRIPTION =
   "Discover British Columbia's premier luxury vacation rentals. RestNest offers exquisite properties in Kelowna, Whistler & Vancouver with exceptional amenities, concierge services, and unforgettable experiences."

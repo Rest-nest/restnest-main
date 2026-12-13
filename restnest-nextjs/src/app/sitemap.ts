@@ -1,8 +1,13 @@
 import { MetadataRoute } from 'next'
 import { getSitemapContent } from '@/lib/restnest-api'
+// AGENTS.md §5 requires canonical and sitemap URLs to be centralized and environment-aware.
+// This was a second hard-coded copy of the production origin, so a staging build published a
+// sitemap of production URLs. `src/lib/site-url.js` is now the one place it is resolved from,
+// and its default is the production origin, so a build with no override is unchanged.
+import { SITE_URL } from '@/lib/site-url'
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = 'https://restnest.ca'
+  const baseUrl = SITE_URL
 
   // Static routes
   const staticRoutes: MetadataRoute.Sitemap = [

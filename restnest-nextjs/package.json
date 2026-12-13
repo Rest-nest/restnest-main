@@ -9,7 +9,8 @@
     "lint": "node scripts/lint.mjs",
     "test:checkout": "node --test src/lib/checkout/*.test.mjs",
     "test:media-hosts": "node --test src/lib/media-hosts.test.mjs",
-    "test": "node --test src/lib/media-hosts.test.mjs src/lib/checkout/*.test.mjs"
+    "test:site-url": "node --test src/lib/site-url.test.mjs",
+    "test": "node --test src/lib/media-hosts.test.mjs src/lib/site-url.test.mjs src/lib/checkout/*.test.mjs"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.0",

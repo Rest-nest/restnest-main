@@ -27,11 +27,11 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'RestNest | Luxury Vacation Rentals in British Columbia',
     description: "Discover British Columbia's premier luxury vacation rentals. RestNest offers exquisite properties in Kelowna, Whistler & Vancouver with exceptional amenities, concierge services, and unforgettable experiences.",
-    url: 'https://restnest.ca',
+    url: SITE_URL,
     siteName: 'RestNest',
     images: [
       {
-        url: 'https://restnest.ca/hero.avif',
+        url: `${SITE_URL}/hero.avif`,
         width: 1200,
         height: 630,
       },
@@ -43,14 +43,14 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'RestNest | Luxury Vacation Rentals in British Columbia',
     description: "Discover British Columbia's premier luxury vacation rentals.",
-    images: ['https://restnest.ca/hero.avif'],
+    images: [`${SITE_URL}/hero.avif`],
   },
   robots: {
     index: true,
     follow: true,
   },
   alternates: {
-    canonical: 'https://restnest.ca',
+    canonical: SITE_URL,
   },
   other: {
     'author': 'RestNest',
@@ -62,12 +62,18 @@ export const metadata: Metadata = {
 }
 
 // Organization structured data (matching original)
+// Both schema blocks and the metadata above resolve every absolute URL from SITE_URL
+// (src/lib/site-url.js, set by scripts/deploy-preview.sh for the staging preview). They held
+// eight hard-coded production-origin literals while this file already imported SITE_URL for
+// `metadataBase`, so a staging build published a head whose metadataBase was one origin and its
+// canonical, og:url and structured data another. src/lib/site-url.test.mjs is the gate that
+// keeps the literals out; a comment naming the origin here would trip it, so none is named.
 const organizationSchema = {
   '@context': 'https://schema.org',
   '@type': 'Organization',
   name: 'RestNest',
-  url: 'https://restnest.ca',
-  logo: 'https://restnest.ca/assets/Restnest-gold.svg',
+  url: SITE_URL,
+  logo: `${SITE_URL}/assets/Restnest-gold.svg`,
   description: "British Columbia's premier luxury vacation rental company offering exquisite properties in Kelowna, Whistler & Vancouver.",
   address: {
     '@type': 'PostalAddress',
@@ -93,12 +99,12 @@ const websiteSchema = {
   '@context': 'https://schema.org',
   '@type': 'WebSite',
   name: 'RestNest',
-  url: 'https://restnest.ca',
+  url: SITE_URL,
   potentialAction: {
     '@type': 'SearchAction',
     target: {
       '@type': 'EntryPoint',
-      urlTemplate: 'https://restnest.ca/properties?search={search_term_string}'
+      urlTemplate: `${SITE_URL}/properties?search={search_term_string}`
     },
     'query-input': 'required name=search_term_string'
   }
