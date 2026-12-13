@@ -63,6 +63,17 @@
 # DRY RUN BY DEFAULT. With APPLY unset the script edits the two files, runs `nginx -t`
 # against them, restores the backups and never reloads. The reload is the operator's call.
 #
+# Status: APPLIED on staging 2026-12-13 06:36:54 CET by the operator (backup
+# /root/backups/worker-resolver-20261213T053654Z). Re-running it against the applied config
+# is refused by the guards below, which is the intended behaviour, not a bug.
+#
+# Two things the first apply run taught, both now fixed in this file:
+#   - a pipeline whose only failure mode is finding nothing (a healthy runner) aborted the
+#     script under `set -euo pipefail`, so the footer and the rollback line never printed;
+#   - `cmd 2>&1 | tee log; echo rc=$?` reports tee's status, never the script's. To read
+#     the script's own status, use `set -o pipefail` in the calling shell or redirect to a
+#     file and check separately.
+#
 # Usage:
 #   bash scripts/harden-worker-resolver.sh                    # rehearse, no reload
 #   APPLY=1 bash scripts/harden-worker-resolver.sh            # apply and reload
@@ -229,20 +240,28 @@ want 'media prefix routes' 404 'https://staging.restnest.ca/media/' || fail=$((f
 
 echo "==> verify: the upstreams are still IPv4 only (the pin must not have regressed)"
 before=$(wc -l < "$TRANSPORT" 2>/dev/null || echo 0)
-for i in $(seq 1 25); do curl -s -m 10 -o /dev/null https://staging.restnest.ca/admin/counts; done
+# `|| true` on every probe: a transient transport failure makes curl exit non-zero, and
+# under `set -e` that would abort the script mid-verification with the new config loaded.
+for i in $(seq 1 25); do curl -s -m 10 -o /dev/null https://staging.restnest.ca/admin/counts || true; done
 sleep 2
 new=$(( $(wc -l < "$TRANSPORT") - before ))
-tail -n +"$((before + 1))" "$TRANSPORT" | grep -o 'upstream=[^ ,]*' | sort | uniq -c | sed 's/^/    /'
+tail -n +"$((before + 1))" "$TRANSPORT" | grep -o 'upstream=[^ ,]*' | sort | uniq -c | sed 's/^/    /' || true
 v6=$(tail -n +"$((before + 1))" "$TRANSPORT" | grep -c 'upstream=\[' || true)
 echo "  transport log grew by $new lines (25 probes); IPv6 upstreams: $v6 (want 0)"
 (( new >= 20 )) || { echo "  [FAIL] fewer than 20 probes logged: this window proves nothing"; fail=$((fail + 1)); }
 (( v6 == 0 )) || { echo "  [FAIL] an IPv6 upstream is being dialled again"; fail=$((fail + 1)); }
 
 echo "==> verify: the claim route answers (the 502 above was one poll, not a queue wedge)"
+# `|| true` is load-bearing here, and its absence is why the 2026-12-13 apply run stopped
+# one line short of its own footer. `grep` exits 1 when it matches nothing, and a healthy
+# runner matches nothing -- so under `set -euo pipefail` the *success* case aborted the
+# script before the two counts below and the rollback line ever printed. The log for that
+# run is 39 lines and ends at this header. A check that can only fail by succeeding must
+# be guarded; see KNOWN_ISSUES.md.
 journalctl -u restnest-content-runner --since "$RELOAD_TS" --no-pager -q 2>/dev/null \
-  | grep -aiE 'tick_failed|fetch failed|timeout' | tail -3 | cut -c1-140 | sed 's/^/    /'
+  | grep -aiE 'tick_failed|fetch failed|timeout' | tail -3 | cut -c1-140 | sed 's/^/    /' || true
 echo "  runner failures since the reload: $(journalctl -u restnest-content-runner --since "$RELOAD_TS" --no-pager -q 2>/dev/null | grep -aicE 'tick_failed|fetch failed' || true)"
-echo "  5xx on the claim route in today's access.log (all of it is post-reload): $(grep -F '"POST /admin/content/jobs/claim' "$ACCESS" 2>/dev/null | awk '$9>=500' | wc -l)"
+echo "  5xx on the claim route in today's access.log (all of it is post-reload): $({ grep -F '"POST /admin/content/jobs/claim' "$ACCESS" 2>/dev/null || true; } | awk '$9>=500' | wc -l)"
 
 rm -f "$BODY"
 echo
