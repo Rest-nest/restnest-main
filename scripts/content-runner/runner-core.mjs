@@ -73,16 +73,17 @@ export const USAGE = `restnest content runner
   --help       print this text
 
 Environment (see install-runner.sh, which prompts for the secrets):
-  RUNNER_TOKEN                 bearer token matching the Worker's HUDS_RUNNER_TOKEN
-  RUNNER_MODE                  'http' (default) or 'cli'
-  RUNNER_API_ORIGIN            default ${DEFAULT_API_ORIGIN}
-  RUNNER_HERMES_URL            http mode only, default ${DEFAULT_HERMES_URL}
-  RUNNER_HERMES_KEY            http mode only; the Hermes proxy accepts any value
-  RUNNER_HERMES_MODEL          upstream model id for the proxy, default ${DEFAULT_HERMES_MODEL}
-  RUNNER_HERMES_BIN            cli mode only, default /home/hermes/.local/bin/hermes
-  RUNNER_POLL_SECONDS          idle wait between claims (default 20)
-  RUNNER_CLAIM_TIMEOUT_MS      ceiling for a claim round trip (default 10000)
-  RUNNER_ALLOW_PRODUCTION_ORIGIN  must be '1' to point at restnest.ca
+  RUNNER_TOKEN                   bearer token matching the Worker's HUDS_RUNNER_TOKEN
+  RUNNER_MODE                    'http' (default) or 'cli'
+  RUNNER_API_ORIGIN              default ${DEFAULT_API_ORIGIN}
+  RUNNER_HERMES_URL              http mode only, default ${DEFAULT_HERMES_URL}
+  RUNNER_HERMES_KEY              http mode only; the Hermes proxy accepts any value
+  RUNNER_HERMES_MODEL            upstream model id for the proxy, default ${DEFAULT_HERMES_MODEL}
+  RUNNER_HERMES_BIN              cli mode only, default /home/hermes/.local/bin/hermes
+  RUNNER_POLL_SECONDS            idle wait between claims (default 20)
+  RUNNER_CLAIM_TIMEOUT_MS        ceiling for a claim round trip (default 10000)
+  RUNNER_TRANSPORT_CONNECT_TIMEOUT_MS  socket phase of a Worker round trip (default 4000)
+  RUNNER_ALLOW_PRODUCTION_ORIGIN must be '1' to point at restnest.ca
 `
 
 export function parseArgs(argv = []) {
@@ -167,6 +168,13 @@ export function readConfig(env = process.env) {
     // report really does cost a finished draft: only the stale-claim reaper brings the
     // job back, up to 900 s later.
     claimTimeoutMs: clampNumber(env.RUNNER_CLAIM_TIMEOUT_MS, 10_000, 2_000, 60_000),
+    // The socket phase of a Worker round trip, measured on the request itself rather than
+    // by a probe fired afterwards (worker-transport.mjs). 4 s is roughly 300x the healthy
+    // p50 measured on this path on 2026-12-13 -- dns 8-27ms, connect 12-33ms, tls 24-48ms
+    // over three real requests -- and still far under the claim ceiling it sits inside, so
+    // it fires only when a socket is genuinely not coming. It covers TLS as well as TCP;
+    // `timedOutPhase` in the journal says which of the two stopped.
+    connectTimeoutMs: clampNumber(env.RUNNER_TRANSPORT_CONNECT_TIMEOUT_MS, 4_000, 500, 30_000),
     workDir,
     usageDir: `${workDir.replace(/\/+$/, '')}/usage`,
     cli: {
@@ -452,6 +460,21 @@ export function describeErrorCause(error, { max = 180 } = {}) {
  * TCP, TLS, then the wait for the first byte. Fields a probe never reached are absent
  * rather than zero, so `dns=4ms connect=2998ms` reads as a connect problem and
  * `dns=4ms connect=31ms tls=44ms ttfb=30012ms` reads as one on the far side.
+ *
+ * Two address fields, and they answer different questions:
+ *
+ *   `via=`  the DNS answer list, as the resolver returned it. Only the socket probe sets
+ *           it, and it is the list rather than one address because "which of these did we
+ *           get" is not the question there -- "what did the resolver hand back" is.
+ *   `peer=` `<family>/<address>` of the socket a request actually landed on. Set by the
+ *           real request and by the probe once it connects.
+ *
+ * `peer=` exists because the runner resolves staging.restnest.ca on its own, independently
+ * of the nginx IPv4 pin: measured 2026-12-13, `dns.getDefaultResultOrder()` is `verbatim`,
+ * `getent ahosts` lists the two AAAA records first, and three real requests all landed on
+ * IPv6. Before this field the journal could not say which family a stall used, and a
+ * family attribution is the difference between "the path is lossy" and "the path is lossy
+ * over IPv6", which have different fixes.
  */
 export function transportField(timings = {}) {
   const order = [['dns', 'dns'], ['connect', 'connect'], ['tls', 'tls'], ['ttfb', 'ttfb'], ['total', 'total']]
@@ -462,7 +485,36 @@ export function transportField(timings = {}) {
   }
   const address = String(timings.address ?? '').trim()
   if (address) parts.push(`via=${address.replace(/[\s"]/g, '')}`)
+  const peer = String(timings.peer ?? '').trim()
+  if (peer) parts.push(`peer=${peer.replace(/[\s"]/g, '')}`)
   return parts.join(' ')
+}
+
+/**
+ * Whether a failed Worker round trip earns one immediate retry on a fresh socket.
+ *
+ * Only a *fast* failure does. Measured 2026-12-13 13:53 UTC: a claim failed with
+ * `read ECONNRESET` after 517 ms while a fresh-socket probe of the same path took 365 ms
+ * total -- the connection was dead, the path was not, and a second attempt on a new socket
+ * is the right answer. A failure that ate most of the ceiling is the opposite case: the
+ * path was slow or gone, and retrying doubles the stall instead of ending it. Half the
+ * ceiling is the line, and it is a judgement rather than a measurement -- nothing in the
+ * journal separates "dead socket" from "slow path" at any other threshold.
+ *
+ * Repeating a claim is safe even when the first attempt reached the Worker: the Worker
+ * marks the job running at claim time, so a lost response cannot produce a second
+ * generation of the same topic. 65ae5f8 already stopped counting an attempt for a claim
+ * whose response never arrived; this is the other half of that decision.
+ *
+ * `attempt` counts the attempts already made, so the default `maxAttempts: 2` allows
+ * exactly one retry. A caller that wants none passes `maxAttempts: 1`.
+ */
+export function shouldRetryTransport({ elapsedMs, ceilingMs, attempt = 1, maxAttempts = 2 } = {}) {
+  if (Number(attempt) >= Number(maxAttempts)) return false
+  const spent = Number(elapsedMs)
+  const allowed = Number(ceilingMs)
+  if (!Number.isFinite(spent) || !Number.isFinite(allowed) || allowed <= 0) return false
+  return spent >= 0 && spent <= allowed / 2
 }
 
 /**

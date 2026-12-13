@@ -98,6 +98,22 @@ jobs:
       - name: Wrangler bundle dry-run (no deployment)
         run: npx --yes wrangler@4.169.1 deploy --dry-run --config wrangler.toml --outdir /tmp/restnest-worker-dry-run
 
+  content-runner:
+    name: Content runner — unit tests, installer file list
+    runs-on: ubuntu-latest
+    # These tests had no gate at all: they only ran when somebody typed the command, which is
+    # how worker-transport.mjs came to be imported by run-drafts.mjs without being added to
+    # install-runner.sh's copy list — a runner that would have failed to start at its next
+    # restart, with the queue left unclaimed. No npm install: the runner and its tests use
+    # only node builtins, which is also why they are safe to run on a box with no route out.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Runner unit tests (no socket is opened)
+        run: node --test scripts/content-runner/*.test.mjs
+
   secret-hygiene:
     name: Secret, state and personal-data guard (RN-S4 step 5)
     runs-on: ubuntu-latest

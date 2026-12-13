@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import { buildGenerationPayload } from '../../worker/src/content-automation.mjs'
 import {
   ConfigError,
@@ -23,6 +24,7 @@ import {
   redact,
   resolveHermesModel,
   shouldLogIdle,
+  shouldRetryTransport,
   transportField,
   usageFromReport,
 } from './runner-core.mjs'
@@ -322,6 +324,21 @@ test('a claim is held to a shorter ceiling than a report', () => {
   assert.ok(config().claimTimeoutMs < config().reportTimeoutMs)
 })
 
+test('the socket phase gets its own deadline, under the claim ceiling', () => {
+  // Measured healthy p50 on this path 2026-12-13: dns 8-27 ms, connect 12-33 ms, tls 24-48
+  // ms. 4 s is roughly 300x that and still far under the 10 s claim ceiling, so a socket
+  // that never arrives is reported as one instead of eating the whole request.
+  assert.equal(config().connectTimeoutMs, 4_000)
+  assert.equal(config({ RUNNER_TRANSPORT_CONNECT_TIMEOUT_MS: '6000' }).connectTimeoutMs, 6_000)
+  assert.equal(config({ RUNNER_TRANSPORT_CONNECT_TIMEOUT_MS: '10' }).connectTimeoutMs, 500, 'clamped up: 10 ms is a DNS failure, not a deadline')
+  assert.equal(config({ RUNNER_TRANSPORT_CONNECT_TIMEOUT_MS: '999999' }).connectTimeoutMs, 30_000)
+  assert.equal(config({ RUNNER_TRANSPORT_CONNECT_TIMEOUT_MS: 'soon' }).connectTimeoutMs, 4_000, 'unreadable is not a crash')
+  assert.ok(
+    config().connectTimeoutMs < config().claimTimeoutMs,
+    'a socket deadline at or above the request ceiling can never fire before it',
+  )
+})
+
 test('a failure says what the socket reported, not just that fetch failed', () => {
   // The real shapes, from node 24: an aborted ceiling arrives as a DOMException with no
   // cause, an unreachable path arrives as TypeError('fetch failed') with the syscall
@@ -361,6 +378,113 @@ test('phase timings read in the order the path spends them', () => {
   assert.equal(transportField(undefined), '')
   assert.equal(transportField({ dns: -5 }), 'dns=0ms')
   assert.equal(transportField({ dns: 4, address: 'has space "quoted"' }), 'dns=4ms via=hasspacequoted')
+})
+
+test('the peer field says which socket the request landed on, not which answers exist', () => {
+  // `via=` is the resolver's whole answer list; `peer=` is the one socket. Both are worth
+  // printing and neither substitutes for the other: measured 2026-12-13 the runner reached
+  // staging.restnest.ca over IPv6 while the nginx pin forced IPv4, and no existing field
+  // could show that.
+  assert.equal(
+    transportField({ dns: 3, connect: 28, tls: 41, ttfb: 129, total: 129, peer: 'IPv6/2606:4700:3032::ac43:a3e9' }),
+    'dns=3ms connect=28ms tls=41ms ttfb=129ms total=129ms peer=IPv6/2606:4700:3032::ac43:a3e9',
+  )
+  // Both fields together, which is what a real failure line now carries.
+  assert.equal(
+    transportField({ connect: 8, peer: 'IPv4/104.21.81.117', address: '104.21.81.117,172.67.159.208' }),
+    'connect=8ms via=104.21.81.117,172.67.159.208 peer=IPv4/104.21.81.117',
+  )
+  // Absent stays absent: a request that died before connecting has no peer, and printing
+  // `peer=undefined` would be a new bug rather than an old one.
+  assert.equal(transportField({ dns: 4 }), 'dns=4ms')
+  assert.equal(transportField({ peer: '' }), '')
+  assert.equal(transportField({ peer: 'IPv6/has space "quoted"' }), 'peer=IPv6/hasspacequoted')
+})
+
+test('only a fast failure earns an immediate retry, and only once', () => {
+  // The measured case that justifies the retry: 2026-12-13 13:53 UTC, `read ECONNRESET`
+  // after 517 ms against a 10 s ceiling, with a fresh-socket probe of the same path taking
+  // 365 ms. The socket was dead, the path was not.
+  assert.equal(shouldRetryTransport({ elapsedMs: 517, ceilingMs: 10_000 }), true)
+  assert.equal(shouldRetryTransport({ elapsedMs: 5_000, ceilingMs: 10_000 }), true, 'exactly half is still inside')
+  // The opposite case: a failure that ate the ceiling is a slow or gone path, and retrying
+  // doubles the stall instead of ending it.
+  assert.equal(shouldRetryTransport({ elapsedMs: 5_001, ceilingMs: 10_000 }), false)
+  assert.equal(shouldRetryTransport({ elapsedMs: 10_003, ceilingMs: 10_000 }), false)
+  // One retry, not a loop. `attempt` counts the attempts already made.
+  assert.equal(shouldRetryTransport({ elapsedMs: 100, ceilingMs: 10_000, attempt: 2 }), false)
+  assert.equal(shouldRetryTransport({ elapsedMs: 100, ceilingMs: 10_000, attempt: 3, maxAttempts: 3 }), false)
+  assert.equal(shouldRetryTransport({ elapsedMs: 100, ceilingMs: 10_000, maxAttempts: 1 }), false, 'a caller that wants none can ask for none')
+  // Nothing invented from bad input: a non-finite or non-positive number is not a retry.
+  assert.equal(shouldRetryTransport({ elapsedMs: undefined, ceilingMs: 10_000 }), false)
+  assert.equal(shouldRetryTransport({ elapsedMs: 100, ceilingMs: undefined }), false)
+  assert.equal(shouldRetryTransport({ elapsedMs: 100, ceilingMs: 0 }), false)
+  assert.equal(shouldRetryTransport({ elapsedMs: -1, ceilingMs: 10_000 }), false)
+  assert.equal(shouldRetryTransport(), false)
+  assert.equal(shouldRetryTransport({}), false)
+  // A small ceiling halves too, so the rule is a ratio and not a constant in disguise.
+  assert.equal(shouldRetryTransport({ elapsedMs: 900, ceilingMs: 2_000 }), true)
+  assert.equal(shouldRetryTransport({ elapsedMs: 1_100, ceilingMs: 2_000 }), false)
+})
+
+/**
+ * The source of one top-level function in run-drafts.mjs. That file calls `main()` on
+ * import, so it cannot be loaded by a test; the only way to hold its shape is to read it.
+ * Top-level functions here close with `}` in column 0, so the first one after the
+ * declaration is this function's end.
+ */
+function functionSource(source, declaration) {
+  const start = source.indexOf(declaration)
+  assert.ok(start >= 0, `${declaration} is gone from run-drafts.mjs`)
+  const end = source.indexOf('\n}\n', start)
+  assert.ok(end > start, `cannot find the end of ${declaration}`)
+  return source.slice(start, end)
+}
+
+test('the Worker round trips go through the transport module and not through fetch', () => {
+  // A structural control, because the fix is easy to undo by accident. `fetch` is still
+  // right in two places -- the Hermes proxy and the self-test -- so a grep over the whole
+  // file would either fail forever or be weakened until it meant nothing. What has to stay
+  // true is narrower: the one function every Worker call goes through delegates to the
+  // transport, and the retry decision is the tested one rather than a copy.
+  const source = readFileSync(new URL('./run-drafts.mjs', import.meta.url), 'utf8')
+  const roundTrip = functionSource(source, 'async function workerRequest(')
+  assert.match(roundTrip, /workerTransportRequest\(/, 'the round trip goes through worker-transport.mjs')
+  assert.doesNotMatch(roundTrip, /\bfetch\s*\(/, 'a pooled fetch is the failure class this replaced')
+  assert.match(roundTrip, /connectTimeoutMs: config\.connectTimeoutMs/, 'the socket deadline reaches the transport')
+
+  const claim = functionSource(source, 'async function claimJob(')
+  assert.match(claim, /shouldRetryTransport\(/, 'the retry line is the tested function, not a restatement of it')
+  assert.match(claim, /claim_transport_retry/, 'a retry is journalled, not silent')
+
+  assert.match(source, /import \{ workerTransportRequest \} from '\.\/worker-transport\.mjs'/)
+  assert.match(source, /\n  shouldRetryTransport,\n/, 'imported from runner-core.mjs, where it is tested')
+})
+
+test('every module the runner imports is one the installer copies', () => {
+  // The installer copies a fixed list out of the repo into /usr/local/lib and the service
+  // runs from there, because /root is not traversable by the service user. A new import in
+  // run-drafts.mjs that is not on that list installs a runner that cannot start -- and it
+  // fails at the next restart, which is the moment the queue stops being claimed and the
+  // drafts go late before anybody reads a log. worker-transport.mjs is exactly that case and
+  // was caught here rather than in a restart.
+  const source = readFileSync(new URL('./run-drafts.mjs', import.meta.url), 'utf8')
+  const imports = [...source.matchAll(/from '\.\/([A-Za-z0-9._-]+\.mjs)'/g)].map((match) => match[1])
+  assert.ok(imports.length >= 2, `expected relative imports in run-drafts.mjs, found ${imports.length}`)
+
+  const installer = readFileSync(new URL('./install-runner.sh', import.meta.url), 'utf8')
+  const declared = installer.match(/RUNNER_CODE_FILES=\(([^)]*)\)/)
+  assert.ok(declared, 'install-runner.sh no longer declares RUNNER_CODE_FILES; this control is now vacuous')
+  const copied = declared[1].split(/\s+/).filter(Boolean)
+  for (const name of new Set(imports)) {
+    assert.ok(copied.includes(name), `${name} is imported by run-drafts.mjs but never installed`)
+  }
+  assert.ok(copied.includes('run-drafts.mjs'), 'the entry point itself must be installed')
+  // The presence check and the copy loop both read the same list, so a file cannot be
+  // demanded at install time and then skipped.
+  assert.match(installer, /for file in "\$\{RUNNER_FILES\[@\]\}"; do/)
+  assert.match(installer, /for file in "\$\{RUNNER_CODE_FILES\[@\]\}"; do/)
+  assert.match(installer, /RUNNER_FILES=\("\$\{RUNNER_CODE_FILES\[@\]\}" "\$UNIT_NAME\.service"\)/)
 })
 
 test('an idle poll says something without filling the journal', () => {

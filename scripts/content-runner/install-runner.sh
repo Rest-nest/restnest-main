@@ -29,6 +29,14 @@ INSTALL_DIR="${INSTALL_DIR:-/usr/local/lib/restnest-content-runner}"
 ENV_FILE="${ENV_FILE:-/etc/restnest/content-runner.env}"
 WORK_DIR="${WORK_DIR:-/var/lib/restnest-content-runner}"
 UNIT_NAME="restnest-content-runner"
+# The code the service runs, in one place, because `run-drafts.mjs` imports the others and
+# only these files are copied out of the repo. A new module that is not listed here installs
+# a runner that cannot start: ERR_MODULE_NOT_FOUND at the next restart, which is the worst
+# possible moment to discover it. That is not hypothetical -- worker-transport.mjs was added
+# to run-drafts.mjs without touching this list, and the runner would have died on its next
+# restart with the queue left unclaimed.
+RUNNER_CODE_FILES=(runner-core.mjs worker-transport.mjs run-drafts.mjs)
+RUNNER_FILES=("${RUNNER_CODE_FILES[@]}" "$UNIT_NAME.service")
 # Overridable so the script can be exercised against a scratch directory (the harness
 # in scripts/content-runner/) without touching a real systemd path.
 UNIT_FILE="${UNIT_FILE:-/etc/systemd/system/${UNIT_NAME}.service}"
@@ -53,7 +61,7 @@ if [[ -z "$NODE_BIN" ]]; then
   echo "node is not on PATH; install Node 20+ first" >&2
   exit 1
 fi
-for file in runner-core.mjs run-drafts.mjs "$UNIT_NAME.service"; do
+for file in "${RUNNER_FILES[@]}"; do
   if [[ ! -f "$SCRIPT_DIR/$file" ]]; then
     echo "missing $SCRIPT_DIR/$file" >&2
     exit 1
@@ -241,8 +249,9 @@ echo "==> wrote $ENV_FILE"
 # /root is not traversable by $RUNNER_USER, so the runner is copied out of the repo
 # rather than loosening permissions on /root. Redeploy is `git pull && re-run`.
 install -d -m 0755 "$INSTALL_DIR"
-install -m 0644 "$SCRIPT_DIR/runner-core.mjs" "$INSTALL_DIR/runner-core.mjs"
-install -m 0644 "$SCRIPT_DIR/run-drafts.mjs" "$INSTALL_DIR/run-drafts.mjs"
+for file in "${RUNNER_CODE_FILES[@]}"; do
+  install -m 0644 "$SCRIPT_DIR/$file" "$INSTALL_DIR/$file"
+done
 install -d -m 0755 "$WORK_DIR"
 chown "$RUNNER_USER:$RUNNER_USER" "$WORK_DIR"
 chmod 700 "$WORK_DIR"

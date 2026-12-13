@@ -25,7 +25,6 @@ import {
   childEnv,
   contentFromResponse,
   describeEmptyResponse,
-  describeErrorCause,
   flattenMessages,
   formatLine,
   inspectModelCatalogue,
@@ -36,9 +35,11 @@ import {
   redact,
   resolveHermesModel,
   shouldLogIdle,
+  shouldRetryTransport,
   transportField,
   usageFromReport,
 } from './runner-core.mjs'
+import { workerTransportRequest } from './worker-transport.mjs'
 
 const secrets = []
 
@@ -54,38 +55,32 @@ function sleep(ms) {
 
 // --- Worker round trips ----------------------------------------------------
 
+/**
+ * One Worker round trip. The socket work lives in worker-transport.mjs so that it can be
+ * tested without a network; what stays here is the part that belongs to the runner -- the
+ * URL, the headers, the credential, and which ceiling applies.
+ *
+ * The result and error fields are produced by that module and read by the journal. They
+ * exist because node says only "fetch failed" or "This operation was aborted" for a round
+ * trip that never finished, and 82 of those are in this runner's journal with nothing next
+ * to them. A line that carries how long it waited, what it was allowed to wait, whether
+ * that was its own timer, which phase stopped, what the socket underneath reported and
+ * which address family it landed on can be acted on.
+ */
 async function workerRequest(config, path, body, { timeoutMs } = {}) {
-  const controller = new AbortController()
-  const ceiling = timeoutMs ?? config.reportTimeoutMs
-  const timer = setTimeout(() => controller.abort(), ceiling)
-  const startedAt = Date.now()
-  try {
-    const response = await fetch(`${config.apiOrigin}${path}`, {
-      method: body ? 'POST' : 'GET',
-      headers: {
-        Accept: 'application/json',
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-        Authorization: `Bearer ${config.token}`,
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    })
-    const payload = await response.json().catch(() => ({}))
-    return { status: response.status, ok: response.ok, payload, ms: Date.now() - startedAt, ceilingMs: ceiling }
-  } catch (error) {
-    // What node says for a round trip that never finished is "This operation was aborted"
-    // or "fetch failed" -- a message about the call site, not about the path. 82 of those
-    // are in this runner's journal with nothing next to them. These four fields are what
-    // makes one readable: how long it actually waited, what it was allowed to wait, whether
-    // that was its own timer, and what the socket underneath reported.
-    error.elapsedMs = Date.now() - startedAt
-    error.ceilingMs = ceiling
-    error.timedOut = controller.signal.aborted
-    error.causeText = describeErrorCause(error)
-    throw error
-  } finally {
-    clearTimeout(timer)
-  }
+  return workerTransportRequest({
+    origin: config.apiOrigin,
+    path,
+    method: body ? 'POST' : 'GET',
+    headers: {
+      Accept: 'application/json',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      Authorization: `Bearer ${config.token}`,
+    },
+    body: body ? JSON.stringify(body) : null,
+    ceilingMs: timeoutMs ?? config.reportTimeoutMs,
+    connectTimeoutMs: config.connectTimeoutMs,
+  })
 }
 
 /**
@@ -133,6 +128,11 @@ async function transportProbe(config, { budgetMs = 8_000 } = {}) {
       plain.setTimeout(budgetMs, () => plain.destroy(new Error(`connect exceeded ${budgetMs}ms`)))
     })
     mark('connect')
+    // The family and address this socket actually landed on. Measured 2026-12-13 that the
+    // runner reaches staging.restnest.ca over IPv6 -- dns.getDefaultResultOrder() is
+    // 'verbatim' and getent ahosts lists the two AAAA records ahead of the two A records --
+    // independently of the nginx IPv4 pin, which only governs nginx's own upstream.
+    timings.peer = `${socket.remoteFamily}/${socket.remoteAddress}`
 
     if (secure) {
       stream = await new Promise((resolve, reject) => {
@@ -171,13 +171,35 @@ async function transportProbe(config, { budgetMs = 8_000 } = {}) {
   }
 }
 
-/** Journal fields for one probe. An unmeasured phase is absent, never zero. */
-function transportFields(transport) {
-  if (!transport) return { transport: 'probe unavailable' }
-  const out = { transport: transportField(transport) }
-  if (transport.error) out.probe_error = transport.error
-  if (transport.head) out.probe_head = transport.head
-  if (!out.transport) out.transport = 'nothing measured'
+/**
+ * Journal fields for one failed round trip. Two views of the same failure, and they answer
+ * different questions:
+ *
+ *   `transport=`         the phases the request that failed measured itself -- dns, connect,
+ *                        tls, ttfb, total, plus `peer=<family>/<address>`. This is the one
+ *                        that says where *this* request spent its time.
+ *   `probe_transport=`   a second, independent socket opened afterwards, on the same path.
+ *                        It says whether the path was slow at that moment at all, which is
+ *                        what separates "this connection died" from "the wire is lossy".
+ *
+ * The probe used to own the `transport=` key, and the rename is deliberate: with the request
+ * carrying its own phases, a field named `transport=` that described a *different* socket was
+ * the more confusing of the two. Nothing parses these keys -- they are journal text, checked
+ * by grep and by reading -- so the rename costs continuity and buys clarity.
+ *
+ * An unmeasured phase is absent rather than zero, in both views.
+ */
+function transportFields(error) {
+  const out = {}
+  const requestField = transportField(error?.transport)
+  if (requestField) out.transport = requestField
+  const probe = error?.probe
+  if (probe) {
+    const probeField = transportField(probe)
+    if (probeField) out.probe_transport = probeField
+    if (probe.error) out.probe_error = probe.error
+    if (probe.head) out.probe_head = probe.head
+  }
   return out
 }
 
@@ -194,19 +216,53 @@ function namedClaimError(result, message) {
 }
 
 async function claimJob(config) {
+  const path = '/admin/content/jobs/claim'
   let result
-  try {
-    result = await workerRequest(config, '/admin/content/jobs/claim', {}, { timeoutMs: config.claimTimeoutMs })
-  } catch (error) {
-    // A claim that threw is the only place this loop can see the path from the inside, and
-    // the failure is about to cost a poll, so spend one request finding out which phase.
-    error.transport = await transportProbe(config)
-    throw error
+  // Two attempts, not three. The second exists for the one failure mode a fresh socket
+  // actually fixes: a connection that was already dead when the request was written onto
+  // it. Measured 2026-12-13 13:53 UTC, `read ECONNRESET` after 517 ms while a fresh-socket
+  // probe of the same path took 365 ms total -- the socket was dead, the path was not. A
+  // claim that burned most of its ceiling is the opposite case: the path was slow or gone,
+  // and a second attempt would double the stall instead of ending it. `shouldRetryTransport`
+  // is where that line sits, so it is tested rather than argued.
+  //
+  // Repeating a claim is safe even when the first attempt reached the Worker: the Worker
+  // marks the job running at claim time, so a lost response cannot produce a second
+  // generation of the same topic.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      result = await workerRequest(config, path, {}, { timeoutMs: config.claimTimeoutMs })
+      break
+    } catch (error) {
+      if (!shouldRetryTransport({ elapsedMs: error.elapsedMs, ceilingMs: config.claimTimeoutMs, attempt })) {
+        // A claim that threw is the only place this loop can see the path from the inside,
+        // and the failure is about to cost a poll, so spend one request finding out which
+        // phase -- and whether the path was slow at all, independently of this socket.
+        error.probe = await transportProbe(config)
+        throw error
+      }
+      log('warn', 'claim_transport_retry', {
+        attempt,
+        ms: error.elapsedMs,
+        ceiling_ms: config.claimTimeoutMs,
+        timed_out: error.timedOut ? 'yes' : undefined,
+        timed_out_phase: error.timedOutPhase,
+        cause: error.causeText || undefined,
+        ...transportFields(error),
+      })
+    }
   }
   // A slow claim that still succeeds is the leading indicator of the stall: the poll is
   // eating half its ceiling, which is what the next one failing looks like one poll early.
+  // Four of these landed on 2026-12-13 alone (5547, 5759, 7017 and 8900 ms), and until now
+  // none of them said which phase was slow.
   if (result.ms * 2 >= config.claimTimeoutMs) {
-    log('warn', 'claim_slow', { ms: result.ms, ceiling_ms: config.claimTimeoutMs, status: result.status })
+    log('warn', 'claim_slow', {
+      ms: result.ms,
+      ceiling_ms: config.claimTimeoutMs,
+      status: result.status,
+      transport: transportField(result.transport),
+    })
   }
   // 503 means the Worker has no HUDS_RUNNER_TOKEN yet, 401 means the wrong one.
   // Both are configuration, not a queue problem, so they surface as their own text.
@@ -616,6 +672,9 @@ async function main() {
     // that was in force then. Two builds of this runner differ only here.
     claim_ceiling_ms: config.claimTimeoutMs,
     report_ceiling_ms: config.reportTimeoutMs,
+    // Printed for the same reason: two builds of this runner differ only here, and a
+    // `timed_out_phase=connect` line is unreadable without the deadline that produced it.
+    connect_ceiling_ms: config.connectTimeoutMs,
     hermes: config.mode === 'cli' ? config.cli.bin : config.http.url,
     model: config.mode === 'cli' ? (config.cli.model || 'agent default') : config.http.model,
   })
@@ -681,8 +740,13 @@ async function main() {
           ceiling_ms: error?.ceilingMs,
           ms: error?.elapsedMs,
           timed_out: error?.timedOut ? 'yes' : undefined,
+          // Which deadline fired, when one did: `connect` and `tls` are the socket phase
+          // (RUNNER_TRANSPORT_CONNECT_TIMEOUT_MS) and `ceiling` is the round trip's own.
+          // A line with `timed_out=yes` and no phase reads as "it was slow"; this says which
+          // half of the request never finished.
+          timed_out_phase: error?.timedOutPhase,
           cause: error?.causeText || undefined,
-          ...transportFields(error?.transport),
+          ...transportFields(error),
         }
         log('error', 'tick_failed', fields)
         await sleep(waitSeconds * 1000)
