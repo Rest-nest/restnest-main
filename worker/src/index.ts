@@ -77,6 +77,10 @@ import {
   rewriteMediaUrls as rewriteMediaUrlsFrom,
   uploadMediaType,
 } from './media-type.mjs'
+import {
+  d1LimitFailure,
+  errorDetail,
+} from './d1-error.mjs'
 
 interface RouteContext {
   request: Request
@@ -156,6 +160,61 @@ function jsonMedia(context: RouteContext, data: unknown, status = 200, headers: 
   return new Response(rewriteMediaUrls(JSON.stringify(data), context.env), {
     status,
     headers: { 'Content-Type': 'application/json', ...headers },
+  })
+}
+
+/**
+ * `HeadersInit` flattened to a plain object.
+ *
+ * `json()` spreads its headers argument, and spreading a `Headers` instance yields
+ * nothing, so a helper that tried to add `Retry-After` on top of an existing CORS answer
+ * would drop the CORS answer instead. Every caller today passes the plain object
+ * `corsHeaders()` returns, so this is a guard rather than a fix — but it is the kind that
+ * costs nothing and fails loudly in a test rather than quietly in a browser.
+ */
+function headerObject(headers: HeadersInit): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (headers instanceof Headers) {
+    headers.forEach((value, key) => { out[key] = value })
+  } else if (Array.isArray(headers)) {
+    for (const [key, value] of headers) out[key] = value
+  } else if (headers) {
+    Object.assign(out, headers)
+  }
+  return out
+}
+
+/**
+ * The answer for a D1 daily-limit failure, or `null` when the failure is not one.
+ *
+ * Three things happen together, each answering something the 2026-12-13 event proved
+ * missing:
+ *
+ *   - a distinct code, because `query_failed` said the same thing for an exhausted
+ *     allowance and for a dropped table, and only the Cloudflare dashboard could tell them
+ *     apart — which is to say, only the operator with the token could;
+ *   - 503 with `Retry-After`, because the condition is temporary and the documented
+ *     counters reset at midnight UTC, whereas a 500 reads as our own bug and invites a
+ *     client to retry immediately and forever;
+ *   - `console.error`, because the platform captures it, and during the event the real D1
+ *     text existed nowhere else.
+ *
+ * `detail` is the RN-S2 switch: an admin route may see what D1 said, an anonymous public
+ * route may not. The code itself is not schema detail — it names no table and no column —
+ * so both sides get it, which is the whole point: a reader on the public site can now tell
+ * "RestNest is out of allowance" from "RestNest is broken".
+ *
+ * Returns `null` rather than a response for anything the classifier does not recognise, so
+ * an unrecognised failure keeps today's shape. See src/d1-error.mjs for why failing closed
+ * is the safe direction here.
+ */
+function databaseLimitResponse(headers: HeadersInit, error: unknown, options: { detail: boolean }): Response | null {
+  const failure = d1LimitFailure(error, options)
+  if (!failure) return null
+  console.error('[restnest] D1 daily limit exceeded:', failure.detail)
+  return json(failure.body, failure.status, {
+    ...headerObject(headers),
+    'Retry-After': String(failure.retryAfterSeconds),
   })
 }
 
@@ -395,8 +454,8 @@ async function listProperties(context: RouteContext): Promise<Response> {
     )
     const normalized = await withPropertyRelations(context, rows, include)
     return jsonMedia(context, { rows: normalized, limit, offset }, 200, headers)
-  } catch {
-    return json(publicQueryError(), 500, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json(publicQueryError(), 500, headers)
   }
 }
 
@@ -416,8 +475,8 @@ async function getPropertyDetail(context: RouteContext, slug: string): Promise<R
     property.property_images = await fetchPropertyImages(context.db, row.id)
     property.property_amenities = await fetchPropertyAmenities(context.db, row.id)
     return jsonMedia(context, { row: property }, 200, headers)
-  } catch {
-    return json(publicQueryError(), 500, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json(publicQueryError(), 500, headers)
   }
 }
 
@@ -479,8 +538,8 @@ async function listExperiences(context: RouteContext): Promise<Response> {
       return experience
     }))
     return jsonMedia(context, { rows: normalized, limit, offset }, 200, headers)
-  } catch {
-    return json(publicQueryError(), 500, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json(publicQueryError(), 500, headers)
   }
 }
 
@@ -507,8 +566,8 @@ async function listBlogPosts(context: RouteContext): Promise<Response> {
       [limit, offset],
     )
     return jsonMedia(context, { rows: rows.map((row) => normalizeBlogPost(row)), limit, offset, drafts_included: includeDrafts }, 200, headers)
-  } catch {
-    return json(publicQueryError(), 500, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json(publicQueryError(), 500, headers)
   }
 }
 
@@ -522,8 +581,8 @@ async function getBlogPostBySlug(context: RouteContext, slug: string): Promise<R
     if (row && !isPublishedPost(row) && !(await isContentAdmin(context))) return json({ error: 'not_found' }, 404, headers)
     if (!row) return json({ error: 'not_found' }, 404, headers)
     return jsonMedia(context, { row: normalizeBlogPost(row) }, 200, headers)
-  } catch {
-    return json(publicQueryError(), 500, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json(publicQueryError(), 500, headers)
   }
 }
 
@@ -537,8 +596,8 @@ async function listRows(context: RouteContext, table: string): Promise<Response>
       [limit, offset],
     )
     return jsonMedia(context, { rows, limit, offset }, 200, headers)
-  } catch {
-    return json(publicQueryError(), 500, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json(publicQueryError(), 500, headers)
   }
 }
 
@@ -610,7 +669,8 @@ async function handleAdminProperties(context: RouteContext): Promise<Response> {
     // were not, and `supabase.restnest.ca` still answers so nothing looked broken.
     return jsonMedia(context, { table: 'properties', rows: normalized, total: total?.count ?? 0, limit, offset }, 200, headers)
   } catch (error) {
-    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+    return databaseLimitResponse(headers, error, { detail: true })
+      ?? json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
 }
 
@@ -1289,7 +1349,8 @@ async function handleAdminRows(context: RouteContext, table: string): Promise<Re
     // `accounting_invoices.file_url` and `blog_posts.featured_image_url` (step 3).
     return jsonMedia(context, { table, rows: parseJsonRows(table, rows), total: total?.count ?? 0, limit, offset }, 200, headers)
   } catch (error) {
-    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+    return databaseLimitResponse(headers, error, { detail: true })
+      ?? json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
 }
 
@@ -1399,7 +1460,8 @@ async function handleAdminCounts(context: RouteContext): Promise<Response> {
       bookings: bookings?.count ?? 0,
     }, 200, headers)
   } catch (error) {
-    return json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
+    return databaseLimitResponse(headers, error, { detail: true })
+      ?? json({ error: 'query_failed', message: error instanceof Error ? error.message : String(error) }, 500, headers)
   }
 }
 
@@ -1418,8 +1480,13 @@ async function handleAdminTables(context: RouteContext): Promise<Response> {
     try {
       const row = await context.db.first<{ count: number }>(`SELECT COUNT(*) AS count FROM "${table}"`)
       tables[table] = row?.count ?? 0
-    } catch {
-      tables[table] = { error: 'query_failed' }
+    } catch (error) {
+      // An exhausted allowance fails every table at once, which is a different event from
+      // one table being missing; the code says which. Still no detail (RN-S2), and the real
+      // text goes to the platform log rather than into the response.
+      const failure = d1LimitFailure(error)
+      if (failure) console.error('[restnest] D1 daily limit exceeded:', failure.detail)
+      tables[table] = { error: failure ? failure.code : 'query_failed' }
     }
   }
   return json({ tables }, 200, headers)
@@ -1632,6 +1699,11 @@ function inPlaceholders(values: unknown[]): string {
 }
 
 function contentError(context: RouteContext, error: unknown, headers: HeadersInit, label = 'query_failed'): Response {
+  // A daily-limit failure outranks the label the caller chose. `write_failed` and
+  // `query_failed` both describe the operation that was attempted; neither says that the
+  // account ran out of allowance, which is the one thing an operator can act on.
+  const limited = databaseLimitResponse(headers, error, { detail: true })
+  if (limited) return limited
   return json(
     { error: label, message: error instanceof Error ? error.message : String(error) },
     500,
@@ -3091,8 +3163,8 @@ async function listSeoSettings(context: RouteContext): Promise<Response> {
       'SELECT * FROM seo_settings ORDER BY created_at DESC',
     )
     return jsonMedia(context, { rows: rows.map(normalizeSeoSetting) }, 200, headers)
-  } catch {
-    return json(publicQueryError(), 500, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json(publicQueryError(), 500, headers)
   }
 }
 
@@ -3477,6 +3549,15 @@ export default {
       // RN-S2: this catch-all wraps every public route, so the thrown text is
       // the most reachable D1/JS internals an anonymous caller can get. The code
       // stays for the operator's own logs.
+      //
+      // It was not, in fact, staying anywhere: the comment named a log and no line wrote to
+      // it, so a public route that threw left nothing behind but a bare 500 and no way to
+      // find out why. The text now goes to the platform log, which is where an operator can
+      // reach it without ever seeing the response. A daily-limit failure still gets its own
+      // 503 rather than landing here as `internal_error`.
+      const limited = databaseLimitResponse(headers, error, { detail: false })
+      if (limited) return limited
+      console.error('[restnest] unhandled public route error:', errorDetail(error))
       return json({ error: 'internal_error' }, 500, headers)
     }
   },

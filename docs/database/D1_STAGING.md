@@ -24,10 +24,12 @@ worker/
   migrations/0001_initial.sql       SQLite-compatible DDL; schema only, no row data
   scripts/generate-sqlite.mjs       Generates DDL and staging seed SQL
   scripts/generate-sqlite.test.mjs  Generator unit tests
-  src/adapter.ts                    Small D1 query adapter
+  src/adapter.ts                    Small D1 query adapter; keeps D1's own failure text
+  src/d1-error.mjs                  Failure classifier: daily-limit → 503 + own code
   src/index.ts                      Staging read API scaffold
   src/tables.ts                     Public table allow-list
   src/types.d.ts                    D1 binding types
+  scripts/d1-error.test.mjs         Classifier and adapter-wiring controls
   wrangler.toml                     Staging binding config
 ```
 
@@ -177,6 +179,54 @@ During staging verification `/auth/login` returned `500 D1_ERROR: Your account h
 daily row write limit`. Reads (`/api/properties`, lists) still return 200. The bulk import plus password
 reset/session writes exhausted the account-wide daily write quota; writes resume at 00:00 UTC. Options:
 wait, or upgrade the account's D1 plan. This is an account limit, not a bug in the Worker.
+
+### D1 daily limits, and what the Worker answers now (2026-12-13)
+
+The 2026-12-03 write event above and the 2026-12-13 read event (every public D1 path returning
+`500 {"error":"query_failed"}` for about ten minutes, then clearing on its own) are the same account-wide
+counters seen from two directions. Neither could be confirmed from the response alone, which is the
+defect this section closes. What is documented, recorded here so the next event is readable without a
+dashboard:
+
+| Counter | Workers Free plan limit | Reset |
+| --- | --- | --- |
+| Rows read | 5,000,000 per day | midnight UTC |
+| Rows written | 100,000 per day | midnight UTC |
+
+Enforcement on the Free plan began 2026-09-01 (Cloudflare changelog, "D1 enforces free tier daily query
+limits"; the D1 FAQ confirms the API returns errors when the daily limits are exceeded). Cloudflare
+documents the failure text — `D1_ERROR: Your account has exceeded D1's free tier daily row read limit.`
+— but documents **no HTTP status and no numeric error code** for it. The 503 and the 60 seconds below are
+therefore this Worker's own choice, not a platform contract, and the tests say so rather than implying
+otherwise.
+
+**What the Worker answers now.** `worker/src/d1-error.mjs` classifies a D1 failure against the published
+wording; `worker/src/adapter.ts` keeps what D1 said instead of throwing a fixed `D1 query failed`; and
+every `query_failed` site — the three admin reads, `contentError()`, `/api/tables`, the seven public routes
+and the router catch-all — answers a classified limit with `503`, `Retry-After: 60` and
+`{"error":"database_limit_exceeded"}`, plus a `console.error` the platform captures. Public routes send the
+code without a message, so RN-S2 still holds; admin and content routes send both. The classifier **fails
+closed**: a missing table, a bad column, a network fault and a storage exhaustion all stay `query_failed`,
+because answering a defect that will not clear with "try later" hides it. `worker/scripts/d1-error.test.mjs`
+carries 17 controls, including one that asserts every public error site is guarded and that the count is
+exactly seven, so an eighth route cannot be added without the guard.
+
+**One shape question, answered by inference rather than measurement.** The 2026-12-03 response carried the
+raw D1 text, and the adapter's `run()` guard has been in place since `9ad74ef` (2026-12-01) — so had the
+failure arrived as `{ success: false, error }`, the route would have reported `D1 statement failed` instead.
+It therefore arrived as a **thrown** error whose message carries the platform text. `errorDetail()` reads
+that shape first and the `{ success: false }` shape second, so behaviour does not depend on which one the
+runtime uses; the inference is recorded because it is what makes the classifier expected to fire on this
+account rather than merely possible. No limit event has occurred since the classifier landed, so that
+expectation is unverified.
+
+**Still open, and blocked on the operator's Cloudflare token.** (a) The account's *actual* usage is
+recorded nowhere in this repo, which is why both events were unpredictable; `wrangler d1 info
+restnest-staging` is read-only and is the command that closes it. The token file is agent-off-limits, so
+the operator runs it. (b) What consumes the allowance — the same database served 3,964 claim polls in
+23.7 h, plus `SELECT COUNT(*)` scans and an unindexed `ORDER BY display_order` on `properties`. An index
+or a cached count is the obvious remedy, but #108 item (3) conditions it on measured usage, and adding an
+index on a guess would be a schema change without evidence.
 
 ## Public site preview on staging (2026-12-03)
 

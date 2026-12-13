@@ -2,6 +2,11 @@ interface D1Result<T = unknown> {
   results: T[]
   success: boolean
   meta?: Record<string, unknown>
+  // The runtime's own failure text. Declared `unknown` rather than `string` on purpose:
+  // it has been seen as a string and as an object with `message`/`code`, and no staging
+  // log line has yet settled which shape the 2026-12-13 limit event used.
+  // src/d1-error.mjs reads both.
+  error?: unknown
 }
 
 interface D1PreparedStatement {
