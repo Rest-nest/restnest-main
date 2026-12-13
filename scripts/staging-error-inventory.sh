@@ -32,9 +32,13 @@ set -uo pipefail
 
 BASE="${BASE:-https://staging.restnest.ca}"
 DAYS="${DAYS:-1}"
-ACCESS=/var/log/nginx/access.log
-TRANSPORT=/var/log/nginx/restnest-transport.log
-ERRLOG=/var/log/nginx/error.log
+# All three log paths are overridable so this script can be rehearsed against fixtures
+# instead of only against the live box. That is not cosmetic: section 5's first version had
+# its input hardcoded, and the filter defect below went unnoticed for a day partly because
+# there was no way to feed it a file with a [crit] line in it.
+ACCESS="${ACCESS:-/var/log/nginx/access.log}"
+TRANSPORT="${TRANSPORT:-/var/log/nginx/restnest-transport.log}"
+ERRLOG="${ERRLOG:-/var/log/nginx/error.log}"
 
 # Path shapes that are not this application. Matched as a prefix against the normalised
 # path, because the floods arrive glued together (`/boaform/adminformLogout//boaform/
@@ -149,9 +153,48 @@ fi
 
 hdr "5. nginx error.log grouped"
 if [[ -r "$ERRLOG" ]]; then
-  grep -oE '\[error\].*' "$ERRLOG" \
-    | sed -E 's|\[error\] [0-9]+#[0-9]+: \*[0-9]+|[error]|; s#, client:.*##; s#https?://[^ ]*#URL#g; s#"[^"]*"#"REQ"#g' \
-    | sort | uniq -c | sort -rn | head -15 | sed 's/^/  /'
+  # Every level nginx logs, not just [error]. The first version of this section grepped
+  # '\[error\].*' and dropped the rest without saying so, which on 2026-12-13 hid four
+  # [crit] SSL_do_handshake() failures -- the most severe level in the file, four attempts
+  # in 1.5 s from one client IP against both the :443 and :8443 listeners. A report whose
+  # job is to rank the error surface cannot carry a filter that removes a class silently.
+  # So the census prints the file's line count and its per-level counts first: if a level is
+  # absent from the grouped list below, the census proves whether it was never there or was
+  # dropped, and "grouped lines" is read against "lines in" for the same reason.
+  # Redaction boundary, stated because the rehearsal proves it rather than assumes it: the
+  # pipeline strips everything from ", client:" to end of line, rewrites any https?:// URL to
+  # URL, and rewrites any quoted string to "REQ". That covers the shapes nginx really logs --
+  # the request line is quoted and sits after ", client:", and an upstream address is a URL.
+  # It does NOT scrub a bare token in the middle of an unquoted message, and there is no
+  # portable way to add that in sed (the case-insensitive substitution flag is GNU-only, so it
+  # would fail open on a Mac). Nothing in nginx's own error text carries a credential, so this
+  # section is grouped output and not a sanitised one.
+  # No \S anywhere below: BSD sed and BSD grep do not support it, and this file is rehearsed
+  # on a Mac before it reaches the box.
+  # `grep -c ''` and not `wc -l` on purpose: wc counts newlines, so a file whose last line
+  # has no trailing newline reads one line short -- and then "lines in" and "grouped lines"
+  # agree by coincidence while a line really was dropped, which is the exact failure this
+  # census exists to make visible. The rehearsal hit that: 14 content lines, wc said 13.
+  total=$(grep -c '' "$ERRLOG" || true)
+  echo "  lines in $ERRLOG: ${total:-0}"
+  printf '  by level: '
+  grep -oE '^[^ ]+ [^ ]+ \[[a-z]+\]' "$ERRLOG" | grep -oE '\[[a-z]+\]$' | sort | uniq -c \
+    | awk '{ printf "%s=%d ", $2, $1 }'
+  echo
+  grouped=$(grep -E '^[^ ]+ [^ ]+ \[[a-z]+\]' "$ERRLOG" \
+    | sed -E 's|^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} ||; s|^\[([a-z]+)\] ([0-9]+#[0-9]+: )?(\*[0-9]+ )?|[\1] |; s#, client:.*##; s#https?://[^ ]*#URL#g; s#"[^"]*"#"REQ"#g' \
+    | sort | uniq -c | sort -rn)
+  echo "  grouped lines: $(printf '%s\n' "$grouped" | awk '{ s += $1 } END { print s + 0 }')"
+  if [[ "$total" != "$(printf '%s\n' "$grouped" | awk '{ s += $1 } END { print s + 0 }')" ]]; then
+    echo "  NOTE: a line was not grouped -- it has no 'YYYY/MM/DD HH:MM:SS [level]' prefix"
+    echo "        (a continuation, or a shape this census does not know). Read it raw:"
+    echo "        grep -vnE '^[^ ]+ [^ ]+ \[[a-z]+\]' $ERRLOG"
+  fi
+  printf '%s\n' "$grouped" | head -15 | sed 's/^/  /'
+  distinct=$(printf '%s\n' "$grouped" | grep -c . || true)
+  if [[ "$distinct" -gt 15 ]]; then
+    echo "  ($distinct distinct groups, showing the 15 largest)"
+  fi
 else
   echo "  (unreadable: $ERRLOG)"
 fi
