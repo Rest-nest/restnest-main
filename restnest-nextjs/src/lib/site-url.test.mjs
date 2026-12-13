@@ -120,6 +120,41 @@ test('no reader keeps its own copy of the production origin', () => {
   )
 })
 
+test('canonical is resolved against SITE_URL rather than emitted from the row verbatim', () => {
+  // buildMetadataFromSEO is the only place a stored canonical_url can reach the document, and it
+  // feeds one value to both `alternates.canonical` and `openGraph.url`. The line used to be
+  // `seo?.canonical_url || ...`, so a row holding an absolute URL went out untouched -- and all 47
+  // staging rows held the production apex, measured over GET /api/seo-settings on 2026-12-13
+  // (47 absolute, 0 relative, 0 null), which is why a preview build pointed search engines at the
+  // live site. This is a structural assertion because seo.ts is TypeScript and no suite here runs
+  // a TypeScript loader: the three regexes below are the whole contract, and each one is proved to
+  // fail by a mutated copy rather than assumed to.
+  const source = read('src/lib/seo.ts')
+  assert.match(
+    source,
+    /const canonical = toAbsoluteUrl\(seo\?\.canonical_url\)\s*\|\|/,
+    'seo.ts must resolve canonical through toAbsoluteUrl instead of using the column raw'
+  )
+  assert.match(source, /alternates: \{\s*canonical,/, 'alternates.canonical must keep the resolved value')
+  assert.match(source, /url: canonical,/, 'og:url must keep the same resolved value as canonical')
+})
+
+test('the canonical_url migration is staging-only, reversible and dry-runnable', () => {
+  // The script writes 47 rows of shared staging data, so its safety properties are worth gating on
+  // rather than re-reading each time. It must refuse a database whose name is not staging, must
+  // build a rollback from the rows as read, and must be able to print its statements without
+  // applying them.
+  const script = readFileSync(join(appRoot, '..', 'scripts', 'update-seo-canonical-urls.sh'), 'utf8')
+  assert.match(script, /refusing to write/, 'it must refuse a database that is not staging')
+  assert.match(script, /ROLLBACK_SQL/, 'it must build a rollback from the rows as read')
+  assert.match(script, /DRY_RUN/, 'it must be able to print the statements without applying them')
+  assert.match(script, /CLOUDFLARE_API_TOKEN/, 'it must take the token from the environment or a prompt')
+  assert.ok(
+    !script.includes('/root/scratch/.cf-token'),
+    'the token must never be read from a stored file'
+  )
+})
+
 test('seo.ts re-exports SITE_URL so its existing importers keep working', () => {
   // layout.tsx imports { SITE_URL } from '@/lib/seo'; the re-export is what keeps that
   // binding alive while the value itself moves.

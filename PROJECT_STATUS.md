@@ -1,7 +1,7 @@
 # RestNest Project Status
 
-**Last updated:** 2026-12-12  
-**Status:** D1 target accepted for staging; staging D1 created, data-level parity verified and the staging Worker live on `staging.restnest.ca`; production untouched. See "Migration, security and the content queue, 2026-12-02 → 2026-12-12" below for what happened after the 12-01 snapshot.
+**Last updated:** 2026-12-13  
+**Status:** D1 target accepted for staging; staging D1 created, data-level parity verified and the staging Worker live on `staging.restnest.ca`; production untouched. See "Migration, security and the content queue, 2026-12-02 → 2026-12-12" below for what happened after the 12-01 snapshot. **As of 2026-12-13 18:50 CET the public site's origin is centralised in `src/lib/site-url.js` (D-013) and a stored `canonical_url` is resolved against it rather than emitted raw (D-014); the 47 staging `seo_settings` rows still hold absolute production canonical URLs, and the rehearsed rewrite of them is waiting on an operator token — see `KNOWN_ISSUES.md` and the `2026-12-13 18:20–18:50 CET` entry in `CHANGELOG.md`.**
 
 ## Confirmed product decisions
 
@@ -253,7 +253,7 @@ Back-filled on 2026-12-11 from the repository's own records (`CHANGELOG.md`, `KN
 | Core integrations | Not started | Hostaway/Twilio/Mailgun/Resend references found | Credentials and runtime verification |
 | Analytics | Code complete, staging pending | Consent-gated collector, migrations, adapters and admin panel; 45/45 tests pass | No live DB or provider credentials; retention policy unconfirmed |
 | AI Content Engine | Code complete, staging pending | Content migrations, provider abstraction, approval state machine, admin review queue | Editorial inputs are placeholders; generation disabled |
-| Testing and hardening | Partial | 37 Next.js node:test cases pass; builds pass | No E2E, authorization or accessibility review yet |
+| Testing and hardening | Partial | 53 Next.js node:test cases pass (`npm test`, measured on the VPS 2026-12-13 18:47 CET, rc=0, 53 pass / 0 fail — the "37" recorded here earlier was stale); builds pass | No E2E, authorization or accessibility review yet |
 | Production readiness | Approval-gated | Production must remain untouched | Explicit user approval |
 
 ## Reporting rule

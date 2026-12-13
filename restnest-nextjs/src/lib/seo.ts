@@ -34,7 +34,15 @@ function normalizeKeywords(keywords?: string | null) {
 }
 
 export function buildMetadataFromSEO(seo: SEOSetting | null, fallback: MetadataFallback): Metadata {
-  const canonical = seo?.canonical_url || (fallback.path ? `${SITE_URL}${fallback.path}` : SITE_URL)
+  // Resolved, not emitted raw. `toAbsoluteUrl` passes an absolute value through untouched and
+  // prefixes a relative one with SITE_URL, so wrapping it lets the column hold either shape while
+  // keeping the origin in one place. This line used to read `seo?.canonical_url || ...`, which put
+  // whatever the column held straight into `canonical` and `og:url` -- and every staging row held
+  // an absolute production URL, so a preview build told search engines the page lived on the live
+  // site whatever NEXT_PUBLIC_SITE_URL said. `scripts/update-seo-canonical-urls.sh` rewrites those
+  // rows to paths; until it has run this wrap changes nothing, because an absolute value still
+  // passes through unchanged. That is deliberate: the code and the data can land in either order.
+  const canonical = toAbsoluteUrl(seo?.canonical_url) || (fallback.path ? `${SITE_URL}${fallback.path}` : SITE_URL)
   const title = seo?.meta_title || fallback.title
   const description = seo?.meta_description || fallback.description
   const image = toAbsoluteUrl(seo?.og_image_url || fallback.image || DEFAULT_IMAGE)
