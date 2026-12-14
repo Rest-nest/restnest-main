@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-14 22:14 CET — the phase-4 live baseline is captured read-only, and the phase-3 infra drafts exist in scratch
+
+**Live baseline for the parity gate, probed read-only.** All 42 API routes were GET-probed against `restnest.ca` after scanning the 17 GET handlers for writes (none found), so nothing was triggered that could mutate: tally **1×200 / 1×303 / 12×401 / 2×403 / 4×404 / 21×405 / 1×500** (`/root/scratch/rn-prod-live-baseline-2213.tsv`). Three live findings carry into phase 4: `GET /api/guest/payments/summary` answers **500** on production, and `GET /api/checkout/rewards`, `/api/checkout/status`, `/api/checkout/stripe/status` answer **404 even though `1f09ce7` defines GET handlers for them** — the same live-build drift `#117` already proved (the live bundle is not a clean build of the tip), and exactly the class of diff the phase-4 comparison exists to catch. Sitemap (160 `<loc>`), `robots.txt` and the home head are captured alongside (`rn-prod-live-sitemap-2213.xml`, `rn-prod-live-robots-2213.txt`).
+
+**Phase-3 drafts, not installed:** `/root/scratch/rn-prod-infra/restnest-prod.service` (standalone server on `127.0.0.1:3002`, env from the owner's file), `restnest-prod.conf` (`restnest.ca` + `www`, port-80 redirect, **no** `X-Robots-Tag` — this is the indexed public site, unlike the staging preview), `restnest-prod-admin.conf` (`admin.restnest.ca` serves the production-mode vite build from `/root/restnest-prod/dist`, noindex kept as an internal tool). The cert path `/etc/ssl/prod/` waits on the owner-generated Cloudflare origin cert.
+
+**Still blocked, by design, on the owner's three phase-1 items** — the two env files on the VPS, the main admin account's current email, and the Plesk-mail confirmation. Nothing on production was written; the baseline probe was GET-only.
+
 ## 2026-12-14 22:02 CET — G0: the owner approved the cutover plan, and the phase-2 rehearsal tree stands with both typechecks green
 
 **G0 given.** The plan flips from draft to **Approved** — phases 1–5 are authorized; the DNS flip (phase 6) and the admin-email write (D-019) keep their own gates.
