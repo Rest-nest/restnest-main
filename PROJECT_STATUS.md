@@ -1,7 +1,7 @@
 # RestNest Project Status
 
-**Last updated:** 2026-12-13  
-**Status:** D1 target accepted for staging; staging D1 created, data-level parity verified and the staging Worker live on `staging.restnest.ca`; production untouched. See "Migration, security and the content queue, 2026-12-02 → 2026-12-12" below for what happened after the 12-01 snapshot. **As of 2026-12-13 18:50 CET the public site's origin is centralised in `src/lib/site-url.js` (D-013) and a stored `canonical_url` is resolved against it rather than emitted raw (D-014); the 47 staging `seo_settings` rows still hold absolute production canonical URLs, and the rehearsed rewrite of them is waiting on an operator token — see `KNOWN_ISSUES.md` and the `2026-12-13 18:20–18:50 CET` entry in `CHANGELOG.md`.**
+**Last updated:** 2026-12-14  
+**Status:** D1 target accepted for staging; staging D1 created, data-level parity verified and the staging Worker live on `staging.restnest.ca`; production untouched. See "Migration, security and the content queue, 2026-12-02 → 2026-12-12" below for what happened after the 12-01 snapshot. **As of 2026-12-13 18:50 CET the public site's origin is centralised in `src/lib/site-url.js` (D-013) and a stored `canonical_url` is resolved against it rather than emitted raw (D-014); the 47 staging `seo_settings` rows still hold absolute production canonical URLs, and the rehearsed rewrite of them is waiting on an operator token — see `KNOWN_ISSUES.md` and the `2026-12-13 18:20–18:50 CET` entry in `CHANGELOG.md`.** The staging `seo_settings.canonical_url` rewrite (D-014) was applied 2026-12-13 19:04 CET and rolled back 20:35 CET, so all 47 rows still hold absolute production URLs; the preview's staging `canonical` is a fallback render from inside the D1 limit event, not evidence of the data. Re-apply is gated on the operator's token and on D1 being readable.
 
 ## Confirmed product decisions
 

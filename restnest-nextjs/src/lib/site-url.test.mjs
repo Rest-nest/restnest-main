@@ -153,6 +153,13 @@ test('the canonical_url migration is staging-only, reversible and dry-runnable',
     !script.includes('/root/scratch/.cf-token'),
     'the token must never be read from a stored file'
   )
+  // The UPDATE sets updated_at alongside canonical_url, so both reads must select it. The first
+  // apply read back only three columns and the timestamp half of the statement went unobserved --
+  // a read-back that omits a column the write touches cannot fail, it can only be silent.
+  const readBacks = script.match(/SELECT id, page_path, canonical_url, updated_at FROM seo_settings/g) || []
+  assert.equal(readBacks.length, 2, 'both the before-read and the read-back must select updated_at')
+  assert.match(script, /expected_stamps/, 'the read-back must compare updated_at with what was written')
+  assert.match(script, /timestamp written/, 'the read-back must report the timestamp check, not skip it')
 })
 
 test('seo.ts re-exports SITE_URL so its existing importers keep working', () => {

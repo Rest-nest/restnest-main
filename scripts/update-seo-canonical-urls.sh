@@ -85,6 +85,12 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_JSON="$BACKUP_DIR/seo-canonical-before-$STAMP.json"
 AFTER_JSON="$BACKUP_DIR/seo-canonical-after-$STAMP.json"
 PLAN_TSV="$BACKUP_DIR/seo-canonical-plan-$STAMP.tsv"
+# The new updated_at per row, kept apart from the plan because the plan's fourth column is the
+# canonical and a reader that wanted the stamp had to parse it back out of the UPDATE SQL. The
+# first apply on 2026-12-13 read back only id, page_path and canonical_url, so the timestamp half of
+# the same statement was never observed -- it is written by a statement whose canonical effect was
+# proven, but "written by a proven statement" is not the same as "read back and compared".
+STAMPS_TSV="$BACKUP_DIR/seo-canonical-stamps-$STAMP.tsv"
 UPDATE_SQL="$BACKUP_DIR/seo-canonical-update-$STAMP.sql"
 ROLLBACK_SQL="$BACKUP_DIR/seo-canonical-rollback-$STAMP.sql"
 
@@ -111,7 +117,7 @@ if [[ "$ROWS_READ" == "0" ]]; then
 fi
 
 echo "==> derive a path for every row from the row as read"
-BACKUP_JSON="$BACKUP_JSON" PLAN_TSV="$PLAN_TSV" UPDATE_SQL="$UPDATE_SQL" ROLLBACK_SQL="$ROLLBACK_SQL" \
+BACKUP_JSON="$BACKUP_JSON" PLAN_TSV="$PLAN_TSV" STAMPS_TSV="$STAMPS_TSV" UPDATE_SQL="$UPDATE_SQL" ROLLBACK_SQL="$ROLLBACK_SQL" \
 PRODUCTION_ORIGIN="$PRODUCTION_ORIGIN" \
 python3 - "$BACKUP_JSON" <<'PY'
 import json, os, re, sys
@@ -205,6 +211,9 @@ for row in rows:
 with open(os.environ["PLAN_TSV"], "w", encoding="utf-8") as fh:
     for cid, pp, before, after, _ in plan:
         fh.write("%s\t%s\t%s\t%s\n" % (cid, pp, before, after))
+with open(os.environ["STAMPS_TSV"], "w", encoding="utf-8") as fh:
+    for cid, _pp, _before, _target, new_stamp in plan:
+        fh.write("%s\t%s\n" % (cid, new_stamp))
 with open(os.environ["UPDATE_SQL"], "w", encoding="utf-8") as fh:
     fh.write("\n".join(updates) + ("\n" if updates else ""))
 with open(os.environ["ROLLBACK_SQL"], "w", encoding="utf-8") as fh:
@@ -224,6 +233,7 @@ if len(plan) > 4:
     print("    ... %d more, full list in the plan file" % (len(plan) - 4))
 print("  backup:     %s" % os.environ["BACKUP_JSON"])
 print("  plan:       %s" % os.environ["PLAN_TSV"])
+print("  stamps:     %s" % os.environ["STAMPS_TSV"])
 print("  statements: %s" % os.environ["UPDATE_SQL"])
 print("  rollback:   %s" % os.environ["ROLLBACK_SQL"])
 if not plan:
@@ -251,13 +261,13 @@ if ! npx --no-install wrangler d1 execute "$DATABASE" --remote --file="$UPDATE_S
 fi
 
 echo "==> read every row back and compare it with the plan"
-if ! d1_raw "SELECT id, page_path, canonical_url FROM seo_settings ORDER BY page_path, id" > "$AFTER_JSON"; then
+if ! d1_raw "SELECT id, page_path, canonical_url, updated_at FROM seo_settings ORDER BY page_path, id" > "$AFTER_JSON"; then
   echo "  [FAIL] the read-back was refused - the rows are written but unverified" >&2
   echo "         rollback file: $ROLLBACK_SQL" >&2
   exit 1
 fi
 
-AFTER_JSON="$AFTER_JSON" PLAN_TSV="$PLAN_TSV" PRODUCTION_ORIGIN="$PRODUCTION_ORIGIN" \
+AFTER_JSON="$AFTER_JSON" PLAN_TSV="$PLAN_TSV" STAMPS_TSV="$STAMPS_TSV" PRODUCTION_ORIGIN="$PRODUCTION_ORIGIN" \
 python3 - <<'PY'
 import json, os, sys
 sys.stdout.reconfigure(encoding="utf-8")
@@ -268,6 +278,7 @@ if not payload or not payload[0].get("success", True):
     sys.stderr.write("the read-back came back unsuccessful\n")
     sys.exit(1)
 after = {str(r.get("id")): r.get("canonical_url") for r in (payload[0].get("results") or [])}
+after_stamp = {str(r.get("id")): r.get("updated_at") for r in (payload[0].get("results") or [])}
 
 plan = [line.rstrip("\n").split("\t") for line in open(os.environ["PLAN_TSV"], encoding="utf-8")]
 planned = {cid: target for cid, _pp, _before, target in plan}
@@ -295,7 +306,29 @@ empties = sorted(cid for cid, v in after.items() if not isinstance(v, str) or no
 print("  [%s] %-24s %d row(s) null or blank"
       % ("ok  " if not empties else "FAIL", "no empty canonical", len(empties)))
 
+# The same UPDATE statement sets updated_at, so a row whose canonical changed proves the statement
+# ran -- but it does not prove the timestamp survived as written. The first apply on 2026-12-13 read
+# back only three columns, so this check did not exist and the stamp went unobserved.
+expected_stamps = {}
+for line in open(os.environ["STAMPS_TSV"], encoding="utf-8"):
+    line = line.rstrip("\n")
+    if line:
+        cid, new_stamp = line.split("\t")
+        expected_stamps[cid] = new_stamp
+if not any(v is not None for v in after_stamp.values()):
+    print("  [warn] %-24s updated_at was not in the read-back payload" % "timestamp unchecked")
+else:
+    stamp_bad = [(cid, expected_stamps[cid], after_stamp.get(cid))
+                 for cid in expected_stamps if after_stamp.get(cid) != expected_stamps[cid]]
+    for cid, want, got in stamp_bad[:6]:
+        print("  [FAIL] %s expected updated_at %r got %r" % (cid, want, got))
+    print("  [%s] %-24s %d/%d row(s) hold the written timestamp"
+          % ("ok  " if not stamp_bad else "FAIL", "timestamp written",
+             len(expected_stamps) - len(stamp_bad), len(expected_stamps)))
+
 failed = len(mismatches) + len(empties) + (0 if relative == len(planned) else 1)
+if any(v is not None for v in after_stamp.values()):
+    failed += sum(1 for cid in expected_stamps if after_stamp.get(cid) != expected_stamps[cid])
 print("  rows in the table: %d   failed checks: %d" % (len(after), failed))
 sys.exit(1 if failed else 0)
 PY
