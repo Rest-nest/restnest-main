@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
-import { guestGuideStore } from '@/lib/guest-portal/store'
-import { getDirectInquiryForInvite } from '@/lib/guest-portal/hostaway'
-import { guestInvitationsEnabled, sendInquiryEmail } from '@/lib/guest-portal/email'
-import { inquiryGuestLink, inquiryInvitations } from '@/lib/guest-portal/inquiry-invitations'
+import { guestGuideStore, guestPortalStore } from '@/lib/guest-portal/store'
+import { getBookingForGuestInvite } from '@/lib/guest-portal/hostaway'
+import { guestInvitationsEnabled, sendInquiryEmail, sendManualGuestInvitation } from '@/lib/guest-portal/email'
+import { guestBookingLink, inquiryInvitations } from '@/lib/guest-portal/inquiry-invitations'
 import { allowAttempt, noStoreHeaders } from '@/lib/guest-portal/security'
 
 export const runtime = 'nodejs'
@@ -43,45 +43,55 @@ async function handle(request: NextRequest) {
 
     const number = request.nextUrl.searchParams.get('reservation') ?? ''
     if (!/^[1-9]\d{0,11}$/.test(number)) return respond({ error: 'Invalid reservation number.' }, 400)
-    const inquiry = await getDirectInquiryForInvite(number)
-    if (!inquiry || /^(rn-et|rn-card|restnest)-[0-9a-f-]{36}$/i.test(inquiry.booking.source ?? '')) {
-      return respond({ error: 'Check that this inquiry was created directly in Hostaway and has a valid guest email.' }, 409)
+    const booking = await getBookingForGuestInvite(number)
+    if (!booking) {
+      return respond({ error: 'This booking must be an eligible Inquiry, New, Modified, or Confirmed reservation in Hostaway with a valid guest email.' }, 409)
     }
-    const { email } = inquiry
-    const url = inquiryGuestLink(number)
-    const lookup = () => inquiryInvitations().select('last_sent_at').eq('reservation_id', number).eq('guest_email', email)
-    const { data, error } = await lookup().maybeSingle()
+    const { email, kind } = booking
+    const isInquiry = kind === 'inquiry'
+    const url = guestBookingLink(number, isInquiry)
+    const invitations = isInquiry ? inquiryInvitations() : guestPortalStore().from('guest_stay_invitations')
+    const { data, error } = await invitations.select('last_sent_at').eq('reservation_id', number).eq('guest_email', email).maybeSingle()
     if (error) throw error
-    const details = { email, number, active: Boolean(data), lastSentAt: data?.last_sent_at ?? null, emailEnabled: guestInvitationsEnabled(), url }
+    const details = { email, number, kind, active: !isInquiry || Boolean(data), lastSentAt: data?.last_sent_at ?? null, emailEnabled: guestInvitationsEnabled(), url }
     if (request.method === 'GET') return respond(details)
 
     const body = await request.json().catch(() => null)
     if (!body || !['send', 'copy'].includes(body.action) || body.email !== email) {
       return respond({ error: 'The guest email may have changed. Reopen the invitation and check the recipient.' }, 409)
     }
+    if (body.kind !== kind && !(isInquiry && body.kind === undefined)) {
+      return respond({ error: 'The booking status changed. Reopen the invitation to check the updated guest link.' }, 409)
+    }
     if (body.action === 'send' && !details.emailEnabled) return respond({ error: 'Invitation email is unavailable. You can copy the link and share it directly.' }, 503)
     if (body.action === 'send' && !await allowAttempt(`inquiry-invite:${number}`, 5, '1 hour')) {
       return respond({ error: 'Too many invitations for this booking. Try again later.' }, 429)
     }
 
-    const { error: activationError } = await inquiryInvitations().upsert(
-      { reservation_id: number, guest_email: email }, { onConflict: 'reservation_id,guest_email', ignoreDuplicates: true },
-    )
-    if (activationError) throw activationError
+    if (isInquiry) {
+      const { error: activationError } = await invitations.upsert(
+        { reservation_id: number, guest_email: email }, { onConflict: 'reservation_id,guest_email', ignoreDuplicates: true },
+      )
+      if (activationError) throw activationError
+    }
     if (body.action === 'copy') return respond({ ...details, active: true })
 
     const sentAt = new Date()
     if (details.lastSentAt && sentAt.getTime() - Date.parse(details.lastSentAt) < 300_000) {
-      return respond({ ...details, active: true })
+      return respond({ ...details, active: true, recentlySent: true })
     }
     const recipient = createHash('sha256').update(email).digest('hex')
-    await sendInquiryEmail(email, number, url, `inquiry-invite/${number}/${recipient}/${Math.floor(sentAt.getTime() / 300_000)}`)
-    const { error: updateError } = await inquiryInvitations().update({ last_sent_at: sentAt.toISOString() })
-      .eq('reservation_id', number).eq('guest_email', email)
+    const key = `${kind}-invite/${number}/${recipient}/${Math.floor(sentAt.getTime() / 300_000)}`
+    if (isInquiry) await sendInquiryEmail(email, number, url, key)
+    else await sendManualGuestInvitation(email, number, url, key)
+    const { error: updateError } = await invitations.upsert(
+      { reservation_id: number, guest_email: email, last_sent_at: sentAt.toISOString() },
+      { onConflict: 'reservation_id,guest_email' },
+    )
     if (updateError) throw updateError
     return respond({ ...details, active: true, lastSentAt: sentAt.toISOString() })
   } catch {
-    console.error('Hostaway inquiry invitation could not be completed')
+    console.error('Hostaway guest invitation could not be completed')
     return respond({ error: 'Could not complete this invitation. Try again, or copy and share the guest link.' }, 503)
   }
 }

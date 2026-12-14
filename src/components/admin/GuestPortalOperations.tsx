@@ -412,6 +412,10 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
             {displayedBookings.map(row => {
               const pendingTransfer = isPendingTransfer(row);
               const transferId = hostawayTransferId(row);
+              const hostawayId = row.hostawayId;
+              const canInvite = hostawayId && statusOf(row) !== 'cancelled' &&
+                (['new', 'modified', 'confirmed'].includes(row.hostawayStatus ?? '') ||
+                  (row.hostawayStatus === 'inquiry' && !pendingTransfer));
               return <tr className="border-b" key={row.id}>
                 <td>
                   <button type="button" className="text-left font-semibold hover:text-[#344054]" onClick={() => setSelectedBooking(row)} aria-label={`Open booking ${row.number} for ${row.guest}`}>{row.guest}</button>
@@ -430,7 +434,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
                 <td className="capitalize">{statusOf(row) === 'inquiry'
                   ? <span className={styles.paymentBadge} data-status="pending">Inquiry</span>
                   : statusOf(row)}</td>
-                {section === 'Bookings' && !demo ? <td>
+                {section === 'Bookings' && !demo ? <td><div className="flex flex-wrap gap-2">
                   {pendingTransfer ? <button
                     type="button"
                     className={styles.confirmTransfer}
@@ -439,16 +443,15 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
                     aria-label={`Confirm e-transfer for booking ${row.number}`}
                   >
                     {resolvingTransferId === row.id ? 'Confirming…' : 'Confirm e-transfer'}
-                  </button> : statusOf(row) === 'inquiry' && row.hostawayId ? (
-                    <div className="flex flex-wrap gap-2">
-                      {!demo ? <button type="button" className={secondary}
-                        onClick={() => setInquiryInvite({ id: row.hostawayId!, guest: row.guest })}>Guest invitation</button> : null}
-                      <a href={`https://dashboard.hostaway.com/reservations/${row.hostawayId}`}
-                        target="_blank" rel="noopener noreferrer" className={secondary}>Open in Hostaway</a>
-                    </div>
-                  ) : transferId ? <a href={`https://dashboard.hostaway.com/reservations/${transferId}`}
+                  </button> : null}
+                  {canInvite ? <>
+                    <button type="button" className={secondary}
+                      onClick={() => setInquiryInvite({ id: hostawayId, guest: row.guest })}>Guest invitation</button>
+                    <a href={`https://dashboard.hostaway.com/reservations/${hostawayId}`}
+                      target="_blank" rel="noopener noreferrer" className={secondary}>Open in Hostaway</a>
+                  </> : !pendingTransfer && transferId ? <a href={`https://dashboard.hostaway.com/reservations/${transferId}`}
                     target="_blank" rel="noopener noreferrer" className={secondary}>Manage in Hostaway</a> : null}
-                </td> : null}
+                </div></td> : null}
               </tr>;
             })}
           </tbody>

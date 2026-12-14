@@ -1,6 +1,6 @@
 import 'server-only'
 import { reservationUtcHourToLocal, stayAccessExpiresAt } from './access-window'
-import { bookingMatchesDirectInquiry, bookingMatchesIdentity, bookingMatchesLocalTestInquiry } from './booking-identity'
+import { bookingMatchesDirectInquiry, bookingMatchesIdentity, bookingMatchesLocalTestInquiry, guestInvitationRecipient } from './booking-identity'
 import { guestAccessPolicy } from './policy'
 import { guestGuideStore } from './store'
 import { invitedInquiryIds } from './inquiry-invitations'
@@ -125,7 +125,7 @@ export interface HostawayAdminListing {
   status: string | null
 }
 
-const HISTORY_STATUSES = new Set(['new', 'modified', 'cancelled'])
+const HISTORY_STATUSES = new Set(['new', 'modified', 'confirmed', 'cancelled'])
 let tokenCache: { value: string; expiresAt: number } | null = null
 let tokenRequest: Promise<string> | null = null
 const stagingEnabled = () => process.env.GUEST_PORTAL_STAGING_BOOKINGS === 'true'
@@ -258,11 +258,12 @@ async function isInvitedInquiry(booking: GuestReservation, email: string, number
     && (await invitedInquiryIds(email, [booking.id])).has(number)
 }
 
-export async function getDirectInquiryForInvite(id: string) {
-  const booking = await hostawayGet<GuestReservation>(`reservations/${encodeURIComponent(id)}`)
-  const email = booking.guestEmail?.trim().toLowerCase() ?? ''
-  return String(booking.id) === id && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    && bookingMatchesDirectInquiry(booking, email) ? { booking, email } : null
+export async function getBookingForGuestInvite(id: string) {
+  const booking = await hostawayGet<GuestReservation>(`reservations/${encodeURIComponent(id)}`).catch(error => {
+    if (error instanceof Error && /\(404\)/.test(error.message)) return null
+    throw error
+  })
+  return booking ? guestInvitationRecipient(booking, id) : null
 }
 
 export async function reservationCheckoutAt(reservation: GuestReservation, listingTiming?: Pick<HostawayListingGuide, 'checkOutTime'>): Promise<Date | null> {

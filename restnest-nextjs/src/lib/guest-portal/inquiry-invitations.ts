@@ -22,11 +22,15 @@ export async function inquiryCardState(reservationId: string, email: string, all
   return data.guest_email === email && data.card_saved_at ? 'saved' : 'pending'
 }
 
-export function inquiryGuestLink(reservationId: string) {
+export function guestBookingLink(reservationId: string, offer = false) {
   const url = new URL('/guest', process.env.GUEST_PORTAL_ORIGIN || 'https://restnest.ca')
   url.searchParams.set('reservation', reservationId)
-  url.searchParams.set('view', 'offer')
+  if (offer) url.searchParams.set('view', 'offer')
   return url.toString()
+}
+
+export function inquiryGuestLink(reservationId: string) {
+  return guestBookingLink(reservationId, true)
 }
 
 export async function invitedInquiryIds(email: string, ids: (number | string)[]) {

@@ -37,7 +37,7 @@ export function InquiryInviteDialog({ reservationId, guest, onClose }: {
     setNotice('');
     setError('');
     try {
-      const next = await inquiryInviteRequest(reservationId, { action, email: invite.email });
+      const next = await inquiryInviteRequest(reservationId, { action, email: invite.email, kind: invite.kind });
       setInvite(next);
       if (action === 'copy') {
         try {
@@ -47,7 +47,7 @@ export function InquiryInviteDialog({ reservationId, guest, onClose }: {
           setNotice('The link is ready. Select and copy it below.');
           requestAnimationFrame(() => link.current?.select());
         }
-      } else setNotice(`Invitation emailed to ${next.email}.`);
+      } else setNotice(next.recentlySent ? `An invitation was emailed to ${next.email} in the last five minutes.` : `Invitation emailed to ${next.email}.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to complete the invitation.');
     } finally { setWorking(false); }
@@ -58,9 +58,9 @@ export function InquiryInviteDialog({ reservationId, guest, onClose }: {
     className={`${styles.centeredDialog} w-[min(32rem,calc(100%-2rem))] rounded-xl p-6 text-gray-900 shadow-xl backdrop:bg-slate-950/50`}
     onCancel={event => { event.preventDefault(); if (!working) onClose(); }}>
     <h2 id="inquiry-invite-title" className="text-xl font-semibold">Invite {guest} to RestNest</h2>
-    {loading ? <p role="status" className="mt-4 text-sm">Checking the inquiry in Hostaway…</p> : null}
+    {loading ? <p role="status" className="mt-4 text-sm">Checking the reservation in Hostaway…</p> : null}
     {invite ? <>
-      <p className="mt-3 text-sm text-gray-600">The guest uses their booking email and reservation number to set up an account and review the offer.</p>
+      <p className="mt-3 text-sm text-gray-600">The guest uses their booking email and reservation number to sign in and {invite.kind === 'stay' ? 'view their stay' : 'review their offer'}.</p>
       <dl className="my-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-lg bg-gray-50 p-4 text-sm">
         <dt>Guest email</dt><dd className="break-all font-medium">{invite.email}</dd>
         <dt>Reservation</dt><dd className="font-medium">{invite.number}</dd>

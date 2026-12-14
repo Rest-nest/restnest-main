@@ -15,11 +15,24 @@ export function bookingMatchesDirectInquiry(booking: BookingIdentity & { channel
 export function bookingMatchesIdentity(booking: BookingIdentity, email: string, number: string): boolean {
   const normalizedEmail = email.trim().toLowerCase()
   const normalizedNumber = number.trim().toLowerCase()
-  if (!normalizedEmail || !normalizedNumber || !['new', 'modified'].includes(booking.status ?? '')) return false
+  if (!normalizedEmail || !normalizedNumber || !['new', 'modified', 'confirmed'].includes(booking.status ?? '')) return false
   return booking.guestEmail?.trim().toLowerCase() === normalizedEmail
     && [booking.id, booking.reservationId, booking.confirmationCode].some((value) =>
       value != null && String(value).trim().toLowerCase() === normalizedNumber,
     )
+}
+
+export function guestInvitationRecipient(
+  booking: BookingIdentity & { channelId?: number | string | null; source?: string | null },
+  number: string,
+) {
+  const email = booking.guestEmail?.trim().toLowerCase() ?? ''
+  if (String(booking.id) !== number || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null
+
+  if (bookingMatchesDirectInquiry(booking, email) && !/^(rn-et|rn-card|restnest)-[0-9a-f-]{36}$/i.test(booking.source ?? '')) {
+    return { email, kind: 'inquiry' as const }
+  }
+  return bookingMatchesIdentity(booking, email, number) ? { email, kind: 'stay' as const } : null
 }
 
 /** Exercise email verification against one real inquiry without confirming it in Hostaway. */

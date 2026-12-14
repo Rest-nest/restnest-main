@@ -120,6 +120,7 @@ function bookingStatusLabel(status?: string | null) {
     case 'inquiry': return 'Awaiting confirmation'
     case 'cancelled': return 'Cancelled'
     case 'new':
+    case 'confirmed':
     case 'modified': return 'Confirmed'
     case 'upcoming': return 'Upcoming'
     case 'past': return 'Past stay'

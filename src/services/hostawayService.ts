@@ -97,9 +97,11 @@ export interface InquiryInvite {
   active: boolean
   lastSentAt: string | null
   emailEnabled: boolean
+  kind: 'inquiry' | 'stay'
+  recentlySent?: boolean
 }
 
-export async function inquiryInviteRequest(reservationId: number, action?: { action: 'send' | 'copy'; email: string }, signal?: AbortSignal): Promise<InquiryInvite> {
+export async function inquiryInviteRequest(reservationId: number, action?: { action: 'send' | 'copy'; email: string; kind: InquiryInvite['kind'] }, signal?: AbortSignal): Promise<InquiryInvite> {
   const { data: { session } } = await supabase.auth.getSession()
   if (!session?.access_token) throw new Error('Please sign in as an administrator.')
   const response = await fetch(`${guestApiOrigin()}/api/admin/hostaway/inquiry-invite?reservation=${reservationId}`, {

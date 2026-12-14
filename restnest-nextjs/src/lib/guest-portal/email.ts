@@ -50,13 +50,13 @@ export function guestCodeEmail(code: string): GuestEmail {
   return guestEmail('Your RestNest verification code', 'Your private RestNest sign-in code expires in 10 minutes.', content, text)
 }
 
-export function guestInvitationEmail(name: string, reservationNumber: string): GuestEmail {
-  const text = `Hi ${name}, your RestNest guest app is ready. Open the link below and enter your booking email and reservation number ${reservationNumber} to view your stay and arrival details.\n\nOpen your guest app: ${guestAppUrl}`
+export function guestInvitationEmail(name: string, reservationNumber: string, url = guestAppUrl): GuestEmail {
+  const text = `Hi ${name}, your RestNest guest app is ready. Open the link below and enter your booking email and reservation number ${reservationNumber} to view your stay and arrival details.\n\nOpen your guest app: ${url}`
   const content = `
 <h1 style="margin:0 0 16px;color:#273039;font-family:Georgia,'Times New Roman',serif;font-size:38px;line-height:1.13;font-weight:400;">Your stay, one step away.</h1>
 <p style="margin:0;color:#59636c;font-size:15px;line-height:1.7;">Hi ${escapeHtml(name)}, your RestNest guest app is ready. Open the link below and enter your booking email and reservation number <strong style="color:#273039;">${escapeHtml(reservationNumber)}</strong> to view your stay and arrival details.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 23px;"><tr><td align="center" bgcolor="#806a4d" style="background:#806a4d;border-radius:4px;">
-<a href="${guestAppUrl}" style="display:inline-block;padding:14px 24px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:700;">Open your guest app</a>
+<a href="${escapeHtml(url)}" style="display:inline-block;padding:14px 24px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:700;">Open your guest app</a>
 </td></tr></table>`
   return guestEmail('Your RestNest guest app is ready', 'Open your RestNest guest app to view your stay and arrival details.', content, text)
 }
@@ -68,6 +68,10 @@ export function guestInvitationsEnabled() {
 
 export async function sendGuestInvitation(to: string, name: string, reservationNumber: string): Promise<void> {
   await sendResendEmail(to, guestInvitationEmail(name, reservationNumber), `guest-invitation/${reservationNumber}`)
+}
+
+export async function sendManualGuestInvitation(to: string, reservationNumber: string, url: string, key: string) {
+  await sendResendEmail(to, guestInvitationEmail('there', reservationNumber, url), key)
 }
 
 export async function sendInquiryEmail(to: string, number: string, url: string, key: string, confirmed = false) {
