@@ -1,6 +1,6 @@
 # Production cutover to VPS — plan
 
-**Status:** **Approved by the owner (G0) on 2026-12-14 — phases 1–5 are authorized.** The four locked decisions below are confirmed (recorded as D-018 / D-019 / D-020); the DNS flip (phase 6) and the admin-email write (D-019) additionally need their own GO.
+**Status:** **Approved by the owner (G0) on 2026-12-14 — phases 1–5 are authorized.** The four locked decisions below are confirmed (recorded as D-018 / D-019 / D-020); the DNS flip (phase 6) and the admin-email write (D-019) additionally need their own GO. **Progress 22:31 CET:** the env public half is recovered from the live bundles (Supabase URL + anon key, checkout mode, bucket) and the G2 rehearsal builds are green on it — Next 214/214 rc=0, admin production-mode rc=0, no build step consumes a secret; G1 remains blocked on the secret half, whose sources are named in the env drafts' comments.
 **Written:** 2026-12-14 (evening CET); the landing commit is recorded in `CHANGELOG.md`.
 
 ---
