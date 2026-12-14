@@ -29,9 +29,9 @@ Re-read the relevant specifications when changing architecture, data, integratio
 
 ## 3. Environment and deployment boundaries
 
-- Staging: `https://restnestnew.clubemkt.digital`.
+- Staging: `https://staging.restnest.ca:8443` for the public Next.js site and `https://staging.restnest.ca` for the admin SPA and Worker, on the staging VPS (`restnest`, 77.216.136.111), with the API at `https://restnest-staging-api.restnest.workers.dev` and media at `https://media-staging.restnest.ca`. Corrected 2026-12-14 (D-004): this file previously named `https://restnestnew.clubemkt.digital` as staging, and that host is **another client's site on the shared ClubMKT box** — never deploy or authenticate against it.
 - Production: `https://restnest.ca`.
-- Automatic CI/CD deployment is permitted to staging after checks pass.
+- Checks run automatically on every push and pull request; **deployment does not**. `ci.yml` has 6 jobs and no deploy step (the Worker job is a `wrangler deploy --dry-run`), so staging changes only when `scripts/deploy-preview.sh`, `scripts/deploy-worker.sh` or `scripts/deploy-admin.sh` is run on the VPS.
 - Production deployment, DNS changes, domain cutover and production data migration require explicit user approval.
 - Do not alter, redirect, pause, overwrite or otherwise disrupt the existing live production site.
 - Use separate development, staging and production configuration and secrets.

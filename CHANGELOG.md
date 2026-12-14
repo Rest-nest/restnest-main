@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-14 17:45–17:55 CET — D-004 was false in both halves, and its staging domain belonged to another client
+
+**Trigger:** the question "where can I see the management page from staging?" made me answer from `DECISIONS.md` instead of from the box. D-004 read *"Deploy automatically to staging at `https://restnestnew.clubemkt.digital`"*. Both clauses are wrong, and the first is a live hazard rather than a stale label.
+
+**What staging is**, measured live 17:49–17:53 CET rather than inferred from the register:
+
+| surface | reading |
+|---|---|
+| `https://staging.restnest.ca:8443/` | 200, 366,975 B (366,986 B one minute earlier — it is an ISR page, so assert on the heading, not the size) |
+| `https://staging.restnest.ca:8443/management` | 200, 100,284 B, `<h1 class="management-heading reveal-text …">Vacation rental management, handled locally.` — the page #99 rebuilt |
+| `https://staging.restnest.ca/` | 200, 526 B — admin SPA shell |
+| `https://restnest-staging-api.restnest.workers.dev/health` | 200, 68 B |
+| `https://restnestnew.clubemkt.digital/` | **500** at the apex, **404** on `/management` |
+
+**Why naming it was dangerous, in our own records.** `docs/security/SECURITY_REVIEW_2026-12.md:134` calls it "**a different client's website** on the shared ClubMKT VPS"; `:104` records what happened while it was allowlisted (204, echo absent, `403 origin_not_allowed` after RN-S6), `CHANGELOG.md:719` says the same, and `scripts/deploy-worker.sh:224` keeps it in `RETIRED_ORIGINS` specifically so the deploy gate proves it is refused. So the standing "deploy here without asking" decision pointed for six weeks at a machine hosting somebody else's store — an agent obeying D-004 literally needs no approval to touch a third party's site. **The runtime was already safe**, re-proved at 17:53 CET: `OPTIONS https://staging.restnest.ca/admin/rows/guests` with `Origin: https://restnestnew.clubemkt.digital` returns 204 carrying **zero** `access-control-*` headers, while the identical request with `Origin: https://staging.restnest.ca` echoes the origin plus `access-control-allow-credentials: true`, `allow-methods: GET, POST, PATCH, DELETE, OPTIONS`. The fix is therefore documentary, not a redeploy.
+
+**And my first answer to the user was wrong too.** I described that host as "the old Coolify-era staging target". Nothing supports it: it is simply another tenant's domain on the shared ClubMKT box (`62.171.137.90`), while our staging is this VPS — nginx bound to `0.0.0.0:8443` proxying a `next-server` on `127.0.0.1:3001`, from `ss -ltnp` at 17:56 CET on `vmi3794435`, with no Coolify present (`/opt/coolify` absent). The word does appear in this project's records, but it belongs to the *other* lineage: `RestNestHQ/restnest`'s `docs/GUEST_REWARDS_OPERATIONS.md:3` states "Coolify hosts staging only. Production runs on Plesk", and that staging is not the one in the table above. Recorded so my guess does not become the file's history.
+
+**The second false half — "automatically."** `.github/workflows/ci.yml` has **6 jobs and 0 deploy steps** (`admin`, `legacy`, `nextjs`, `worker`, `content-runner`, `secret-hygiene`); the Worker step is literally `npx --yes wrangler@4.169.1 deploy --dry-run --config wrangler.toml --outdir /tmp/restnest-worker-dry-run`, labelled "Wrangler bundle dry-run (no deployment)". A green push proves the tree and stops — which is why #113/#114 still needed a manual rebuild. Staging moves only when `scripts/deploy-preview.sh`, `scripts/deploy-worker.sh` or `scripts/deploy-admin.sh` runs on the `restnest` VPS. **The authorization itself is unchanged**: deploy to staging without asking, nowhere else (D-005, D-006 still stand).
+
+**Landed in:** `DECISIONS.md` (D-004 rewritten with the measurements, plus the `Updated:` header), `AGENTS.md` §3, `PROJECT_STATUS.md` (staging-domain line and the Phase 2 item), `MASTER_PRD.md` §3 and §18, `CHECKLIST.md` header, §1 and both copies of the Phase 2 item, `checklist.html` (the "Staging only" card — the same false claim in the shareable client artifact), `docs/infrastructure/INFRASTRUCTURE_AND_DEPLOYMENT.md:8`, and a dated amendment blockquote beneath ADR-005's Context paragraph, which is left intact because an ADR records what was believed at the time. Deliberately **not** rewritten: `docs/security/SECURITY_REVIEW_2026-12.md`, `KNOWN_ISSUES.md:114`, this entry's predecessors, and the `RETIRED_ORIGINS` / test / `wrangler.toml` references whose whole purpose is asserting the origin is refused.
+
 ## 2026-12-14 17:04–17:20 CET — production is serving development-mode React, and neither of us can log in to the box
 
 **I could not build their pushed tip into what `admin.restnest.ca` serves, and the reason is a defect.** Three clean trees on the staging VPS — `/root/scratch/rn-probe-154203b`, `rn-probe-d34fab5`, and the earlier `1f09ce7` — each `npm ci && vite build` rc=0 (`✓ built in 14.94s`, log `/root/scratch/rn-probe-154203b.log`, mtime 17:09 CET), **all three producing identical numbers**, none matching live:

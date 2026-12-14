@@ -148,7 +148,7 @@
       <div class="head"><div class="num">00 / Guardrails</div><div><h2>Non-negotiable boundaries.</h2><p class="lead">These rules govern every action in the engagement. They are recorded in <code>AGENTS.md</code>, <code>DECISIONS.md</code> and the client status ledger.</p></div></div>
       <div class="grid g3">
         <div class="card"><span class="tag ok">Verified</span><h3>Canonical repository</h3><p><code>Rest-nest/restnest-main</code> on <code>main</code>. Private source <code>RestNestHQ/restnest</code> accessed only after authentication.</p></div>
-        <div class="card"><span class="tag ok">Verified</span><h3>Staging only</h3><p>Automatic deployment is authorized only for <code>restnestnew.clubemkt.digital</code>, isolated from production data.</p></div>
+        <div class="card"><span class="tag ok">Verified</span><h3>Staging only</h3><p>Deployment is authorized only for the staging VPS — <code>staging.restnest.ca:8443</code> and <code>staging.restnest.ca</code> — isolated from production data. Deploys run by hand there; CI checks only.</p></div>
         <div class="card"><span class="tag bad">Approval gated</span><h3>Production untouched</h3><p><code>restnest.ca</code>, DNS, cutover and production data migration require explicit written approval.</p></div>
         <div class="card"><span class="tag gold">Policy</span><h3>Safe history</h3><p>No force-push, no history rewrite, no deletion of source history, no overwriting user work.</p></div>
         <div class="card"><span class="tag gold">Policy</span><h3>Secrets discipline</h3><p>No tokens, keys, <code>.env</code> files or production data in source control or chat. Separate secrets per environment.</p></div>

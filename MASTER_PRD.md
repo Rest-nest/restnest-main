@@ -44,7 +44,7 @@ This PRD is a requirements baseline. It does not authorize destructive productio
 | Private source repository | `https://github.com/RestNestHQ/restnest` |
 | Canonical destination repository | `https://github.com/Rest-nest/restnest-main/` |
 | Canonical branch | `main` |
-| Staging domain | `https://restnestnew.clubemkt.digital` |
+| Staging domains | `https://staging.restnest.ca:8443` (public Next.js preview) · `https://staging.restnest.ca` (admin SPA + Worker) · `https://restnest-staging-api.restnest.workers.dev` · `https://media-staging.restnest.ca` — corrected 2026-12-14, see D-004 |
 | Production domain | `https://restnest.ca` |
 | Existing production | Must remain untouched until explicit approval |
 
@@ -329,8 +329,8 @@ See `docs/testing/TESTING_AND_ACCEPTANCE.md`.
 
 - Cloudflare infrastructure must be evaluated and documented.
 - Development, staging and production must be isolated.
-- Staging deploys automatically after CI checks.
-- Staging domain: `https://restnestnew.clubemkt.digital`.
+- Staging may be deployed to without asking; production may not. **Corrected 2026-12-14 (D-004):** the line read "Staging deploys automatically after CI checks", which is not what happens — CI runs checks only (`ci.yml`: 6 jobs, 0 deploy steps) and staging is deployed by hand on the `restnest` VPS.
+- Staging domains: `https://staging.restnest.ca:8443` (public preview) and `https://staging.restnest.ca` (admin SPA + Worker). The previous value, `https://restnestnew.clubemkt.digital`, is another client's store on the shared ClubMKT box and was never this project's environment.
 - Production domain: `https://restnest.ca`.
 - Existing production remains untouched.
 - Production deployment and DNS/cutover require explicit user approval.

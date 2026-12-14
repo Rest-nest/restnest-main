@@ -9,7 +9,7 @@
 - [x] Private source repository: `RestNestHQ/restnest`.
 - [x] Canonical branch: `main`.
 - [x] Canonical commit/push audit recorded in `COMMIT_LOG.md`.
-- [x] Staging domain: `https://restnestnew.clubemkt.digital`.
+- [x] Staging domain: **`https://staging.restnest.ca:8443`** (public Next.js preview) with the admin SPA and Worker on `https://staging.restnest.ca` — corrected 2026-12-14; the earlier value `https://restnestnew.clubemkt.digital` is another client's site on the shared ClubMKT box, and D-004 no longer names it.
 - [x] Production domain: `https://restnest.ca`.
 - [x] Automatic deployment to staging.
 - [x] Production and DNS/cutover require explicit approval.
@@ -231,7 +231,7 @@ Back-filled on 2026-12-11 from the repository's own records (`CHANGELOG.md`, `KN
 - [ ] Storage object bytes (bucket metadata exported only; objects not enumerated or migrated).
 - [ ] Real environment configuration; Next.js build was verified only with placeholder values.
 - [ ] ADR-002 client approval before public-site consolidation. ADR-001 was superseded by ADR-007, which is accepted for staging only.
-- [ ] Configure staging deployment to `restnestnew.clubemkt.digital` (Cloudflare access required).
+- [ ] ~~Configure staging deployment to `restnestnew.clubemkt.digital` (Cloudflare access required).~~ **Closed as invalid 2026-12-14:** that domain is another client's site, and staging deployment is already configured on the VPS (`scripts/deploy-preview.sh` → nginx :8443, `scripts/deploy-worker.sh` → `restnest-staging-api`). What is actually missing is CI doing it: `ci.yml` has no deploy step, so "automatic staging deploy" is still a manual script run (D-004 amended).
 - [ ] D1 auth, storage, realtime, authorization and function/trigger replacements.
 
 ## Implementation tracking

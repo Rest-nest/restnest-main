@@ -5,7 +5,7 @@
 **Prepared by:** clubemkt — Hudson Argollo  
 **Canonical repository:** `Rest-nest/restnest-main` (branch `main`)  
 **Private source repository:** `RestNestHQ/restnest` (branch `main`, also `staging`)  
-**Staging:** `https://restnestnew.clubemkt.digital`  
+**Staging:** `https://staging.restnest.ca:8443` (public Next.js preview) and `https://staging.restnest.ca` (admin SPA + Worker) — corrected 2026-12-14, see [D-004](DECISIONS.md)  
 **Production:** `https://restnest.ca` — untouched, approval-gated  
 **Design reference:** clubemkt audit report at `https://restnest.clubemkt.digital/audit-report`
 **Commit/push audit:** [COMMIT_LOG.md](COMMIT_LOG.md) — canonical commit, push and CI ledger.
@@ -32,7 +32,7 @@ Status convention used below: `[x]` means the code exists and was verified local
 - [x] Canonical destination is `Rest-nest/restnest-main`, branch `main`.
 - [x] Private source is `RestNestHQ/restnest`; it is private and was read only after authentication.
 - [x] Production site `restnest.ca` remains untouched.
-- [x] Automatic deployment is permitted only to staging `restnestnew.clubemkt.digital`.
+- [x] Deployment is authorized **only** to staging — `https://staging.restnest.ca:8443`, `https://staging.restnest.ca`, `https://restnest-staging-api.restnest.workers.dev`, `https://media-staging.restnest.ca` — never anywhere else. **Amended 2026-12-14 (D-004):** this line previously read "automatic deployment is permitted only to staging `restnestnew.clubemkt.digital`", and both halves were wrong. That host is another client's store on the shared ClubMKT box (`62.171.137.90`), not this project's environment — RN-S6 (`615d284`) removed it from the Worker's `ALLOWED_ORIGINS`. And nothing deploys automatically: `.github/workflows/ci.yml` runs 6 jobs with **0 deploy steps**, its Worker job being `wrangler deploy --dry-run`. Staging deploys are manual on the `restnest` VPS via `scripts/deploy-preview.sh`, `scripts/deploy-worker.sh`, `scripts/deploy-admin.sh`.
 - [!] Production deployment, DNS changes, cutover and production data migration require **explicit written approval**.
 - [x] AI publishing mode is approval-required; no job or model may approve or publish directly.
 - [x] AI editorial target is five researched drafts per week.
@@ -249,7 +249,7 @@ Source: `https://restnest.clubemkt.digital/audit-report`, authored by clubemkt �
 - [x] Add CI: install, test, build, advisory lint, secret scan (commit `accda39`, published and active).
 - [x] Scope admin lint to its own source tree (commit `154d495`).
 - [ ] Reduce/triage the remaining 182 admin lint errors; Next.js lint is clean with 0 errors and 0 warnings. Add rules only where justified rather than blanket suppression.
-- [ ] Configure staging deployment workflow to `restnestnew.clubemkt.digital`.
+- [ ] Add a staging deployment step to CI — the only automation gap here is that CI does not deploy (`ci.yml`: 6 jobs, 0 deploy steps). **Rescoped 2026-12-14 (D-004):** this item read "Configure staging deployment workflow to `restnestnew.clubemkt.digital`", and that host is another client's store on the shared ClubMKT box, so as written it pointed a future automation at somebody else's site. Staging is `https://staging.restnest.ca:8443` plus `https://staging.restnest.ca` on the `restnest` VPS (77.216.136.111), updated today by hand through `scripts/deploy-preview.sh`, `scripts/deploy-worker.sh` and `scripts/deploy-admin.sh`.
 - [ ] Centralize environment-specific configuration.
 - [ ] Add baseline monitoring and error reporting.
 - [ ] Verify no `.env`, token or key is tracked.
@@ -527,7 +527,7 @@ Full logs are stored in `/tmp/restnest-lint.log`, `/tmp/restnest-build.log`, `/t
 - [x] Add CI: install, test, build, advisory lint, secret scan (commit `accda39`, published and active).
 - [x] Scope admin lint to its own source tree (commit `154d495`).
 - [ ] Reduce/triage the remaining 182 admin lint errors; Next.js lint is clean with 0 errors and 0 warnings. Add rules only where justified rather than blanket suppression.
-- [ ] Configure staging deployment workflow to `restnestnew.clubemkt.digital`.
+- [ ] Add a staging deployment step to CI — the only automation gap here is that CI does not deploy (`ci.yml`: 6 jobs, 0 deploy steps). **Rescoped 2026-12-14 (D-004):** this item read "Configure staging deployment workflow to `restnestnew.clubemkt.digital`", and that host is another client's store on the shared ClubMKT box, so as written it pointed a future automation at somebody else's site. Staging is `https://staging.restnest.ca:8443` plus `https://staging.restnest.ca` on the `restnest` VPS (77.216.136.111), updated today by hand through `scripts/deploy-preview.sh`, `scripts/deploy-worker.sh` and `scripts/deploy-admin.sh`.
 - [ ] Centralize environment-specific configuration.
 - [ ] Add baseline monitoring and error reporting.
 - [ ] Verify no `.env`, token or key is tracked.

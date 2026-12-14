@@ -5,7 +5,7 @@
 ## 1. Deployment boundary
 
 - **Development:** local and disposable preview environments.
-- **Staging:** `https://restnestnew.clubemkt.digital`. Automatic deployment is authorized after checks pass. Staging must be noindex, isolated from production data and free of real guest communications or financial side effects.
+- **Staging:** the VPS `restnest` (77.216.136.111) — public Next.js preview on `https://staging.restnest.ca:8443`, admin SPA and Worker on `https://staging.restnest.ca`, API on `https://restnest-staging-api.restnest.workers.dev`, media on `https://media-staging.restnest.ca`. Corrected 2026-12-14 (D-004): the value recorded here until then, `https://restnestnew.clubemkt.digital`, is another client's site on the shared ClubMKT box. **Deployment is authorized without approval but is not automatic** — GitHub CI runs checks only and contains no deploy step, so a push goes live on staging when `scripts/deploy-preview.sh` / `scripts/deploy-worker.sh` / `scripts/deploy-admin.sh` is run on the VPS. Staging must be noindex, isolated from production data and free of real guest communications or financial side effects.
 - **Production:** `https://restnest.ca`. Existing production must remain untouched until the user explicitly approves deployment, DNS changes, cutover and any production data migration.
 
 No automated workflow may promote a staging build to production without a manual approval gate.

@@ -2,8 +2,8 @@
 
 **For:** whoever administers the Plesk box `157.180.15.83` (origin of `restnest.ca` /
 `admin.restnest.ca` / `mail.restnest.ca`).
-**From:** RestNest working repository `Rest-nest/restnest-main` (staging: `restnestnew.clubemkt.digital`,
-`staging.restnest.ca:8443`). Contact: hudson@clubemkt.digital.
+**From:** RestNest working repository `Rest-nest/restnest-main` (staging: `https://staging.restnest.ca:8443`
+for the public site, `https://staging.restnest.ca` for the admin SPA). Contact: hudson@clubemkt.digital.
 **Date:** 2026-12-14 17:20 CET.
 **Nothing below has been applied.** No write has been made to that host, to `RestNestHQ/restnest`, or to
 the Supabase instance at `supabase.restnest.ca`. Staging already runs both features and has been
