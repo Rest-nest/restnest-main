@@ -153,6 +153,9 @@
 
 ## Phase 12 — Production release (approval-gated)
 
+**Measured 2026-12-14, and it changes what this phase means:** production `restnest.ca` is Next.js under **Plesk + Phusion Passenger 6.2.0** built from `RestNestHQ/restnest` `main` (`1f09ce7`), not from this repository and not from this VPS — the trees diverged at `ff83ddb` on 2026-12-02, theirs +10 commits / ours +219. So "deploy production" cannot mean pushing `main` here; it means shipping a **reviewable patch onto their lineage**, which is what `docs/operations/PRODUCTION_RELEASE_CANDIDATE_2026-12-14.md` now provides for the analytics panel and the rebuilt `/management` page (7 files, `1,600 insertions/457 deletions`, verified in `/root/scratch`, not applied). D-016 records the rule; `#116` records the open decisions.
+
+- Resolve `#116`: confirm how code actually reaches the Plesk box (read-only preflight C1 in the candidate doc), and decide the durable release path between the two lineages.
 - Prepare release plan.
 - Confirm backup and rollback.
 - Confirm DNS and certificate plan.
