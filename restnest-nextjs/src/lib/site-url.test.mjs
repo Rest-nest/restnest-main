@@ -95,8 +95,22 @@ test('no reader keeps its own copy of the production origin', () => {
   // SearchAction template -- while already importing SITE_URL for `metadataBase`, so a staging
   // build published a head whose metadataBase was one origin and the rest another. `robots.ts`
   // joined the list on 2026-12-14: it kept its own copy after `sitemap.ts` moved, so staging
-  // served a staging sitemap and a robots.txt pointing crawlers at the production one.
-  for (const file of ['src/lib/seo.ts', 'src/app/sitemap.ts', 'src/app/layout.tsx', 'src/app/robots.ts']) {
+  // served a staging sitemap and a robots.txt pointing crawlers at the production one. The last
+  // three joined the same day, closing #112: `properties/[slug]/page.tsx` emitted the apex in its
+  // VacationRental JSON-LD `url` while the two schema blocks in layout.tsx resolved from this
+  // module, so one staging document carried three `url` values and two disagreed. The two
+  // `metadata.ts` files are held to the same rule even though neither has an importer -- a fix
+  // that only covers files reachable today leaves the origin in the tree for the next person to
+  // wire up, which is exactly how `robots.ts` survived the first pass.
+  for (const file of [
+    'src/lib/seo.ts',
+    'src/app/sitemap.ts',
+    'src/app/layout.tsx',
+    'src/app/robots.ts',
+    'src/app/properties/[slug]/page.tsx',
+    'src/app/contact/metadata.ts',
+    'src/app/faq/metadata.ts',
+  ]) {
     const source = read(file)
     assert.ok(
       !source.includes('https://restnest.ca'),
@@ -140,6 +154,39 @@ test('robots.ts derives its sitemap line from SITE_URL rather than quoting an or
   )
 })
 
+test('the three #112 pages build their own URLs from SITE_URL, not a quoted origin', () => {
+  // Same rule, same reason: the absence scan cannot tell a rewrite against SITE_URL from a
+  // rewrite against some other origin, and only the template shape can. Each entry is
+  // [file, exact expression the fix must leave behind, what the field is].
+  //
+  // properties/[slug]/page.tsx is the one of the three whose value is served today, and it is
+  // force-dynamic -- the JSON-LD is built per request, so no rebuild is needed to change it and
+  // no cache explains it away. The two metadata.ts files are asserted on the same terms as
+  // reachable code; they are unreferenced (no importer, and Next has no metadata.ts convention),
+  // which is measured and recorded in KNOWN_ISSUES.md rather than claimed here.
+  const cases = [
+    [
+      'src/app/properties/[slug]/page.tsx',
+      /url: `\$\{SITE_URL\}\/properties\/\$\{property\.slug\}`/,
+      'the VacationRental JSON-LD url',
+    ],
+    ['src/app/contact/metadata.ts', /url: `\$\{SITE_URL\}\/contact`/, 'the contact og:url'],
+    ['src/app/faq/metadata.ts', /url: `\$\{SITE_URL\}\/faq`/, 'the faq og:url'],
+  ]
+  for (const [file, shape, label] of cases) {
+    const source = read(file)
+    assert.match(
+      source,
+      shape,
+      `${file}: ${label} must be interpolated from SITE_URL`
+    )
+    assert.ok(
+      !/url:\s*['"`]https?:\/\//.test(source),
+      `${file}: an og:url or JSON-LD url must not be a quoted absolute origin`
+    )
+  }
+})
+
 test('canonical is resolved against SITE_URL rather than emitted from the row verbatim', () => {
   // buildMetadataFromSEO is the only place a stored canonical_url can reach the document, and it
   // feeds one value to both `alternates.canonical` and `openGraph.url`. The line used to be
@@ -180,6 +227,34 @@ test('the canonical_url migration is staging-only, reversible and dry-runnable',
   assert.equal(readBacks.length, 2, 'both the before-read and the read-back must select updated_at')
   assert.match(script, /expected_stamps/, 'the read-back must compare updated_at with what was written')
   assert.match(script, /timestamp written/, 'the read-back must report the timestamp check, not skip it')
+  // #115: the run's last two used to be a header and a paste-ready command that reverted the
+  // migration. It fired on 2026-12-13 20:35 CET and undid 47 correct rows, and the apply looked
+  // identical to any other run -- so the file path stays printed and the command is behind a flag
+  // that defaults off. Three assertions, because "the string exists somewhere" would still pass if
+  // someone re-wrapped the same echo outside the guard.
+  assert.match(
+    script,
+    /echo "rollback file \(a file, not a command\): \$ROLLBACK_SQL"/,
+    'the rollback file path must be printed unconditionally'
+  )
+  assert.match(
+    script,
+    /if \[\[ "\$\{SHOW_ROLLBACK_COMMAND:-0\}" == "1" \]\]; then/,
+    'the undo command must sit behind a SHOW_ROLLBACK_COMMAND guard that defaults off'
+  )
+  // A whole-file regex would pass if someone re-added the command *above* the guard, or printed it
+  // twice, so these are positional: exactly one print, after the guard, inside its block.
+  const guardIdx = script.indexOf('if [[ "${SHOW_ROLLBACK_COMMAND:-0}" == "1" ]]; then')
+  const liveFireIdx = script.indexOf('echo "  ssh -t restnest')
+  assert.ok(liveFireIdx !== -1, 'the guarded branch must still print the undo command when asked')
+  assert.equal((script.match(/echo "  ssh -t restnest/g) || []).length, 1, 'exactly one place may print the live-fire command')
+  assert.ok(guardIdx !== -1 && liveFireIdx > guardIdx, 'the live-fire command must be printed after the guard opens, not before it')
+  assert.ok(!script.slice(guardIdx, liveFireIdx).includes('\nfi\n'), 'the live-fire command must be inside the guard block, not after it closes')
+  assert.match(
+    script,
+    /SHOW_ROLLBACK_COMMAND=1 bash scripts\/update-seo-canonical-urls\.sh/,
+    'the flag must be documented in the usage block, not only in the tail'
+  )
 })
 
 test('seo.ts re-exports SITE_URL so its existing importers keep working', () => {

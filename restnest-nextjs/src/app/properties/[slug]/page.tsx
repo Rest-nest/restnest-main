@@ -8,6 +8,15 @@ import PropertyDetailTabs from '@/components/PropertyDetailTabs'
 import { getLocationDetails, type PropertyImageCategoryConfig } from '@/lib/supabase-server'
 import { getSupabaseTransformedImageUrl } from '@/lib/image-url'
 import { getEntityMetadata } from '@/lib/seo'
+// AGENTS.md §5 requires canonical, sitemap and robots URLs to be centralized and
+// environment-aware. The VacationRental JSON-LD `url` below held its own copy of the
+// production origin while `layout.tsx`'s Organization and WebSite blocks resolved theirs from
+// this module, so a staging property page published three `url` values in one document and two
+// of them disagreed — measured on /properties/chateau-okanagan on 2026-12-14:
+// `"url":"https://staging.restnest.ca:8443"` twice, then the production apex for the
+// VacationRental. Unlike the two `metadata.ts` files in #112, this one *is* live: the page is
+// `force-dynamic`, so it renders on every request and the value was never build-time only.
+import { SITE_URL } from '@/lib/site-url'
 import { cookies } from 'next/headers'
 import PropertyPasswordGate from './PropertyPasswordGate'
 import { hasPropertyAccess, propertyAccessCookieName } from '@/lib/property-access'
@@ -299,7 +308,7 @@ export default async function PropertyPage({ params }: PropertyPageProps) {
     numberOfBathroomsTotal: property.bathrooms,
     maximumOccupancy: property.max_guests,
     priceRange: priceDisplay,
-    url: `https://restnest.ca/properties/${property.slug}`,
+    url: `${SITE_URL}/properties/${property.slug}`,
   }
 
   return (

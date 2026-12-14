@@ -27,6 +27,12 @@
 # Usage:
 #   DRY_RUN=1 bash scripts/update-seo-canonical-urls.sh    # read + print, write nothing
 #   ssh -t restnest bash /root/restnest-main/scripts/update-seo-canonical-urls.sh
+#   SHOW_ROLLBACK_COMMAND=1 bash scripts/update-seo-canonical-urls.sh   # also prints the undo command
+#
+# The end of a successful run prints the rollback file's path, never a command that would apply it.
+# SHOW_ROLLBACK_COMMAND=1 opts in to the command as well; it changes nothing else about the run. The
+# gate for that is in restnest-nextjs/src/lib/site-url.test.mjs, so an edit that puts the live-fire
+# line back into the unconditional tail fails the suite rather than going unnoticed.
 #
 # After it runs, the preview must be rebuilt: canonical is resolved during the build for a
 # prerendered page, so the database is right and the served <head> is still the old one until
@@ -341,5 +347,18 @@ echo "next step - the served <head> will not change until the preview is rebuilt
 echo "is resolved during the build for a prerendered page:"
 echo "  bash $REPO_ROOT/scripts/deploy-preview.sh"
 echo
-echo "to undo (live-fire, rewrites the staging rows - paste from a shell with the restnest ssh alias):"
-echo "  ssh -t restnest 'cd $WORKER_DIR && read -rsp \"token: \" CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN && npx --no-install wrangler d1 execute $DATABASE --remote --file=$ROLLBACK_SQL'"
+echo "rollback file (a file, not a command): $ROLLBACK_SQL"
+echo "  $PLAN_COUNT statement(s), each guarded on id AND on the rewritten canonical_url."
+echo
+echo "This script used to end by printing a runnable undo command. It no longer does: on"
+echo "2026-12-13 20:35 CET that final line was pasted and reverted 47 rows that had been correct for"
+echo "91 minutes, and nothing about the run looked different from the apply. A line printed at the end"
+echo "of a successful run reads like a next step, so the command is now opt-in and the path is always"
+echo "shown -- the file is what survives being quoted to someone else."
+if [[ "${SHOW_ROLLBACK_COMMAND:-0}" == "1" ]]; then
+  echo
+  echo "live-fire (rewrites the staging rows -- paste only from a shell with the restnest ssh alias):"
+  echo "  ssh -t restnest 'cd $WORKER_DIR && read -rsp \"token: \" CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN && npx --no-install wrangler d1 execute $DATABASE --remote --file=$ROLLBACK_SQL'"
+else
+  echo "  rerun with SHOW_ROLLBACK_COMMAND=1 to print the command itself instead of this note"
+fi
