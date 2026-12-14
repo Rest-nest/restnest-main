@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-12-14 18:08–18:45 CET — /management rebuilt on the owner-review copy, on RestNest's own tokens, with two breathing images
+
+**Trigger:** the user sent `https://restnest-owner-review.shervz.chatgpt.site/` and asked for three things in one line — the copy on `/management`, the layout matched to "restnests original design system", and the page's images animated "with pan and zoom". The link is a revised draft of the same owner review that #99 was built from, so this is not a new page: it is the existing one corrected, restyled and given motion.
+
+**Copy — verified by diff, not by eye.** The review is 26,716 B (`/tmp/rn-owner-review.html`, mtime 13:08 CET-converted). I stripped tags, scripts and styles from it and from the live staging HTML, then tested every source text block of ≥3 characters for presence in the rendered page: **149 checked, 146 present**. The 3 misses are the only intentional divergences and each has a reason:
+
+- *"This opens a draft in your email app. Send it there to submit your request. You can also / email RestNest directly."* — the review's form is a `mailto:` stub. Ours posts to the Worker inquiry endpoint and swaps to a "Request received" panel that echoes the owner's own name, property, layout, reply address and dates, so a draft-mail notice would describe a mechanism this page does not use.
+- *"Privacy policy"* — the review's footer link is sentence case; `src/components/Footer.tsx:56-58` says **"Privacy Policy"** on every page of the real site. The shared component wins; the form's own in-copy "Privacy Policy" link matches and points at the relative `/privacy-policy`, not an absolute origin.
+
+What did land, verbatim including typographic apostrophes and the U+2212 minus: h1 *"Local expertise for your vacation rental."*; the 3-item hairline strip (Local property care / Guest screening / Owner reporting); the 5 owner FAQs in the review's order; all 4 next steps; the statement figures `$5,072.00 / −$659.40 / −$1,268.00 / $3,144.60`; both collapsed `<details>` bodies — 3 revenue rows, 7 activity rows, *"Closing balance after payout $0.00"*, and the July 19–25 weekly report; and the new **Dates you plan to offer (optional)** field, which is why the form now reports 7 fields (`name, email, phone, address, bedrooms, bathrooms, dates`) and the received panel grows a conditional *Dates offered* row.
+
+**Layout — the tokens were already in the repo, I only had to use them.** Before this change `/management` was the one public page still dressed in Tailwind's cool grays. The brand's warm neutrals were not invented here: `#fbfaf7`, `#f7f3ec`, `#d2c7b7`, `#554d43` and gold `#ac9576` already appear in `CheckoutPayment`, `PropertyGallery`, `HostawayCheckout`, `GuestAccountMenu`, `PropertyPasswordGate` and `guest.module.css`. Two scripted sweeps replaced the cool grays with those values and collapsed five repeated display-heading class strings into `revealHeading` / `displayH1` / `displayH2` / `displayH2Inverse` / `cardH3`, so a heading is one token rather than 190 characters of drift. The live page confirms the result: computed `font-family` on `h1` is `"Cormorant Garamond", serif` and the sampled `.bg-gold` is `rgb(172, 149, 118)`.
+
+**Motion — CSS keyframes, not a JS tween.** `globals.css` gains 68 lines: `kenBurnsIn` (26 s) and `kenBurnsOut` (32 s, `-9 s` delay) each keep `scale ≥ 1.03` and `translate ≤ 1.5 %`, so the frame can never show an edge; only `transform` animates, which composites instead of re-laying out. The classes go on the `<img>` inside an `overflow: hidden` box, and the reverse sweep exists so the hero and the statement image never pulse in lockstep. `prefers-reduced-motion: reduce` kills both. Measured in the browser: both images report a live `matrix3d` transform, `animationName` `kenBurnsIn` / `kenBurnsOut`, `willChange: transform`, and the parent's `overflow: hidden`.
+
+**One trap that CSS alone does not solve:** SplitType wraps each word in an `overflow: hidden` box, and a display heading at `leading-[1.06]` clips Cormorant's descenders — "Local expertise" loses the *p*. `.management-heading .word { padding-bottom: .14em; margin-bottom: -.14em }` grows the mask downward and cancels the added line box, so the visual rhythm is unchanged. Audited: **7 headings, 0 clipped word boxes**.
+
+**Verification.** `npm test` 55/55 on the Mac mirror and 55/55 on the VPS. `npm run build` on the VPS → `✓ Compiled successfully in 14.5s`, `Finished TypeScript in 19.4s`, and `/management` still `○` static at 1m/1y (`/root/scratch/rn-mgmt-build-20261214-1330.log`, mtime **18:28:38 CET** — the `1330` in the name is my Mac-side hour, not the box's). `bash scripts/deploy-preview.sh` → `local 200 / public 200 / optimizer [ok]` and `==> PASS — the public preview is live with media host media-staging.restnest.ca` (`/root/scratch/rn-deploy-preview-mgmt-1331.log`, mtime **18:31:21 CET**). Live `https://staging.restnest.ca:8443/management`: 200, **101,580 B** on two separate fetches — a byte-identical repeat, which is what a static route should do.
+
+Headless Chrome at three widths, each after the reveals settle (the 900 ms fallback fires for every heading, so a capture taken earlier is a lie):
+
+| width | docHeight | horizontal overflow | broken images | unsettled reveals | console errors | page errors |
+|---|---|---|---|---|---|---|
+| 1440 | 6,026 px | none (`scrollWidth == clientWidth == 1430`) | 0 | 0 / 7 | 0 | 0 |
+| 768 | 7,885 px | none (758) | 0 | 0 / 7 | 0 | 0 |
+| 390 | 9,166 px | none (390) | 0 | 0 / 7 | 0 | 0 |
+
+**One thing the 768 pass found that is not mine.** At 768 the shared footer overflows its own box by 8 px (`info@restnest.ca`) and 6 px (the `NEST` wordmark letter-spacing). The same probe on `https://staging.restnest.ca:8443/` reports the same two offenders by the same amounts, and no page scrolls horizontally at either width (`document.scrollingElement.scrollWidth == clientWidth`). Pre-existing, site-wide, inside `Footer.tsx` — left alone rather than widened into this page's commit.
+
+**Not touched:** production `restnest.ca` (DNS, data, mail, Plesk) and the D1 `seo_settings` row for `/management`, whose stored title *"Luxury Property Management BC | RestNest Rentals"* still overrides the new code fallback at render time. That row is data, and it is the reason the live `<title>` will not read like the metadata block until someone updates it.
+
 ## 2026-12-14 17:45–17:55 CET — D-004 was false in both halves, and its staging domain belonged to another client
 
 **Trigger:** the question "where can I see the management page from staging?" made me answer from `DECISIONS.md` instead of from the box. D-004 read *"Deploy automatically to staging at `https://restnestnew.clubemkt.digital`"*. Both clauses are wrong, and the first is a live hazard rather than a stale label.

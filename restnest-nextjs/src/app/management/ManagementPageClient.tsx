@@ -13,7 +13,7 @@ import {
 const heroImage = '/restnest-pool-twilight.webp'
 const propertyImage = '/restnest-lake-view-interior.webp'
 
-const highlights = ['Local property care', 'Guest screening', 'Monthly owner reporting']
+const highlights = ['Local property care', 'Guest screening', 'Owner reporting']
 
 const propertyTypes = ['Luxe Homes', 'Condos', 'Townhomes', 'Cabins and chalets', 'Family homes']
 
@@ -31,7 +31,7 @@ const servicePillars = [
   {
     title: 'Owner visibility',
     description:
-      'Monthly reporting on bookings and earnings, plus a calendar for the dates you want to keep for yourself.',
+      'Reporting on bookings and earnings, plus a calendar for the dates you want to keep for yourself.',
   },
 ]
 
@@ -58,7 +58,7 @@ const sampleStatementRows = [
   { label: 'Previous balance', value: '$0.00' },
   { label: 'Booking revenue', value: '$5,072.00' },
   { label: 'Approved expenses', value: '−$659.40' },
-  { label: 'Management fee (25%)', value: '−$1,268.00' },
+  { label: 'Example commission (25%)', value: '−$1,268.00' },
   { label: 'Ending balance before payout', value: '$3,144.60' },
 ]
 
@@ -74,8 +74,9 @@ const sampleTrustLedger = [
   { label: 'Jul 22 · Booking 1056 proceeds', value: '+$2,310.00' },
   { label: 'Jul 28 · Hot tub and grounds service', value: '−$509.40' },
   { label: 'Jul 31 · Booking 1061 proceeds', value: '+$920.00' },
-  { label: 'Jul 31 · Management fee', value: '−$1,268.00' },
+  { label: 'Jul 31 · Commission', value: '−$1,268.00' },
   { label: 'Jul 31 · Owner payout', value: '−$3,144.60' },
+  { label: 'Closing balance after payout', value: '$0.00' },
 ]
 
 const sampleCareLog = [
@@ -117,15 +118,15 @@ const sampleWeeklyReport = [
 const nextSteps = [
   {
     title: 'Request your estimate',
-    body: 'Share your contact details and the property address, bedrooms, and bathrooms. We’ll email an estimated revenue range and a short optional questionnaire.',
+    body: 'Share your contact details and the property address, bedrooms, and bathrooms. We’ll review your request and follow up by email.',
   },
   {
     title: 'Talk through your plans',
-    body: 'A RestNest team member will be in touch. If you answer the questions in your estimate email, we can prepare for your call sooner.',
+    body: 'A RestNest team member will be in touch to talk through your rental plans.',
   },
   {
     title: 'Review your property',
-    body: 'We’ll use the address you shared and ask for any licensing or restriction documents you have. Then we’ll review the intended rental use, market fit, and what we’d need to manage the property.',
+    body: 'We’ll review your intended rental use, local demand and what we’d need to represent your home.',
   },
   {
     title: 'Walk through the home and review a proposal',
@@ -145,9 +146,9 @@ const ownerFaqs = [
       'You can still request a review. We’ll discuss which local, provincial and, where applicable, strata requirements you’ll need to check before listing.',
   },
   {
-    question: 'How much does management cost?',
+    question: 'How much does RestNest charge?',
     answer:
-      'Our standard management fee for short stays is 25% of rental revenue. Management covers listing and pricing, booking and guest communication, and coordination of cleaning and maintenance. Your proposal spells out which costs are billed separately, such as repairs or supplies where applicable, and how fees work for longer stays.',
+      'Your proposal outlines our commission, the services included and any separate costs, such as repairs or supplies. Rates may vary by booking length and agreement.',
   },
   {
     question: 'Can I keep dates for myself?',
@@ -180,7 +181,7 @@ const licenceOptions = ['Licensed', 'Application in progress', 'Haven’t applie
 const bookingsOptions = ['Yes', 'No', 'Unsure']
 
 const fieldClass =
-  'mt-2 w-full border border-gray-300 bg-white px-3 py-2.5 text-dark transition-colors duration-200 placeholder:text-dark/40 focus:border-gold focus:outline-none focus:ring-1 focus:ring-gold'
+  'mt-2 w-full rounded border border-[#958875] bg-white px-3 py-2.5 text-dark transition-colors duration-200 placeholder:text-dark/40 focus:border-gold focus:outline-none focus:ring-1 focus:ring-gold'
 
 const fieldLabelClass = 'block min-w-0 text-sm font-medium text-dark/80'
 
@@ -190,9 +191,21 @@ const solidButtonClass =
 const outlineButtonClass =
   'inline-flex items-center justify-center border border-gold px-8 py-3.5 text-sm font-medium uppercase tracking-[0.18em] text-gold transition-colors duration-300 hover:bg-gold hover:text-white'
 
+// Cormorant display scale, kept in one place so every heading on the page shares
+// the same size ramp, line-height and negative tracking.
+const revealHeading = 'management-heading reveal-text'
+
+const displayH1 = `${revealHeading} font-serif font-light leading-[1.06] tracking-[-0.03em] text-[2.9rem] text-dark md:text-[3.6rem] lg:text-[4.4rem]`
+
+const displayH2 = `${revealHeading} font-serif font-light leading-[1.08] tracking-[-0.025em] text-[2.15rem] text-dark md:text-[2.7rem] lg:text-[3.4rem]`
+
+const displayH2Inverse = `${revealHeading} font-serif font-light leading-[1.08] tracking-[-0.025em] text-[2.15rem] text-white md:text-[2.7rem] lg:text-[3.4rem]`
+
+const cardH3 = 'font-serif text-[1.75rem] font-light leading-[1.16] text-dark'
+
 function Eyebrow({ children, className = '' }: { children: ReactNode; className?: string }) {
   return (
-    <p className={`text-xs font-medium uppercase tracking-[0.25em] text-gold md:text-sm ${className}`}>
+    <p className={`text-xs font-semibold uppercase tracking-[0.2em] text-gold md:text-sm ${className}`}>
       {children}
     </p>
   )
@@ -210,8 +223,8 @@ function SampleTable({
       <caption className="mb-2 text-left font-semibold text-dark">{caption}</caption>
       <tbody>
         {rows.map((row) => (
-          <tr key={row.label} className="border-b border-gray-200 last:border-b-0">
-            <th scope="row" className="py-2 pr-2 text-left font-medium text-dark/75">
+          <tr key={row.label} className="border-b border-[#d2c7b7] last:border-b-0">
+            <th scope="row" className="py-2 pr-2 text-left font-medium text-[#554d43]/95">
               {row.label}
             </th>
             <td className="whitespace-nowrap py-2 pl-2 text-right tabular-nums text-dark">{row.value}</td>
@@ -232,6 +245,7 @@ const emptyEstimate = {
   address: '',
   bedrooms: '',
   bathrooms: '',
+  dates: '',
 }
 
 const emptyAnswers = {
@@ -414,14 +428,18 @@ export default function ManagementPageClient() {
     setStatus('submitting')
     setErrorMessage('')
 
-    const message = [
-      'Vacation rental management — estimate request',
-      '',
+    const propertyLines = [
       `Property address: ${estimate.address}`,
       `Bedrooms: ${estimate.bedrooms === 'Studio' ? 'Studio' : `${estimate.bedrooms} bedroom(s)`}`,
       `Bathrooms: ${estimate.bathrooms}`,
       `Phone: ${estimate.phone}`,
-    ].join('\n')
+    ]
+
+    if (estimate.dates.trim()) {
+      propertyLines.splice(3, 0, `Dates you plan to offer: ${estimate.dates.trim()}`)
+    }
+
+    const message = ['Vacation rental management — estimate request', '', ...propertyLines].join('\n')
 
     const submitted = estimate
 
@@ -548,31 +566,31 @@ export default function ManagementPageClient() {
 
   return (
     <>
-      <section id="management-top" className="bg-white pb-12 pt-10 md:pt-14">
+      <section id="management-top" className="bg-[#fbfaf7] pb-12 pt-10 md:pt-14">
         <div className="container mx-auto px-4 md:px-8">
-          <div className="grid overflow-hidden rounded-lg bg-gray-50 lg:grid-cols-[0.94fr_1.06fr]">
-            <div className="self-center p-7 md:p-12 lg:p-14">
+          <div className="grid overflow-hidden rounded-xl bg-[#f7f3ec] lg:min-h-[590px] lg:grid-cols-[0.94fr_1.06fr]">
+            <div className="self-center p-7 md:p-12 lg:p-16">
               <Eyebrow className="mb-5">Whistler · Kelowna &amp; area</Eyebrow>
-              <h1 className="management-heading reveal-text text-4xl font-light leading-tight text-dark md:text-5xl lg:text-6xl">
-                Vacation rental management, handled locally.
+              <h1 className={displayH1}>
+                Local expertise for your vacation rental.
               </h1>
-              <p className="mt-6 max-w-xl text-base leading-relaxed text-dark/70 md:text-lg">
-                From ski condos to family homes, RestNest handles pricing, bookings, guest support and
-                day-to-day property care.
+              <p className="mt-6 max-w-[39ch] text-base leading-relaxed text-[#554d43] md:text-lg">
+                RestNest Hospitality Corp. acts as your short-term accommodation agent. We market your home,
+                coordinate bookings on your behalf and support guests throughout their stay.
               </p>
               <a href="#inquiry" className={`${solidButtonClass} mt-8`}>
-                Email me an estimate
+                Request an estimate
               </a>
-              <p className="mt-3 text-sm text-dark/55">Free and no obligation.</p>
+              <p className="mt-3 text-sm text-[#554d43]/85">Free and no obligation.</p>
             </div>
 
-            <div className="relative min-h-[260px] bg-dark lg:min-h-[540px]">
+            <div className="relative min-h-[260px] overflow-hidden bg-dark">
               <Image
                 src={heroImage}
                 alt="Illuminated pool and modern hillside home at dusk"
                 fill
                 sizes="(min-width: 1024px) 54vw, 100vw"
-                className="object-cover object-[26%_52%]"
+                className="ken-burns object-cover object-[26%_52%] max-[670px]:object-[35%_52%]"
                 placeholder="empty"
                 priority
               />
@@ -580,11 +598,11 @@ export default function ManagementPageClient() {
           </div>
 
           <div
-            className="mt-10 grid grid-cols-1 divide-y divide-gray-200 border-y border-gray-200 py-6 text-center sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+            className="mt-10 grid grid-cols-1 divide-y divide-[#d2c7b7] border-y border-[#d2c7b7] py-6 text-center sm:grid-cols-3 sm:divide-x sm:divide-y-0"
             aria-label="Management highlights"
           >
             {highlights.map((item) => (
-              <span key={item} className="px-4 py-2 text-sm font-medium text-dark/80 md:text-base">
+              <span key={item} className="px-4 py-2 text-sm font-medium text-dark md:text-base">
                 {item}
               </span>
             ))}
@@ -592,35 +610,34 @@ export default function ManagementPageClient() {
         </div>
       </section>
 
-      <section className="bg-white py-16 md:py-24">
+      <section className="bg-[#fbfaf7] py-16 md:py-24">
         <div className="container mx-auto px-4 md:px-8">
-          <div className="grid items-center gap-10 lg:grid-cols-2 lg:gap-16">
-            <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-gray-100">
+          <div className="grid items-center gap-10 lg:grid-cols-2 lg:gap-14">
+            <div className="relative aspect-[4/3] overflow-hidden rounded-[9px] bg-[#eee9e1]">
               <Image
                 src={propertyImage}
                 alt="Living and dining room overlooking a pool and lake"
                 fill
                 sizes="(min-width: 1024px) 50vw, 100vw"
-                className="object-cover"
+                className="ken-burns ken-burns-reverse object-cover object-center"
                 placeholder="empty"
               />
             </div>
 
             <div>
               <Eyebrow className="mb-4">Properties we review</Eyebrow>
-              <h2 className="management-heading reveal-text text-3xl font-light leading-tight text-dark md:text-4xl lg:text-5xl">
+              <h2 className={displayH2}>
                 Good stays come in all sizes.
               </h2>
-              <p className="mt-5 max-w-2xl leading-relaxed text-dark/70">
-                Whether you’re setting up your first rental, handing off the work of hosting, or changing
-                managers, tell us about your place. We’ll look at the location, rental eligibility and when
-                you want it available.
+              <p className="mt-5 max-w-[61ch] leading-relaxed text-[#554d43]">
+                Whether you’re new to hosting or changing rental partners, tell us about your home and when
+                you’d like to welcome guests.
               </p>
               <ul className="mt-7 flex flex-wrap gap-2.5">
                 {propertyTypes.map((type) => (
                   <li
                     key={type}
-                    className="rounded-full border border-gold/70 px-4 py-1.5 text-sm text-dark/80"
+                    className="rounded-full border border-gold px-4 py-1.5 text-sm text-dark/80"
                   >
                     {type}
                   </li>
@@ -631,42 +648,44 @@ export default function ManagementPageClient() {
         </div>
       </section>
 
-      <section className="bg-gray-50 py-16 md:py-24">
+      <section className="bg-[#f7f4ef] py-16 md:py-24">
         <div className="container mx-auto px-4 md:px-8">
-          <Eyebrow className="mb-4">Full-service management</Eyebrow>
-          <h2 className="management-heading reveal-text max-w-3xl text-3xl font-light leading-tight text-dark md:text-4xl lg:text-5xl">
+          <Eyebrow className="mb-4">Rental services</Eyebrow>
+          <h2 className={`${displayH2} max-w-3xl`}>
             From the first booking to the next check-in.
           </h2>
 
           <div className="mt-10 grid gap-10 md:grid-cols-3 md:gap-8">
             {servicePillars.map((pillar) => (
               <article key={pillar.title} className="border-t border-gold pt-6">
-                <h3 className="text-2xl font-light text-dark">{pillar.title}</h3>
-                <p className="mt-3 leading-relaxed text-dark/70">{pillar.description}</p>
+                <h3 className={cardH3}>{pillar.title}</h3>
+                <p className="mt-3 leading-relaxed text-[#554d43]">{pillar.description}</p>
               </article>
             ))}
           </div>
         </div>
       </section>
 
-      <section className="border-t border-gray-200 bg-white py-16 md:py-24">
+      <section className="border-t border-[#d2c7b7] bg-[#fbfaf7] py-16 md:py-24">
         <div className="container mx-auto px-4 md:px-8">
-          <h2 className="management-heading reveal-text text-3xl font-light leading-tight text-dark md:text-4xl lg:text-5xl">
+          <h2 className={displayH2}>
             See how we look after your home.
           </h2>
-          <p className="mt-5 max-w-2xl leading-relaxed text-dark/70">
+          <p className="mt-5 max-w-2xl leading-relaxed text-[#554d43]">
             Explore a sample owner calendar, monthly statement and property care report.
           </p>
 
           <div className="mt-10 grid items-start gap-6 lg:grid-cols-3 lg:gap-7">
-            <article className="rounded-lg border border-gray-200 bg-white p-5 md:p-6">
-              <h3 className="text-2xl font-light text-dark">Your booking calendar</h3>
-              <p className="mt-2 max-w-prose leading-relaxed text-dark/70">
+            <article className="rounded-[9px] border border-[#d2c7b7] bg-[#fffdf9] p-5 md:p-6">
+              <h3 className={cardH3}>
+                Your booking calendar
+              </h3>
+              <p className="mt-2 max-w-prose leading-relaxed text-[#554d43]">
                 See guest bookings and open dates at a glance. Reserve time for yourself so those nights stay
                 off the rental calendar.
               </p>
 
-              <div className="mt-5 border-t border-gray-200 pt-5">
+              <div className="mt-5 border-t border-[#d2c7b7] pt-5">
                 <table className="w-full table-fixed border-collapse text-center text-sm">
                   <caption className="mb-3 text-left font-semibold text-dark">
                     July 2027 · Sample calendar
@@ -677,7 +696,7 @@ export default function ManagementPageClient() {
                         <th
                           key={day}
                           scope="col"
-                          className="pb-2 text-xs font-medium uppercase tracking-wide text-dark/50"
+                          className="pb-2 text-xs font-medium uppercase tracking-wide text-[#554d43]/70"
                         >
                           {day}
                         </th>
@@ -701,10 +720,10 @@ export default function ManagementPageClient() {
                                 aria-label={`July ${dayNumber}, ${calendarStatusLabels[cellStatus]}`}
                                 className={`block rounded px-1 py-1.5 tabular-nums ${
                                   cellStatus === 'booked'
-                                    ? 'bg-gold/25 text-dark'
+                                    ? 'bg-[#eee9e1] text-dark'
                                     : cellStatus === 'owner'
-                                      ? 'bg-gold/60 text-dark'
-                                      : 'text-dark/70'
+                                      ? 'bg-[#e6d4b6] text-dark'
+                                      : 'text-[#554d43]'
                                 }`}
                               >
                                 {dayNumber}
@@ -717,78 +736,77 @@ export default function ManagementPageClient() {
                   </tbody>
                 </table>
 
-                <div className="mt-4 flex flex-wrap gap-2 text-xs text-dark/70">
-                  <span className="rounded border border-gray-200 bg-gold/25 px-2 py-0.5">
+                <div className="mt-4 flex flex-wrap gap-2 text-xs text-[#554d43]">
+                  <span className="rounded border border-[#d2c7b7] bg-[#eee9e1] px-2 py-0.5">
                     Guest booking
                   </span>
-                  <span className="rounded border border-gray-200 bg-gold/60 px-2 py-0.5">Owner stay</span>
-                  <span className="rounded border border-gray-200 px-2 py-0.5">Available</span>
+                  <span className="rounded border border-[#d2c7b7] bg-[#e6d4b6] px-2 py-0.5">Owner stay</span>
+                  <span className="rounded border border-[#d2c7b7] px-2 py-0.5">Available</span>
                 </div>
               </div>
             </article>
 
-            <article className="rounded-lg border border-gray-200 bg-white p-5 md:p-6">
-              <h3 className="text-2xl font-light text-dark">Owner payouts &amp; trust accounting</h3>
-              <p className="mt-2 max-w-prose leading-relaxed text-dark/70">
-                See what each booking earned, what was deducted, what was paid out and what remains in trust
-                for your property.
+            <article className="rounded-[9px] border border-[#d2c7b7] bg-[#fffdf9] p-5 md:p-6">
+              <h3 className={cardH3}>
+                Owner payouts &amp; statements
+              </h3>
+              <p className="mt-2 max-w-prose leading-relaxed text-[#554d43]">
+                See booking revenue, deductions and the amount paid to you for the statement period.
               </p>
 
-              <div className="mt-5 border-t border-gray-200 pt-5">
-                <div className="rounded bg-gray-50 p-4">
+              <div className="mt-5 border-t border-[#d2c7b7] pt-5">
+                <div className="rounded-[5px] bg-[#f7f4ef] p-4">
                   <p className="text-xs font-medium uppercase tracking-[0.2em] text-gold">
                     RestNest Hospitality
                   </p>
-                  <h4 className="mt-1.5 font-serif text-2xl font-light text-dark">Owner statement</h4>
-                  <p className="mt-1 text-sm text-dark/60">July 1–31, 2027 · Sample in CAD</p>
+                  <h4 className="mt-1.5 font-serif text-[1.26rem] font-normal text-dark">Owner statement</h4>
+                  <p className="mt-1 text-sm text-[#554d43]/90">July 1–31, 2027 · Sample in CAD</p>
                 </div>
 
                 <div className="mt-4">
                   <SampleTable caption="Statement summary" rows={sampleStatementRows} />
                 </div>
 
-                <div className="mt-4 flex items-center justify-between gap-3 rounded bg-gray-50 p-4">
-                  <span className="text-sm text-dark/70">Net owner payout</span>
+                <div className="mt-4 flex items-center justify-between gap-3 rounded-[5px] bg-[#f7f4ef] p-4">
+                  <span className="text-sm text-[#554d43]">Net owner payout</span>
                   <strong className="whitespace-nowrap text-lg tabular-nums text-dark">$3,144.60</strong>
                 </div>
 
                 <details className="mt-5">
                   <summary className="cursor-pointer font-semibold text-dark">
-                    View booking revenue and trust ledger
+                    View booking revenue and transactions
                   </summary>
                   <div className="mt-4 space-y-5">
                     <SampleTable caption="Revenue by booking" rows={sampleRevenueByBooking} />
-                    <SampleTable caption="Sample trust activity" rows={sampleTrustLedger} />
-                    <p className="text-sm text-dark/75">
-                      <strong className="font-semibold">Closing balance after payout</strong>
-                      <span className="float-right tabular-nums">$0.00</span>
-                    </p>
+                    <SampleTable caption="Sample account activity" rows={sampleTrustLedger} />
                   </div>
                 </details>
 
-                <p className="mt-4 text-xs leading-relaxed text-dark/55">
+                <p className="mt-4 text-xs leading-relaxed text-[#554d43]/85">
                   Illustrative figures. Fees, expenses and tax treatment vary by property and agreement.
                 </p>
               </div>
             </article>
 
-            <article className="rounded-lg border border-gray-200 bg-white p-5 md:p-6">
-              <h3 className="text-2xl font-light text-dark">Property care reports</h3>
-              <p className="mt-2 max-w-prose leading-relaxed text-dark/70">
-                You’ll receive weekly and monthly reports so you know when your home was inspected, cleaned
-                and maintained, and what’s scheduled next. We include task notes and photos where available.
+            <article className="rounded-[9px] border border-[#d2c7b7] bg-[#fffdf9] p-5 md:p-6">
+              <h3 className={cardH3}>
+                Property care reports
+              </h3>
+              <p className="mt-2 max-w-prose leading-relaxed text-[#554d43]">
+                Your property care reports show completed visits, upcoming work and photos where available.
+                Reporting frequency depends on your service plan.
               </p>
 
-              <div className="mt-5 border-t border-gray-200 pt-5">
+              <div className="mt-5 border-t border-[#d2c7b7] pt-5">
                 <p className="text-sm font-semibold text-dark">July 2027 · Sample monthly report</p>
                 <ul className="mt-3">
                   {sampleCareLog.map((entry) => (
-                    <li key={entry.date} className="border-b border-gray-200 py-2.5 last:border-b-0">
-                      <time dateTime={entry.date} className="block text-xs text-dark/55">
+                    <li key={entry.date} className="border-b border-[#d2c7b7] py-2.5 last:border-b-0">
+                      <time dateTime={entry.date} className="block text-xs text-[#554d43]/85">
                         {entry.caption}
                       </time>
                       <strong className="mt-0.5 block font-medium text-dark">{entry.title}</strong>
-                      <span className="block text-sm leading-relaxed text-dark/70">{entry.note}</span>
+                      <span className="block text-sm leading-relaxed text-[#554d43]">{entry.note}</span>
                     </li>
                   ))}
                 </ul>
@@ -797,7 +815,7 @@ export default function ManagementPageClient() {
                   <summary className="cursor-pointer font-semibold text-dark">
                     View a sample weekly report
                   </summary>
-                  <div className="mt-3 space-y-3 text-sm leading-relaxed text-dark/70">
+                  <div className="mt-3 space-y-3 text-sm leading-relaxed text-[#554d43]">
                     <p className="font-semibold text-dark">July 19–25</p>
                     {sampleWeeklyReport.map((item) => (
                       <p key={item.heading}>
@@ -810,11 +828,11 @@ export default function ManagementPageClient() {
             </article>
           </div>
 
-          <aside className="mt-10 rounded-lg bg-gold/10 p-7 md:p-10">
-            <h3 className="max-w-3xl text-2xl font-light text-dark md:text-3xl">
+          <aside className="mt-10 rounded-[9px] bg-[#eee9e1] p-7 md:p-10">
+            <h3 className={`${cardH3} max-w-3xl`}>
               A direct line to guests who already know RestNest.
             </h3>
-            <p className="mt-3 max-w-3xl leading-relaxed text-dark/70">
+            <p className="mt-3 max-w-3xl leading-relaxed text-[#554d43]">
               We bring your home to a curated network of returning guests and travellers looking for their
               next stay in BC. From families planning a lakefront summer to groups returning to Whistler for
               ski season, we share homes that fit their plans and screen guests before their stay.
@@ -823,21 +841,21 @@ export default function ManagementPageClient() {
         </div>
       </section>
 
-      <section className="bg-gray-50 py-16 md:py-24">
+      <section className="border-t border-[#d2c7b7] bg-[#fbfaf7] py-16 md:py-24">
         <div className="container mx-auto px-4 md:px-8">
           <div className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-14">
             <div>
               <Eyebrow className="mb-4">Getting started</Eyebrow>
-              <h2 className="management-heading reveal-text text-3xl font-light leading-tight text-dark md:text-4xl lg:text-5xl">
+              <h2 className={displayH2}>
                 Here’s what happens next.
               </h2>
             </div>
 
             <ol className="space-y-6 border-l border-gold/40 pl-6 marker:font-serif marker:text-lg marker:text-gold">
               {nextSteps.map((step) => (
-                <li key={step.title} className="border-b border-gray-200 pb-6 last:border-b-0 last:pb-0">
-                  <h3 className="text-2xl font-light text-dark">{step.title}</h3>
-                  <p className="mt-2 leading-relaxed text-dark/70">{step.body}</p>
+                <li key={step.title} className="border-b border-[#d2c7b7] pb-6 last:border-b-0 last:pb-0">
+                  <h3 className={cardH3}>{step.title}</h3>
+                  <p className="mt-2 leading-relaxed text-[#554d43]">{step.body}</p>
                 </li>
               ))}
             </ol>
@@ -845,16 +863,16 @@ export default function ManagementPageClient() {
         </div>
       </section>
 
-      <section className="bg-white py-16 md:py-24">
+      <section className="border-t border-[#d2c7b7] bg-[#fbfaf7] py-16 md:py-24">
         <div className="container mx-auto px-4 md:px-8">
           <div className="mx-auto max-w-4xl">
-            <h2 className="management-heading reveal-text text-3xl font-light leading-tight text-dark md:text-4xl lg:text-5xl">
+            <h2 className={displayH2}>
               Owner questions
             </h2>
 
-            <div className="mt-8 border-t border-gray-200">
+            <div className="mt-8 border-t border-[#d2c7b7]">
               {ownerFaqs.map((faq) => (
-                <details key={faq.question} className="group border-b border-gray-200 py-4">
+                <details key={faq.question} className="group border-b border-[#d2c7b7] py-4">
                   <summary className="flex cursor-pointer list-none items-start justify-between gap-5 font-medium text-dark [&::-webkit-details-marker]:hidden">
                     <span>{faq.question}</span>
                     <span
@@ -864,7 +882,7 @@ export default function ManagementPageClient() {
                       +
                     </span>
                   </summary>
-                  <p className="mt-3 max-w-3xl leading-relaxed text-dark/70">{faq.answer}</p>
+                  <p className="mt-3 max-w-3xl leading-relaxed text-[#554d43]">{faq.answer}</p>
                 </details>
               ))}
             </div>
@@ -872,24 +890,19 @@ export default function ManagementPageClient() {
         </div>
       </section>
 
-      <section id="review" className="bg-dark py-16 text-white md:py-24">
+      <section id="review" className="bg-dark py-16 text-[#fffdf9] md:py-24">
         <div className="container mx-auto px-4 md:px-8">
           <div className="grid items-start gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:gap-14">
             <div>
               <Eyebrow className="mb-4">Free rental revenue estimate</Eyebrow>
-              <h2 className="management-heading reveal-text text-3xl font-light leading-tight text-white md:text-4xl lg:text-5xl">
-                What could your property earn?
-              </h2>
-              <p className="mt-5 max-w-xl leading-relaxed text-white/80">
-                Tell us a little about your property. We’ll email you an estimated rental revenue range, and
-                someone from RestNest will be in touch to talk through your options.
-              </p>
-              <p className="mt-4 max-w-xl text-sm leading-relaxed text-white/60">
-                The range is an estimate of rental revenue. Your take-home amount depends on availability,
-                fees, and operating costs.
+              <h2 className={displayH2Inverse}>What could your home earn?</h2>
+              <p className="mt-5 max-w-[61ch] leading-relaxed text-[#eee9e1]">
+                Tell us about your home and the dates you plan to offer. We’ll review the details and email an
+                estimated gross rental revenue range. Actual earnings vary with demand, availability, fees and
+                expenses.
               </p>
 
-              <div className="mt-8 space-y-2 text-white/80">
+              <div className="mt-8 space-y-2 text-[#eee9e1]">
                 <p>
                   Prefer to talk directly? Call{' '}
                   <a
@@ -913,14 +926,12 @@ export default function ManagementPageClient() {
               </div>
             </div>
 
-            <div id="inquiry" className="scroll-mt-24 rounded-lg bg-white p-6 text-dark md:p-9">
+            <div id="inquiry" className="scroll-mt-24 rounded-[9px] bg-[#fffdf9] p-6 text-dark md:p-9">
               {panel === 'estimate' && (
                 <form onSubmit={submitEstimate}>
                   <div ref={panelRef} tabIndex={-1} className="focus:outline-none">
-                    <h3 className="text-2xl font-light text-dark md:text-3xl">
-                      Where should we send your estimate?
-                    </h3>
-                    <p className="mt-2 text-sm text-dark/60">All fields are required.</p>
+                    <h3 className={`${cardH3} md:text-[1.9rem]`}>Tell us about your home</h3>
+                    <p className="mt-2 text-sm text-[#554d43]/90">All fields are required except dates.</p>
 
                     {status === 'error' && (
                       <div
@@ -1020,6 +1031,19 @@ export default function ManagementPageClient() {
                           onChange={(event) => handleEstimateChange('bathrooms', event.target.value)}
                         />
                       </label>
+
+                      <label className={`${fieldLabelClass} sm:col-span-2`}>
+                        Dates you plan to offer (optional)
+                        <input
+                          type="text"
+                          name="dates"
+                          placeholder="e.g. July and August"
+                          maxLength={250}
+                          className={fieldClass}
+                          value={estimate.dates}
+                          onChange={(event) => handleEstimateChange('dates', event.target.value)}
+                        />
+                      </label>
                     </div>
 
                     <button
@@ -1027,12 +1051,16 @@ export default function ManagementPageClient() {
                       className={`${solidButtonClass} mt-7 w-full`}
                       disabled={status === 'submitting'}
                     >
-                      {status === 'submitting' ? 'Sending…' : 'Email me an estimate'}
+                      {status === 'submitting' ? 'Sending…' : 'Request an estimate'}
                     </button>
 
-                    <p className="mt-3 text-xs leading-relaxed text-dark/55">
-                      Your details go to the RestNest team so we can prepare your estimate. We don’t sell
-                      them or add you to a mailing list.
+                    <p className="mt-3 text-xs leading-relaxed text-[#554d43]/85">
+                      We use your contact and property details to assess your home, prepare an estimate and
+                      follow up about rental services. See our{' '}
+                      <a href="/privacy-policy" className="text-gold underline-offset-4 hover:underline">
+                        Privacy Policy
+                      </a>
+                      .
                     </p>
                   </div>
                 </form>
@@ -1041,37 +1069,43 @@ export default function ManagementPageClient() {
               {panel === 'received' && (
                 <div ref={panelRef} tabIndex={-1} className="focus:outline-none">
                   <Eyebrow className="mb-3">Request received</Eyebrow>
-                  <h3 className="text-2xl font-light text-dark md:text-3xl">
+                  <h3 className={`${cardH3} md:text-[1.9rem]`}>
                     Your estimate request is with our team
                   </h3>
 
-                  <dl className="mt-6 divide-y divide-gray-200 border border-gray-200 text-sm">
+                  <dl className="mt-6 divide-y divide-[#d2c7b7] border border-[#d2c7b7] text-sm">
                     <div className="flex items-start justify-between gap-4 p-3.5">
-                      <dt className="flex-none text-dark/55">Hi</dt>
+                      <dt className="flex-none text-[#554d43]/85">Hi</dt>
                       <dd className="text-right font-medium text-dark">{estimateFirstName}</dd>
                     </div>
                     <div className="flex items-start justify-between gap-4 p-3.5">
-                      <dt className="flex-none text-dark/55">Property</dt>
+                      <dt className="flex-none text-[#554d43]/85">Property</dt>
                       <dd className="text-right font-medium text-dark">{sentEstimate.address}</dd>
                     </div>
                     <div className="flex items-start justify-between gap-4 p-3.5">
-                      <dt className="flex-none text-dark/55">Layout</dt>
+                      <dt className="flex-none text-[#554d43]/85">Layout</dt>
                       <dd className="whitespace-nowrap text-right font-medium text-dark">
                         {bedroomLabel} · {sentEstimate.bathrooms} bath
                       </dd>
                     </div>
                     <div className="flex items-start justify-between gap-4 p-3.5">
-                      <dt className="flex-none text-dark/55">We’ll reply to</dt>
+                      <dt className="flex-none text-[#554d43]/85">We’ll reply to</dt>
                       <dd className="break-all text-right font-medium text-dark">{sentEstimate.email}</dd>
                     </div>
+                    {sentEstimate.dates.trim() !== '' && (
+                      <div className="flex items-start justify-between gap-4 p-3.5">
+                        <dt className="flex-none text-[#554d43]/85">Dates offered</dt>
+                        <dd className="text-right font-medium text-dark">{sentEstimate.dates}</dd>
+                      </div>
+                    )}
                   </dl>
 
-                  <p className="mt-6 leading-relaxed text-dark/70">
+                  <p className="mt-6 leading-relaxed text-[#554d43]">
                     A member of the RestNest team will review the location and rental eligibility, then send
-                    your estimated annual rental revenue range to {sentEstimate.email} and give you a call to
+                    your estimated gross rental revenue range to {sentEstimate.email} and give you a call to
                     talk it through.
                   </p>
-                  <p className="mt-3 text-sm leading-relaxed text-dark/55">
+                  <p className="mt-3 text-sm leading-relaxed text-[#554d43]/85">
                     Estimates are prepared from the address, size and dates you share. Your take-home amount
                     depends on availability, fees and operating costs.
                   </p>
@@ -1083,7 +1117,7 @@ export default function ManagementPageClient() {
                   >
                     Tell us about your rental plans
                   </button>
-                  <p className="mt-3 text-xs text-dark/55">
+                  <p className="mt-3 text-xs text-[#554d43]/85">
                     Optional — it helps us prepare before we call.
                   </p>
                 </div>
@@ -1092,10 +1126,10 @@ export default function ManagementPageClient() {
               {panel === 'questionnaire' && (
                 <form onSubmit={submitQuestionnaire}>
                   <div ref={panelRef} tabIndex={-1} className="focus:outline-none">
-                    <h3 className="text-2xl font-light text-dark md:text-3xl">
+                    <h3 className={`${cardH3} md:text-[1.9rem]`}>
                       Tell us about your rental plans
                     </h3>
-                    <p className="mt-2 text-sm text-dark/60">
+                    <p className="mt-2 text-sm text-[#554d43]/90">
                       Answer any questions you’re ready to share. We’ll talk through the rest together.
                     </p>
 
@@ -1206,7 +1240,7 @@ export default function ManagementPageClient() {
                       </label>
 
                       {showManagerQuestions && (
-                        <fieldset className="rounded border border-gray-200 p-4 sm:col-span-2">
+                        <fieldset className="rounded border border-[#d2c7b7] p-4 sm:col-span-2">
                           <legend className="px-1 text-sm font-semibold text-dark">
                             Switching managers
                           </legend>
@@ -1278,19 +1312,19 @@ export default function ManagementPageClient() {
               {panel === 'complete' && (
                 <div ref={panelRef} tabIndex={-1} className="focus:outline-none">
                   <Eyebrow className="mb-3">Thank you</Eyebrow>
-                  <h3 className="text-2xl font-light text-dark md:text-3xl">
+                  <h3 className={`${cardH3} md:text-[1.9rem]`}>
                     Your request is in good hands
                   </h3>
-                  <p className="mt-4 leading-relaxed text-dark/70">
+                  <p className="mt-4 leading-relaxed text-[#554d43]">
                     Your answers help the RestNest team prepare for your call. If anything about your
                     property changes before we speak, just reply to our email and we’ll update the review.
                   </p>
-                  <p className="mt-4 text-sm leading-relaxed text-dark/55">
+                  <p className="mt-4 text-sm leading-relaxed text-[#554d43]/85">
                     Reference{' '}
                     {inquiryId ? (
-                      <span className="break-all font-medium text-dark/75">{inquiryId}</span>
+                      <span className="break-all font-medium text-[#554d43]/95">{inquiryId}</span>
                     ) : (
-                      <span className="font-medium text-dark/75">management estimate request</span>
+                      <span className="font-medium text-[#554d43]/95">management estimate request</span>
                     )}
                   </p>
                   <button type="button" onClick={restart} className={`${outlineButtonClass} mt-7`}>

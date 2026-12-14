@@ -20,16 +20,20 @@ Two additions, isolated, on top of your current `main` (`1f09ce7`):
    touches GA4/Meta pixels not at all. If a table it would like does not exist, the card reports
    "unavailable" instead of showing a misleading zero.
 2. **The rebuilt public `/management` page** — `restnest-nextjs/src/app/management/page.tsx` +
-   `ManagementPageClient.tsx`, plus two `.webp` files in `restnest-nextjs/public/`. No head/SEO logic
+   `ManagementPageClient.tsx`, plus two `.webp` files in `restnest-nextjs/public/`, plus
+   `restnest-nextjs/src/app/globals.css`. The stylesheet change is **purely additive**: your copy and ours
+   were byte-identical before it (`bd13f2b1d2db5cb6ab1cb1436f9065c5`, 7,955 B), and the patch appends one
+   68-line block after line 161 — two `@keyframes`, two classes, one descender guard, one
+   `prefers-reduced-motion` rule. No existing selector is modified, reordered or removed. No head/SEO logic
    changed: your `seo.ts` still emits `canonical_url` verbatim, so the production `seo_settings` row must
    hold an **absolute** `https://restnest.ca/management` (this differs from staging, where the rule is
    relative paths).
 
-Seven files, `1,600 insertions(+), 457 deletions(-)`. **Zero overlap** with your ten commits since
-`ff83ddb` — none of the seven paths is touched by them, so there is nothing to merge.
+Eight files, `1,702 insertions(+), 457 deletions(-)`. **Zero overlap** with your ten commits since
+`ff83ddb` — none of the eight paths is touched by them, so there is nothing to merge.
 
-**Artifact:** `rn-prod-port-20261214T1630.patch` — 1,344,669 B, md5
-`a7d5bcd1ec444215daa509535d6646de`, 7 `diff --git` headers, binary-safe (the two webp images are
+**Artifact:** `rn-prod-port-20261214T1851.patch` — 1,347,686 B, md5
+`7a3c7f9777e145b81a94dc52839c8ec5`, 8 `diff --git` headers, binary-safe (the two webp images are
 embedded as base85). Generated with `git diff --cached --binary` against a clone of your `main` at
 `1f09ce7`. Full runbook — preflight, apply, build, restart, smoke, rollback:
 `docs/operations/PRODUCTION_RELEASE_CANDIDATE_2026-12-14.md` in `Rest-nest/restnest-main`. If you do not
@@ -108,7 +112,7 @@ cd "$APP_DIR" && git rev-parse HEAD > /root/rn-prod-release-base-sha.txt && cat 
 ```
 
 ```bash
-cd "$APP_DIR" && git apply --check /root/rn-prod-port-20261214T1630.patch
+cd "$APP_DIR" && git apply --check /root/rn-prod-port-20261214T1851.patch
 ```
 
 `git apply --check` must be silent (rc=0). Only then the real apply, the two builds, and the Passenger

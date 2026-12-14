@@ -23,7 +23,7 @@ Production is **not** built from `Rest-nest/restnest-main`. It runs from the pri
 | their `restnest-nextjs/src/lib/` | has `seo.ts`, `analytics.ts`; **no** `site-url.js`, `media-hosts.js`, `restnest-api.ts` | `ls` + `grep` |
 | admin SPA has `src/lib/restnest-admin.ts`, `automation-api.ts` | **absent** (both are Worker-era) | presence check, both ABSENT |
 | their Next app exposes any analytics API route | **no** — 42 routes listed, 0 matching `analytics` | `find restnest-nextjs/src/app/api -name route.ts \| wc -l` → 42, `grep -c analytics` → 0 |
-| overlap between their 10 commits and this patch | **zero** | `git diff --name-only ff83ddb..origin/main \| grep -E "src/App.tsx\|management\|FirstPartyAnalytics\|useFirstPartyAnalytics\|public/restnest-(pool\|lake)"` → no output |
+| overlap between their 10 commits and this patch | **zero** | `comm -12` of the sorted `git diff --name-only ff83ddb..origin/main` (69 files) against the sorted `git diff --cached --name-only` (8 files) → no output, re-run 18:55 CET on the 8-file patch |
 
 Consequence: shipping these two features to production means porting them onto the **Supabase**
 lineage, which is what this candidate does. The 219 D1/Worker commits are not part of it and are
@@ -125,23 +125,34 @@ This matters for the release in three concrete ways, and it is why the apply ste
 
 ## B. What the patch contains
 
-File: `/root/scratch/rn-prod-port-20261214T1630.patch` (1,344,669 B, 7 files, generated with
-`git diff --cached --binary` on branch `rn-prod-port`).
+File: `/root/scratch/rn-prod-port-20261214T1851.patch` (1,347,686 B, 8 files, generated with
+`git diff --cached --binary` on branch `rn-prod-port`). Regenerated at 18:51 CET from the
+2026-12-14 16:30 candidate because the `/management` page changed after that one was cut; the
+superseded file is `rn-prod-port-20261214T1630.patch` (1,344,669 B, 7 files, md5
+`a7d5bcd1ec444215daa509535d6646de`) and must not be applied — it is missing `globals.css`.
 Staged stat:
 
 ```text
  restnest-nextjs/public/restnest-lake-view-interior.webp        | Bin 0 -> 414990 bytes
  restnest-nextjs/public/restnest-pool-twilight.webp             | Bin 0 -> 546542 bytes
- restnest-nextjs/src/app/management/ManagementPageClient.tsx    | 1533 ++++++++++++++------
+ restnest-nextjs/src/app/globals.css                            |   68 +
+ restnest-nextjs/src/app/management/ManagementPageClient.tsx    | 1567 ++++++++++++++------
  restnest-nextjs/src/app/management/page.tsx                    |   13 +-
  src/App.tsx                                                    |    8 +-
  src/components/admin/FirstPartyAnalyticsPanel.tsx              |  198 +++
  src/hooks/useFirstPartyAnalytics.ts                            |  305 ++++
- 7 files changed, 1600 insertions(+), 457 deletions(-)
+ 8 files changed, 1702 insertions(+), 457 deletions(-)
 ```
 
-1. **`restnest-nextjs/src/app/management/{page.tsx,ManagementPageClient.tsx}`** — the rebuilt page,
-   copied from our `main` (`84774f6`). Its only three imports (`react`,
+1. **`restnest-nextjs/src/app/globals.css`** — the page's motion and typography, and the reason this
+   patch exists. Both lineages' copy was byte-identical before the change (`bd13f2b1d2db5cb6ab1cb1436f9065c5`,
+   7,955 B), so taking ours is not a merge: the diff is a single purely additive hunk
+   `@@ -161,6 +161,74 @@` that appends the `kenBurnsIn`/`kenBurnsOut` keyframes, `.ken-burns` /
+   `.ken-burns-reverse`, the `.management-heading .word` descender guard and a
+   `prefers-reduced-motion` block. Nothing in their stylesheet is modified or reordered. Without this
+   file the ported page renders correctly but statically, and its display headings clip descenders.
+2. **`restnest-nextjs/src/app/management/{page.tsx,ManagementPageClient.tsx}`** — the rebuilt page,
+   copied from our `main` (`84774f6` plus the 2026-12-14 owner-review revision). Its only three imports (`react`,
    `@/components/OptimizedImage`, `@/lib/analytics` with `trackContactSubmit`, `trackEmailClick`,
    `trackEvent`, `trackPageView`, `trackPhoneCall`) all exist in their tree and were verified there.
    Its two writes post to `/api/inquiries` (`type`, `name`, `email`, …) and `/api/sms` (`to`,
@@ -149,9 +160,9 @@ Staged stat:
    (`src/app/api/inquiries/route.ts:9`, `src/app/api/sms/route.ts:8`), so both are satisfied with no
    route change. `page.tsx` passes a **relative** `image`; their `toAbsoluteUrl`
    (`src/lib/seo.ts:21-25`) resolves it against `SITE_URL`, which that file pins to the live origin.
-2. **The two webp assets** — the page's hero and interior images are ours-only files; without them
+3. **The two webp assets** — the page's hero and interior images are ours-only files; without them
    the page renders broken on production.
-3. **`src/hooks/useFirstPartyAnalytics.ts`** (new) — the Supabase twin of the staging hook. Same
+4. **`src/hooks/useFirstPartyAnalytics.ts`** (new) — the Supabase twin of the staging hook. Same
    exported `AnalyticsOverview` shape, so the panel ports without markup changes. It reads
    `page_views` for the window and computes page views, unique visitors, sessions, top pages,
    traffic sources and a daily series in the browser, the same way their existing
@@ -161,11 +172,11 @@ Staged stat:
    any other error is surfaced as an error. Nothing is zero-filled to make a card look complete.
    `refresh` re-reads (there is no roll-up to rebuild) and `sync` returns the reason it cannot run
    (no sync route and no stored provider credential on this lineage).
-4. **`src/components/admin/FirstPartyAnalyticsPanel.tsx`** (new) — the staging panel with three
+5. **`src/components/admin/FirstPartyAnalyticsPanel.tsx`** (new) — the staging panel with three
    honest changes: the intro copy no longer describes staging, "Refresh aggregates" became
    "Reload", and the per-provider Sync buttons are gone because the endpoint does not exist here.
    Adds a Traffic sources card and an unavailable-sources read-out.
-5. **`src/App.tsx`** — one lazy import and a mount **below** the existing screen:
+6. **`src/App.tsx`** — one lazy import and a mount **below** the existing screen:
    `case 'analytics': return <div className="space-y-6"><AnalyticsManager /><FirstPartyAnalyticsPanel /></div>;`
    Their 995-line `AnalyticsManager.tsx` is not modified, so nothing they have today moves or breaks.
 
@@ -187,12 +198,13 @@ Staged stat:
 | check | result | evidence |
 |---|---|---|
 | `npm ci` both apps | rc=0 | `/root/scratch/rn-port-npmci.log` (`spa_rc=0`, `next_rc=0`) |
-| admin SPA typecheck `npx tsc -b` | rc=0, no diagnostics | `/root/scratch/rn-port-tsc-spa-1631.log`, mtime 16:28 |
-| Next app typecheck `npx tsc --noEmit -p tsconfig.json` | rc=0 | `/root/scratch/rn-port-tsc-next-1631.log`, mtime 16:28 |
-| admin SPA production build `npx vite build` | rc=0, "✓ built in 18.22s" | `/root/scratch/rn-port-vite-1629.log` |
-| panel is really reachable in the bundle | `dist/assets/FirstPartyAnalyticsPanel-Bay4z_5d.js` emitted | `ls dist/assets/` |
-| patch applies to their tip | `git apply --check` rc=0, `git apply` rc=0 on a clean detached worktree of `origin/main` | `/root/scratch/rn-verify-apply`, `git status` shows the same 7 paths |
-| apply script is idempotent | second run prints both "skipped" lines, rc=0 | `/root/scratch/rn-port-apply.py` rerun |
+| admin SPA typecheck `npx tsc -b` | rc=0, no diagnostics | `/root/scratch/rn-port-tsc-spa-1631.log`, mtime 16:28; re-run inside `npm run build` at 18:53 → rc=0 |
+| Next app typecheck `npx tsc --noEmit -p tsconfig.json` | rc=0 | `/root/scratch/rn-port-tsc-next-1631.log`, mtime 16:28; **re-run 18:52:xx on the 8-file tree → `next_tsc_rc=0`, zero `error TS` lines** |
+| admin SPA production build `npx vite build` | rc=0, "✓ built in 18.22s"; **re-run 18:53 on the 8-file tree → "✓ built in 14.38s", `spa_build_rc=0`** | `/root/scratch/rn-port-vite-1629.log`, `/root/scratch/rn-port-verify-1851.log` (mtime 18:53:03) |
+| panel is really reachable in the bundle | `dist/assets/FirstPartyAnalyticsPanel-Bay4z_5d.js` emitted — **11,523 B, same hash after the rebuild, so the `/management` change does not perturb the admin bundle** | `ls dist/assets/` at 18:53 |
+| `globals.css` is genuinely additive | one hunk `@@ -161,6 +161,74 @@`, 68 `+` lines, **0** `-` lines; the two lineages' pre-edit files hash identically at `bd13f2b1d2db5cb6ab1cb1436f9065c5` | `/root/scratch/rn-globals-additions.diff` |
+| patch applies to their tip | `git apply --check` rc=0, `git apply` rc=0 on a clean detached worktree of `origin/main` | `/root/scratch/rn-verify-apply-1851`, `git status` shows the same 8 paths |
+| apply script is idempotent | second run prints both "skipped" lines, rc=0 | `/root/scratch/rn-port-apply.py` rerun at 18:51 → `rc=0 both edits verified` |
 
 **Not verified, and cannot be from here:** the Next app's `next build` (it queries Supabase at
 build time for prerendered pages, and this box has no production Supabase access by policy), the
@@ -311,21 +323,22 @@ the patch file — not something you can paste tonight. If the channel you pick 
 (F.0 option c) then D's first two blocks disappear entirely: they review and merge the branch, and only
 the build/restart half still happens on the host.
 
-First get the patch onto the production box. The file exists at three places and all three are
-identical at md5 `a7d5bcd1ec444215daa509535d6646de`, 1,344,669 B: the VPS
-(`/root/scratch/rn-prod-port-20261214T1630.patch`), the Mac
-(`~/Documents/Qoder/2026-12-03/ca655187/rn-prod-port-20261214T1630.patch`) and this document's copy of
-it in the repo history. From the Mac's Terminal (zsh):
+First get the patch onto the production box. The file exists at two places and both are
+identical at md5 `7a3c7f9777e145b81a94dc52839c8ec5`, 1,347,686 B: the VPS
+(`/root/scratch/rn-prod-port-20261214T1851.patch`) and the Mac
+(`~/Documents/Qoder/2026-12-03/ca655187/rn-prod-port-20261214T1851.patch`). It is **not** committed to
+any repository — a 1.3 MB binary-embedded diff does not belong in history — so this document records
+its identity, not its bytes. From the Mac's Terminal (zsh):
 
 ```bash
-scp ~/Documents/Qoder/2026-12-03/ca655187/rn-prod-port-20261214T1630.patch root@157.180.15.83:/root/
+scp ~/Documents/Qoder/2026-12-03/ca655187/rn-prod-port-20261214T1851.patch root@157.180.15.83:/root/
 ```
 
 ```bash
-ssh root@157.180.15.83 'md5sum /root/rn-prod-port-20261214T1630.patch; grep -c "^diff --git" /root/rn-prod-port-20261214T1630.patch'
+ssh root@157.180.15.83 'md5sum /root/rn-prod-port-20261214T1851.patch; grep -c "^diff --git" /root/rn-prod-port-20261214T1851.patch'
 ```
 
-The second line must print `a7d5bcd1ec444215daa509535d6646de` and `7`. A different md5 means a partial
+The second line must print `7a3c7f9777e145b81a94dc52839c8ec5` and `8`. A different md5 means a partial
 transfer; `grep -c` printing `0` would mean an empty file, not an empty diff. Then, with `$APP_DIR`
 from C1:
 
@@ -334,11 +347,11 @@ cd "$APP_DIR" && git rev-parse HEAD > /root/rn-prod-release-base-sha.txt && cat 
 ```
 
 ```bash
-cd "$APP_DIR" && git apply --check /root/rn-prod-port-20261214T1630.patch
+cd "$APP_DIR" && git apply --check /root/rn-prod-port-20261214T1851.patch
 ```
 
 ```bash
-cd "$APP_DIR" && git apply /root/rn-prod-port-20261214T1630.patch && git status --porcelain
+cd "$APP_DIR" && git apply /root/rn-prod-port-20261214T1851.patch && git status --porcelain
 ```
 
 ```bash
@@ -391,7 +404,7 @@ deployment* rather than show 0.
 Code, reverse-apply the same patch (it is the only change):
 
 ```bash
-cd "$APP_DIR" && git apply -R /root/rn-prod-port-20261214T1630.patch && git status --porcelain
+cd "$APP_DIR" && git apply -R /root/rn-prod-port-20261214T1851.patch && git status --porcelain
 ```
 
 ```bash
