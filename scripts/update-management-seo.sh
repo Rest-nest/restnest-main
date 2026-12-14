@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Set the staging D1 seo_settings row for /management so the served <title>,
-# description and social tags match the page rebuilt on 2026-12-12 (34c7a6a).
+# description and social tags match the page as it stands after the 2026-12-14
+# owner-review rebuild (0f0368b); it was first written for the 2026-12-12 rebuild
+# (34c7a6a).
 #
 # Why this row at all: the public site resolves metadata through
 # getPageMetadata('/management') -> GET /api/seo-settings, and a row whose
@@ -13,6 +15,11 @@
 # (worker/src/index.ts:3469 -> listSeoSettings). The one write path is the admin
 # SPA's PATCH /admin/rows/seo_settings/<id>, which needs an admin session. This
 # script goes straight to D1 instead, so the change is reviewable in one file.
+#
+# Keep these defaults equal, word for word, to the fallback object in
+# restnest-nextjs/src/app/management/page.tsx: whichever of the two wins, the
+# served tags are then identical, and a drift between them is a real defect
+# rather than a cosmetic one.
 #
 # Usage:
 #   ssh -t restnest bash /root/restnest-main/scripts/update-management-seo.sh
@@ -32,9 +39,9 @@ BACKUP_DIR="${BACKUP_DIR:-/root/backups}"
 PREVIEW_URL="${PREVIEW_URL:-http://127.0.0.1:3001${PAGE_PATH}}"
 FAILED=0
 
-META_TITLE="${META_TITLE:-Vacation Rental Management | RestNest}"
-META_DESCRIPTION="${META_DESCRIPTION:-Full-service vacation rental management in Whistler and the Kelowna area. RestNest handles pricing, bookings, guest support and day-to-day property care, with monthly owner reporting.}"
-KEYWORDS="${KEYWORDS:-property management, vacation rental management, short term rental management, Whistler, Kelowna, British Columbia, owner services}"
+META_TITLE="${META_TITLE:-Vacation Rental Management in Whistler & Kelowna | RestNest}"
+META_DESCRIPTION="${META_DESCRIPTION:-RestNest is your short-term accommodation agent in Whistler and the Kelowna area: we market your home, coordinate bookings, support guests and handle property care.}"
+KEYWORDS="${KEYWORDS:-property management, vacation rental management, vacation rental services, short term rental management, Whistler, Kelowna, British Columbia, owner services}"
 OG_TITLE="${OG_TITLE:-Vacation Rental Management in Whistler & Kelowna}"
 OG_DESCRIPTION="${OG_DESCRIPTION:-Full-service management for condos, townhomes, cabins and family homes, with pricing, bookings, guest support, day-to-day property care and monthly owner reporting.}"
 OG_IMAGE_URL="${OG_IMAGE_URL:-/restnest-pool-twilight.webp}"

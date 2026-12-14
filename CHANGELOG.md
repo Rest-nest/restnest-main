@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-14 19:04–19:10 CET — `0f0368b` pushed, CI green, and the staging `/management` `<title>` reduced to one command
+
+`git push origin main` from `/root/restnest-main` → `a140439..0f0368b`, rc=0. CI run `49355096432` read at job level (`/root/scratch/rn-ci-poll-0f0368b-1905.log` mtime 19:03:25 CET, poll rc=0; `/root/scratch/rn-ci-0f0368b-jobs-1906.json` mtime 19:03:37 CET): **6 jobs / 53 steps / 0 non-success**, every step `success`, and the real work is visible in the durations rather than assumed — Next build check 52 s, legacy app build 22 s, wrangler bundle dry-run 17 s, secret guard 19 s + 21 s. `head_sha` on all six jobs is `0f0368b4ffa4e8d159403895eadea27b5e1f0525`, and `git rev-list --count origin/main..HEAD` → `0`.
+
+**Then I checked what staging actually serves, because code parity is not served parity.** `curl http://127.0.0.1:3001/management` → 101,106 B (`/root/scratch/rn-mgmt-served-1904.html`, mtime 19:08:13 CET): the body is the rebuilt page (h1 *"Local expertise for your vacation rental."*, 3 `ken-burns` class occurrences), but `<title>`, `description`, `keywords` and `og:title` are still the legacy row's — *"Luxury Property Management BC | RestNest Rentals"*. The D1 override documented under `#100` is live and unaddressed, and a reader who only looked at the diff would believe the new title was already shipped.
+
+**The fix is a data write, so it needs the operator's token** — but the strings no longer need retyping. `scripts/update-management-seo.sh`'s `META_TITLE` / `META_DESCRIPTION` / `KEYWORDS` defaults now equal the `page.tsx` fallback object verbatim, asserted by a comparison of the four `${VAR:-default}` lines against the four fallback fields (**4/4 match**, `OG_IMAGE_URL` included), with a comment stating the invariant so the next copy edit knows to touch both. The script does not write `canonical_url`, so D-014's relative path survives the run; `bash -n` rc=0. Operator-side, the whole operation is `ssh -t restnest bash /root/restnest-main/scripts/update-management-seo.sh` plus the prompted token, and the script asserts each field read-back and the served `<title>` afterwards.
+
 ## 2026-12-14 18:08–18:45 CET — /management rebuilt on the owner-review copy, on RestNest's own tokens, with two breathing images
 
 **Trigger:** the user sent `https://restnest-owner-review.shervz.chatgpt.site/` and asked for three things in one line — the copy on `/management`, the layout matched to "restnests original design system", and the page's images animated "with pan and zoom". The link is a revised draft of the same owner review that #99 was built from, so this is not a new page: it is the existing one corrected, restyled and given motion.
