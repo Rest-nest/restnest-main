@@ -2,7 +2,7 @@
 
 **Version:** 1.1.0  
 **Date:** 2026-11-27  
-**Updated:** 2026-12-13 — D-013 (the public site's origin is resolved in one place), D-014 (a stored canonical URL is a path, resolved against that origin). Detailed evidence-backed ADRs are maintained in [`docs/adr/`](docs/adr/).
+**Updated:** 2026-12-14 — D-013 (the public site's origin is resolved in one place), D-014 (a stored canonical URL is a path, resolved against that origin — and the 47 staging rows now hold paths). Detailed evidence-backed ADRs are maintained in [`docs/adr/`](docs/adr/).
 
 ## Confirmed decisions
 
