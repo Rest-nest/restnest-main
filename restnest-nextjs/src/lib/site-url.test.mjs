@@ -93,8 +93,10 @@ test('no reader keeps its own copy of the production origin', () => {
   // in sitemap.ts is why the fix had to touch two files rather than one. layout.tsx held eight
   // more -- og:url, two og images, canonical, both schema blocks' url, the logo and the
   // SearchAction template -- while already importing SITE_URL for `metadataBase`, so a staging
-  // build published a head whose metadataBase was one origin and the rest another.
-  for (const file of ['src/lib/seo.ts', 'src/app/sitemap.ts', 'src/app/layout.tsx']) {
+  // build published a head whose metadataBase was one origin and the rest another. `robots.ts`
+  // joined the list on 2026-12-14: it kept its own copy after `sitemap.ts` moved, so staging
+  // served a staging sitemap and a robots.txt pointing crawlers at the production one.
+  for (const file of ['src/lib/seo.ts', 'src/app/sitemap.ts', 'src/app/layout.tsx', 'src/app/robots.ts']) {
     const source = read(file)
     assert.ok(
       !source.includes('https://restnest.ca'),
@@ -117,6 +119,24 @@ test('no reader keeps its own copy of the production origin', () => {
     management,
     /image: '\/restnest-pool-twilight\.webp'/,
     '/management must fall back to a path relative to SITE_URL, not an absolute origin'
+  )
+})
+
+test('robots.ts derives its sitemap line from SITE_URL rather than quoting an origin', () => {
+  // The scan above proves the literal is absent; this proves the replacement is the real thing.
+  // Without it a rewrite to any other absolute string -- a hardcoded second origin, or a value
+  // read from a runtime env var that a prerendered route never sees -- would still pass.
+  // /robots.txt is prerendered (`○ /robots.txt` in the build route table), so the value is baked
+  // at build time and survives every later data fix.
+  const source = read('src/app/robots.ts')
+  assert.match(
+    source,
+    /sitemap: `\$\{SITE_URL\}\/sitemap\.xml`/,
+    'the sitemap entry must be built from SITE_URL'
+  )
+  assert.ok(
+    !/['"`]https?:\/\/[^'"`]*sitemap\.xml['"`]/.test(source),
+    'the sitemap URL must not be a quoted absolute literal'
   )
 })
 
