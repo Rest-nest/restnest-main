@@ -32,7 +32,10 @@ Seven files, `1,600 insertions(+), 457 deletions(-)`. **Zero overlap** with your
 `a7d5bcd1ec444215daa509535d6646de`, 7 `diff --git` headers, binary-safe (the two webp images are
 embedded as base85). Generated with `git diff --cached --binary` against a clone of your `main` at
 `1f09ce7`. Full runbook — preflight, apply, build, restart, smoke, rollback:
-`docs/operations/PRODUCTION_RELEASE_CANDIDATE_2026-12-14.md` in `Rest-nest/restnest-main`.
+`docs/operations/PRODUCTION_RELEASE_CANDIDATE_2026-12-14.md` in `Rest-nest/restnest-main`. If you do not
+have read access to that repository, ask and we will send both files directly — the patch is a single
+1.3 MB file, and this brief plus the patch is everything needed; nothing here depends on our staging
+environment.
 
 ## Three questions before anything is written (read-only)
 
