@@ -41,6 +41,22 @@ not required by it.
 | `assets/AnalyticsManager-DgsprIrf.js` (464,545 B, lazy chunk) | `page_views` **2**, `daily_page_stats` 0, `analytics_events` 0, `analytics_daily_aggregates` 0, `rpc` 0 → production's Analytics screen reads Supabase `page_views` and nothing else |
 | staging `/management` | 200, 100,284 B, headings "Vacation rental management, handled locally." → the rebuilt page exists only on staging |
 
+### Which machine is production (measured 16:44–16:46 CET)
+
+The apex is Cloudflare-proxied (`restnest.ca` → `104.21.66.193`, `172.67.163.233`), so it hides its
+origin. The grey-clouded subdomains in the same zone do not:
+
+| check | result |
+|---|---|
+| `dig +short A` for `admin`, `mail`, `webmail`.restnest.ca | all three → **`157.180.15.83`** — the Plesk box (`docs/security/MEDIA_COOKIELESS_ORIGIN_PLAN.md` §"the rest of the zone" already records these as "the Plesk box", unproxied) |
+| `curl -D- https://admin.restnest.ca/` | **200**, `server: nginx`, `x-powered-by: PleskLin`, `last-modified: Mon, 14 Dec 2026 07:49:02 GMT` |
+| my two ssh aliases | `restnest` → `77.216.136.111` (this VPS), `vps` → `62.171.137.90` (`vmi3098793`, no Plesk: `ls /var/www/vhosts` empty, `command -v plesk` → no). **Neither is `157.180.15.83`.** |
+
+Two things follow. The production admin SPA was **rebuilt at 07:49:02 GMT today**, ten minutes before
+their `1f09ce7` commit — that lineage is not a frozen snapshot, it is shipping. And I have **no route
+to the production box**, which is why C1 is written for you to run and paste back rather than being
+answered from here.
+
 ---
 
 ## B. What the patch contains
@@ -122,10 +138,13 @@ panel against real production data, and any rendering on the Plesk box. Those ar
 
 ## C. Preflight — read-only, run these first
 
-Two questions decide whether the release is safe. **C1 must run on the Plesk box** (or wherever the
-live app directory is) and **C2 in the Supabase SQL editor**. Paste results back before applying.
+Two questions decide whether the release is safe. **C1 must run on the Plesk box** — `157.180.15.83`,
+the origin behind `admin`/`mail`/`webmail.restnest.ca`, as measured above — and **C2 in the Supabase
+SQL editor**. Paste results back before applying. Every C1 block is **read-only**: nothing in section C
+writes state.
 
-C1 — identify the live app, its commit and how it restarts:
+C1 — identify the live app, its commit and how it restarts. Pasten at the box's root shell
+(`ssh root@157.180.15.83`), and expect `hostname` to answer the Plesk box, not `vmi…`:
 
 ```bash
 cd /var/www/vhosts
@@ -168,8 +187,26 @@ The last statement is also the rollback record for the row: keep its output befo
 
 ## D. Apply, build, restart, smoke
 
-Run only after C1 and C2 come back and you approve. Send the patch to the box first (from the VPS,
-which holds it at `/root/scratch/rn-prod-port-20261214T1630.patch`), then:
+Run only after C1 and C2 come back and you approve. **This section writes state** — every block below
+itself mutates the live box.
+
+First get the patch onto the production box. The file exists at three places and all three are
+identical at md5 `a7d5bcd1ec444215daa509535d6646de`, 1,344,669 B: the VPS
+(`/root/scratch/rn-prod-port-20261214T1630.patch`), the Mac
+(`~/Documents/Qoder/2026-12-03/ca655187/rn-prod-port-20261214T1630.patch`) and this document's copy of
+it in the repo history. From the Mac's Terminal (zsh):
+
+```bash
+scp ~/Documents/Qoder/2026-12-03/ca655187/rn-prod-port-20261214T1630.patch root@157.180.15.83:/root/
+```
+
+```bash
+ssh root@157.180.15.83 'md5sum /root/rn-prod-port-20261214T1630.patch; grep -c "^diff --git" /root/rn-prod-port-20261214T1630.patch'
+```
+
+The second line must print `a7d5bcd1ec444215daa509535d6646de` and `7`. A different md5 means a partial
+transfer; `grep -c` printing `0` would mean an empty file, not an empty diff. Then, with `$APP_DIR`
+from C1:
 
 ```bash
 cd "$APP_DIR" && git rev-parse HEAD > /root/rn-prod-release-base-sha.txt && cat /root/rn-prod-release-base-sha.txt

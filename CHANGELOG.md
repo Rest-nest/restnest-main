@@ -1,5 +1,33 @@
 # Changelog
 
+## 2026-12-14 16:38–16:47 CET — the candidate's CI is green, and the production box is named at last
+
+**CI for `7695fec`: 6 jobs / 53 steps / 0 non-success**, run `49324490821`, read from the API and
+summarised by `scripts/ci-jobs-summary.py` into `/root/scratch/rn-ci-7695fec-jobs.json` (20,536 B,
+mtime 16:43 CET); poll `/root/scratch/rn-ci-poll-7695fec-20261214T1638.log` settled green on try 3.
+The guard ran clean over the six docs before commit (`6 file(s), 0 finding(s), 0 warning(s)`) and the
+push moved `84774f6..7695fec`.
+
+**Which machine is production, since `restnest.ca` hides it behind Cloudflare.** The apex answers
+`104.21.66.193` / `172.67.163.233` (proxied, so useless), but the grey-clouded subdomains in the same
+zone do not: `admin`, `mail` and `webmail`.restnest.ca all resolve to **`157.180.15.83`**, and
+`curl -D- https://admin.restnest.ca/` returns **200 with `server: nginx`, `x-powered-by: PleskLin`**
+— the same machine `docs/security/MEDIA_COOKIELESS_ORIGIN_PLAN.md` labels "the Plesk box" for those
+unproxied names; the IP is mine from `dig`, not a value that document carried. My two reachable aliases are not it (`restnest` = 77.216.136.111, `vps` = 62.171.137.90 /
+`vmi3098793`, where `/var/www/vhosts` is empty and there is no `plesk` binary), so **preflight C1
+stays yours to run**; the doc now says so with the address instead of "wherever the live app
+directory is".
+
+**The one number in that response changes the risk read:** `last-modified: Mon, 14 Dec 2026 07:49:02
+GMT` on the production admin SPA — rebuilt **today**, ten minutes before their `1f09ce7` commit landed
+at 10:59 +0300. The other lineage is not a frozen snapshot someone left behind; it is shipping while
+this candidate waits. Verification of the port surface also got tighter: `git ls-tree -r --name-only
+1f09ce7` shows their tip carries `src/hooks/useAnalytics.ts` and `src/components/admin/AnalyticsManager.tsx`
+but **no** `useFirstPartyAnalytics.ts` and **no** `FirstPartyAnalyticsPanel.tsx`, and `grep -c "^diff
+--git"` on the patch returns **7** matching those exact paths (`md5 a7d5bcd1ec444215daa509535d6646de`,
+identical on the VPS, in the repo and on the Mac). **Production is still untouched** — `/management`
+measured 97,561 B and `/faq` still serves its own apex canonical, same as the 15:54 CET reading.
+
 ## 2026-12-14 15:54–16:34 CET — production runs a different lineage, so the analytics panel and the new `/management` page are ported onto it as a candidate patch built entirely in `/root/scratch`
 
 **The request was "ship analytics and the new management page to production, isolated, still wired to the Supabase database production already uses." Answering it required finding out what production actually is, and it is not this repository.** `https://restnest.ca` is served by Next.js under **Plesk + Phusion Passenger 6.2.0** (`x-powered-by: Next.js, Phusion Passenger(R) 6.2.0`, `PleskLin`), and its source is `RestNestHQ/restnest` `main` — tip `1f09ce7`, dated 2026-12-14 10:59 +0300, i.e. five hours before this was measured. `docs/GUEST_REWARDS_OPERATIONS.md:3` says it plainly: *"Coolify hosts staging only. Production runs on Plesk."* Our `main` diverged from theirs at `ff83ddb` (2026-12-02 17:09:21 +0300, "feat: manage live e-transfer requests from the dashboard"): **theirs +10 commits, ours +219 — 292 commits apart** — and their `staging` branch sits at `c9286e6` (2026-12-02), so it is not a newer cut either. `origin` and `production-origin` both point at `Rest-nest/restnest-main`; the `production-origin/main` ref is stale at `7ca431d`, which is what made the assumption look safe. **Nothing in `#101`'s release plan named a host or a mechanism** — ROADMAP Phase 12 is an 8-line stub — so deploying our `main` would have overwritten ten commits of live production work, not shipped a page.
