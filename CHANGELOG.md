@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-15 00:45–00:53 CET — the production tree stands on the VPS, built and internally smoked; #133 now waits only on the two owner artifacts
+
+**Lineage re-checked before building:** their `main` is still `1f09ce7` (`staging` still the dead `c9286e6` from 2026-12-02), divergence from `ff83ddb` still +10 — the tree below is built on the same base every earlier verification used.
+
+**`/root/restnest-prod` exists.** Fresh SSH clone of `RestNestHQ/restnest`, detached at `1f09ce7`, the 8-file patch applied (`--check` and apply both rc=0, same 8 paths), the two env drafts placed as `.env.production` (chmod 600) in both apps, `npm ci` rc=0 in both (`rn-prodtree-next-npmci-0045.log`, `rn-prodtree-admin-npmci-0047.log`), then the real builds: Next rc=0 with the production route table (`rn-prodtree-next-build-0048.log`) and admin `tsc -b && vite build` rc=0 in production mode with the panel chunk (`rn-prodtree-admin-build-0048.log`). `standalone/server.js` and `dist/index.html` exist where the unit and vhost expect them.
+
+**Node-side internal smoke (G3, first half) — PASS.** The standalone server was run by hand on `127.0.0.1:3002` and probed with `Host: restnest.ca`: `/` → **200 / 185,934 B** with `<title>Luxury Vacation Rentals in British Columbia | RestNest</title>`; `/management` → **200 / 100,767 B** with the rebuilt h1 *"Local expertise for your vacation rental."* (`rn-prodtree-smoke-home.html`, `rn-prodtree-smoke-mgmt.html`, mtimes 00:52). The server was then stopped and port 3002 confirmed free. One trap recorded: the pidfile held the shell wrapper's PID — Next 16 renames its process to `next-server (v1…)` (here 2373545), so a stray must be hunted with `ss -ltnp`, not `ps` on `server.js`.
+
+**Phase-3 pre-flight facts:** the staging unit pattern matches the drafts (`standalone` + `EnvironmentFile` + `/usr/bin/node server.js`), port 3002 was free, `/etc/ssl/prod` does not exist, node v24.23.0, 388 GB free; nginx enables `restnest` / `restnest-preview` / `restnest-tls` (a disabled typo duplicate `restrest-tls` sits in sites-available — noted, untouched). Also corrected by observation: **`gh` is not installed on the VPS** — GitHub operations here run over SSH git and unauthenticated curl, so the November note claiming gh was installed no longer describes the box.
+
+**The regenerable-secret set, now read from the code:** `REVALIDATE_SECRET` + `VITE_REVALIDATE_SECRET` (fresh matching pair — both sides are rebuilt locally), `GUEST_PORTAL_OTP_SECRET` (fresh; only invalidates outstanding codes at cutover), `HOSTAWAY_CHECKOUT_IDEMPOTENCY_SECRET` (fresh 64-hex; the only caveat is checkout sessions in flight across the flip). **Not regenerable:** `GUEST_REWARDS_SYNC_SECRET` and `GUEST_HOSTAWAY_SYNC_SECRET` — both sync routes compare an incoming header against the stored value, so the caller is external and these must come from the old env or the external caller must be updated.
+
+**Nothing was installed** — no systemd unit, no nginx vhosts — and nothing on production moved. `#133`'s remaining half (unit + vhosts + full G3 smoke) is executable the moment the two owner artifacts exist: the filled env files and the CF origin cert.
+
 ## 2026-12-14 23:11 CET — Plesk mail confirmed as staying
 
 The owner answered the last open phase-1 item with **"PLEX MAIL STAYS"**. The plan's G1 checklist and phase-1 gate now record it as confirmed: Plesk keeps running as the mail fallback (MX 10, indefinitely) and as the warm rollback origin for at least the 48 h flip window. Phase 1 now waits only on the secret half (sources named in the env drafts' comments) and the admin account's current email for D-019.
