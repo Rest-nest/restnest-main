@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-14 17:04–17:20 CET — production is serving development-mode React, and neither of us can log in to the box
+
+**I could not build their pushed tip into what `admin.restnest.ca` serves, and the reason is a defect.** Three clean trees on the staging VPS — `/root/scratch/rn-probe-154203b`, `rn-probe-d34fab5`, and the earlier `1f09ce7` — each `npm ci && vite build` rc=0 (`✓ built in 14.94s`, log `/root/scratch/rn-probe-154203b.log`, mtime 17:09 CET), **all three producing identical numbers**, none matching live:
+
+| chunk | live | build of their tip |
+|---|---|---|
+| `csvUtils-*.js` | 284,795 B — `csvUtils-Ch4blAaG.js` | **284,795 B, same filename hash** |
+| `AnalyticsManager-*.js` | 464,545 B | 408,129 B |
+| `index-*.js` main | 759,430 B | 513,242 B (+ 32,863 B second `index-*`) |
+| lazy modules | 43 names | **43, identical** (`/root/scratch/rn-build-1f09ce7-modules.txt`) |
+
+Same dependency graph, same bundler, same toolchain — the byte-identical `csvUtils` is the control that proves the comparison is valid — so the ~246 KB gap on the main chunk is a **mode** gap, and five strings say which mode. Counted in live `/tmp/prod-admin-main.js` (md5 `93f59b8894f84041317e7ef051987550`) against my `dist/assets/index-C1dzjkg4.js`: `Minified React error` **0 vs 1**, `validateDOMNesting` **1 vs 0**, `React.createElement: type is invalid` **1 vs 0**, `Download the React DevTools` **1 vs 0**, `Warning:` **5 vs 0**. `Minified React error` is the only error text production React carries; the other four exist solely in `react-dom` development. **The admin panel the client logs into is shipping development React** — extra payload, unminified errors, live console warnings on a customer-facing screen. Their build script is `tsc -b && vite build`, which does not do that, so the Plesk Node.js application sets `NODE_ENV=development` or builds `--mode development`; C1b in the release candidate now measures it on the box instead of inferring it. Recorded as `#117`.
+
+**An instrument bug I have to name, because it produced a wrong answer first.** My initial chunk census used `[A-Za-z0-9_]+-[A-Za-z0-9_-]{8}\.js`, which truncates hyphenated names — it "found" a production-only set (`check`, `circle`, `down`, `left`, `sign`) whose URLs 404'd with 146-byte nginx error pages, i.e. the probe was fetching names it had chopped in half. Re-run with `[A-Za-z0-9_-]+` the two sets are identical 43/43. The imaginary delta was mine, not production's.
+
+**And the release is now blocked on a channel, not on work.** `restnest.ca` is Cloudflare-proxied, so the origin came from the grey-clouded subdomains: `admin`/`mail`/`webmail` → **`157.180.15.83`**, `curl -D-` → 200 with `server: nginx`, `x-powered-by: PleskLin`, `last-modified: Mon, 14 Dec 2026 07:49:02 GMT`. My aliases are not it (`restnest` = 77.216.136.111, `vps` = 62.171.137.90 / `vmi3098793` where `/var/www/vhosts` does not exist and there is no `plesk` binary), and when the C1 block was pasted it printed `host=vmi3794435` — the staging VPS — which is the assertion working as designed rather than a wrong conclusion. Then: *"ssh failed, i don't have access to that box."* So **neither side can run section C**, and the preflight became a question sheet addressed to whoever administers the Plesk host, with a new F.0 decision in the release candidate: forward it, obtain access, or deliver the patch as a branch/PR on `RestNestHQ/restnest` — the third needs your explicit word, and nothing of mine goes to that repo or that host without it (D-016). One route I did not take: a TCP connect-probe of the box's ssh/https ports was refused by this session's safety policy as production reconnaissance, and I did not retry or vary it. **Production remains untouched** — `/management` still 97,561 B with their old page, `/faq` still its own apex canonical, no patch applied, no push, no restart.
+
 ## 2026-12-14 16:38–16:47 CET — the candidate's CI is green, and the production box is named at last
 
 **CI for `7695fec`: 6 jobs / 53 steps / 0 non-success**, run `49324490821`, read from the API and

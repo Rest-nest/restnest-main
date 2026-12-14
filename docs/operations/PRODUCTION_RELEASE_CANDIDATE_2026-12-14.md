@@ -2,6 +2,7 @@
 
 **Prepared:** 2026-12-14 16:30 CET, on the staging VPS (`restnest`, box clock Europe/Berlin)
 **Status:** CANDIDATE — not applied, not pushed, not deployed anywhere. Production was not written to.
+**Blocked on access, not on work (17:15 CET):** neither this session nor the repository owner has a shell on `157.180.15.83`, so section C is a question sheet to forward and section D needs the holder of that box. See **F.0**.
 **Approval needed before any of section D or E runs:** production deploy (AGENTS.md §3/§4, ADR-005) and one production `seo_settings` row write.
 
 ---
@@ -53,9 +54,70 @@ origin. The grey-clouded subdomains in the same zone do not:
 | my two ssh aliases | `restnest` → `77.216.136.111` (this VPS), `vps` → `62.171.137.90` (`vmi3098793`, no Plesk: `ls /var/www/vhosts` empty, `command -v plesk` → no). **Neither is `157.180.15.83`.** |
 
 Two things follow. The production admin SPA was **rebuilt at 07:49:02 GMT today**, ten minutes before
-their `1f09ce7` commit — that lineage is not a frozen snapshot, it is shipping. And I have **no route
-to the production box**, which is why C1 is written for you to run and paste back rather than being
-answered from here.
+their `1f09ce7` commit — that lineage is not a frozen snapshot, it is shipping. And the box is
+unreachable from both ends, which is the next subsection.
+
+### Nobody in this thread can open a shell on `157.180.15.83` (17:15 CET)
+
+Confirmed twice, from both ends: my two aliases reach different machines (IPs above), and you tried to
+log in and got *"ssh failed, i don't have access to that box"*. `RestNestHQ/restnest` is a private repo
+I can read but not administer, and the Plesk panel belongs to whoever provisioned that VPS.
+
+So section C is not a to-do for you. **It is the question sheet to forward** to whoever holds the box —
+the client's sysadmin, or whoever pushed `1f09ce7` at 10:59 +0300 today. Every C block is read-only and
+prints names and counts, never values, so it is safe to hand over as-is. Section D and E stay unrun
+until that person answers and you approve in writing.
+
+That changes what this release is waiting on. The blocker is no longer a technical unknown I can close
+from the staging VPS; it is a **channel**. See F.
+
+### The live admin bundle is a development-mode build (measured 17:04–17:14 CET)
+
+I built their tree three times on the VPS — `1f09ce7`, `154203b`, `d34fab5` — and compared the output
+with what `https://admin.restnest.ca` serves today. **All three commits produce the same numbers**, and
+none of them reproduces the live artifact:
+
+| chunk | live production | `npm ci && vite build` of their tip | delta |
+|---|---|---|---|
+| `csvUtils-*.js` | 284,795 B — `csvUtils-Ch4blAaG.js`, fetched HTTP 200 | 284,795 B — **same name, same size** | 0 |
+| `AnalyticsManager-*.js` | 464,545 B | 408,129 B | +56,416 live |
+| `index-*.js` (main) | 759,430 B | 513,242 + 32,863 B | +246,188 live |
+| lazy module set | 43 names | 43 names, **identical after normalising the hyphenated ones** | none |
+
+The module set matching 43/43 and `csvUtils` being byte-for-byte the same file — **the same content hash
+in the filename**, `Ch4blAaG` on both sides — rules out the two boring explanations: it is the same app,
+with the same dependency graph and the same bundler, at the same version of that graph. The size gap is a
+**mode** gap. Five strings settle it, recounted 17:15 CET against `/tmp/prod-admin-main.js` (live,
+md5 `93f59b8894f84041317e7ef051987550`) and `/root/scratch/rn-probe-154203b/dist/assets/index-C1dzjkg4.js`
+(mtime 17:09, 513,242 B):
+
+| marker | in live `index-DQyh8aYd.js` | in my build `index-C1dzjkg4.js` |
+|---|---|---|
+| `Minified React error` | **0** | 1 |
+| `validateDOMNesting` | **1** | 0 |
+| `React.createElement: type is invalid` | **1** | 0 |
+| `Download the React DevTools` | **1** | 0 |
+| `Warning:` | **5** | 0 |
+
+`Minified React error` is the production React build's only error text; the other three exist solely in
+`react-dom` development. **The admin panel the client logs into is shipping development React** —
+~246 KB of extra main-chunk payload, no error minification, and live `Warning:` strings (5 of them) in
+the customer's console. Their `package.json` build script is `tsc -b && vite build`, which does not do
+this, so the box is building with `NODE_ENV=development` in the Plesk Node.js application settings or an
+explicit `--mode development`.
+
+This matters for the release in three concrete ways, and it is why the apply step is not a bare
+`npm run build`:
+
+1. **A rebuild in production mode is a behaviour change, not a no-op.** It shrinks the bundle and
+   removes dev warnings. That is almost certainly desirable, but it is a different artifact from the one
+   that passed their own testing, so it belongs to you as a decision, not to a patch as a side effect.
+2. **Whatever is on that box may not be in the repo.** Same module names, bigger chunks — if the extra
+   size is unpushed work rather than mode, applying a patch to `1f09ce7` and rebuilding would drop it.
+   C1 now has to answer that before anything is written.
+3. **`csvUtils` matching byte-for-byte is the proof that the toolchain is comparable**, so a hash
+   mismatch on `AnalyticsManager` is a real finding and not a version artifact. That is the test to
+   repeat after any rebuild.
 
 ---
 
@@ -138,24 +200,53 @@ panel against real production data, and any rendering on the Plesk box. Those ar
 
 ## C. Preflight — read-only, run these first
 
-Two questions decide whether the release is safe. **C1 must run on the Plesk box** — `157.180.15.83`,
-the origin behind `admin`/`mail`/`webmail.restnest.ca`, as measured above — and **C2 in the Supabase
-SQL editor**. Paste results back before applying. Every C1 block is **read-only**: nothing in section C
-writes state.
+Two questions decide whether the release is safe, and the build-mode finding above added a third.
+**C1 must run on the Plesk box** — `157.180.15.83`, the origin behind
+`admin`/`mail`/`webmail.restnest.ca`, as measured above — and **C2 in the Supabase SQL editor**. Neither
+is reachable from this session or from your account, so treat section C as the thing you forward: it is
+self-contained, every block is **read-only**, and none of them prints a secret or a value from an env
+file — only names, counts, hashes and paths. Results come back before anything in D runs.
 
-C1 — identify the live app, its commit and how it restarts. Pasten at the box's root shell
-(`ssh root@157.180.15.83`), and expect `hostname` to answer the Plesk box, not `vmi…`:
+C1 has to answer, in this order:
+
+1. Where is the live app directory, and is it a git checkout of `RestNestHQ/restnest`?
+2. **Is that checkout dirty, and does its `HEAD` differ from `1f09ce7`?** The live bundle is 246 KB
+   bigger than a build of their pushed tip with an identical module set, so either the mode explains it
+   (measured true) or the box holds unpushed source. A patch applied over unpushed work would ship a
+   build that silently drops it, and that is the one failure mode this preflight exists to catch.
+3. What environment does the Plesk Node.js application set — specifically `NODE_ENV` — because that is
+   what decided the dev-React result above.
+
+Paste these at a root shell **on that box** — whoever holds its credentials runs them (see "Nobody in
+this thread can open a shell" above). Expect `host=` to name the Plesk box; if it names `vmi3794435`
+you are on the staging VPS and nothing below means anything:
 
 ```bash
-cd /var/www/vhosts
+echo "host=$(hostname) ips=$(hostname -I)"; ls /var/www/vhosts
 ```
 
 ```bash
 find / -maxdepth 6 -type d -name restnest-nextjs -not -path "*/node_modules/*" 2>/dev/null
 ```
 
-Then, with that directory (`$APP_DIR` below means the path C1 printed, and every later block starts
-by setting it to that literal value):
+```bash
+find / -maxdepth 6 -name "index-*.js" -path "*assets*" 2>/dev/null | head
+```
+
+```bash
+ls -d /var/www/vhosts/*/httpdocs 2>/dev/null; ls /var/www/vhosts 2>/dev/null
+```
+
+Then set `$APP_DIR` **from the answer above** rather than typing it — this resolves the repo root from the
+`restnest-nextjs` directory and prints what it chose, so a wrong guess is visible instead of silent:
+
+```bash
+APP_DIR="$(find / -maxdepth 6 -type d -name restnest-nextjs -not -path "*/node_modules/*" 2>/dev/null | head -1)"; APP_DIR="${APP_DIR%/restnest-nextjs}"; echo "APP_DIR=$APP_DIR"; test -d "$APP_DIR/.git" && echo "IS_GIT=yes" || echo "IS_GIT=no"
+```
+
+If `APP_DIR=` prints empty, the app is not under a directory named `restnest-nextjs` — that is where the
+`find` for `index-*.js` above becomes the answer. Paste the remaining blocks **in the same shell**, which
+is the only reason `$APP_DIR` still resolves; a new terminal loses it.
 
 ```bash
 cd "$APP_DIR" && git rev-parse HEAD && git log -1 --format="%h %ad %s" --date=iso && git status --porcelain | head
@@ -164,6 +255,28 @@ cd "$APP_DIR" && git rev-parse HEAD && git log -1 --format="%h %ad %s" --date=is
 ```bash
 cd "$APP_DIR" && grep -oE "\"(build|start|deploy)\"[^,]*" package.json; ls tmp/restart.txt 2>/dev/null; ps -eo pid,etime,cmd | grep -i passenger | head -3
 ```
+
+C1b — settle the dev-build question on the box itself, and prove whether its source is the pushed tip.
+These print counts and variable **names** only, never values:
+
+```bash
+cd "$APP_DIR" && ls -l dist/assets/index-*.js 2>/dev/null; grep -c "validateDOMNesting" dist/assets/index-*.js 2>/dev/null; grep -c "Minified React error" dist/assets/index-*.js 2>/dev/null
+```
+
+```bash
+cd "$APP_DIR" && git log -1 --format="%H %ad" --date=iso; git status --porcelain | wc -l; git diff --stat HEAD | tail -3
+```
+
+```bash
+for f in "$APP_DIR/.env" "$APP_DIR/restnest-nextjs/.env"; do printf "%s -> " "$f"; cut -d= -f1 "$f" 2>/dev/null | tr "\n" " "; echo; done
+```
+
+Read them like this: `validateDOMNesting` **1** with `Minified React error` **0** confirms the box built
+in development mode and my measurement matches its artifact. `validateDOMNesting` **0** means the served
+`dist` is older than this checkout or lives elsewhere — then the `find` for `index-*.js` above is the
+answer. In the second block, `git status --porcelain | wc -l` **greater than 0** means unpushed local
+work, and the patch must be applied over it, not by checking out `1f09ce7` cleanly. The third block
+lists variable names so nobody has to paste a credential into this thread to tell me what is set.
 
 C2 — Supabase, read-only. Confirms which analytics tables exist (that is what decides whether the
 panel's extra cards render or report unavailable), the data volume, and the current `/management`
@@ -189,6 +302,12 @@ The last statement is also the rollback record for the row: keep its output befo
 
 Run only after C1 and C2 come back and you approve. **This section writes state** — every block below
 itself mutates the live box.
+
+**And run it from a shell you actually have.** As of 17:15 CET neither this session nor your account can
+log in to `157.180.15.83`, so D is the instructions for whoever holds that box, delivered together with
+the patch file — not something you can paste tonight. If the channel you pick turns out to be GitHub
+(F.0 option c) then D's first two blocks disappear entirely: they review and merge the branch, and only
+the build/restart half still happens on the host.
 
 First get the patch onto the production box. The file exists at three places and all three are
 identical at md5 `a7d5bcd1ec444215daa509535d6646de`, 1,344,669 B: the VPS
@@ -284,6 +403,14 @@ staging values, and is guarded on both `id` and the value the UPDATE wrote.
 
 ## F. Decisions this release needs from you
 
+0. **The channel.** Neither of us can open a shell on `157.180.15.83` (measured 17:15 CET, section A),
+   so the apply in D has to be executed by whoever administers the Plesk box. Pick one:
+   (a) send them this document — sections C, D and E are complete and read-only until D's first write;
+   (b) get me read-only or write access to the box, which is their call, not mine;
+   (c) push the patch as a branch or PR on `RestNestHQ/restnest` so they can review and merge it in
+   GitHub instead of on the host. (c) needs your explicit go-ahead — nothing of mine reaches that repo
+   or that host without it (D-016).
+   Until one of these exists, this candidate stays where it is: built, verified, unapplied.
 1. Written approval to deploy to `restnest.ca` (code rebuild + Passenger restart) and, if you want
    the SEO copy to match the new page, one `seo_settings` UPDATE on production. Staging's row reads
    `meta_title = 'Luxury Property Management BC | RestNest Rentals'`,
