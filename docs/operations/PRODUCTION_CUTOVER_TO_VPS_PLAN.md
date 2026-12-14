@@ -1,6 +1,6 @@
 # Production cutover to VPS — plan
 
-**Status:** Draft v1 for owner review — the four locked decisions below are already confirmed (recorded as D-018 / D-019 / D-020); every later phase is gated.
+**Status:** **Approved by the owner (G0) on 2026-12-14 — phases 1–5 are authorized.** The four locked decisions below are confirmed (recorded as D-018 / D-019 / D-020); the DNS flip (phase 6) and the admin-email write (D-019) additionally need their own GO.
 **Written:** 2026-12-14 (evening CET); the landing commit is recorded in `CHANGELOG.md`.
 
 ---

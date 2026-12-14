@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-14 22:02 CET — G0: the owner approved the cutover plan, and the phase-2 rehearsal tree stands with both typechecks green
+
+**G0 given.** The plan flips from draft to **Approved** — phases 1–5 are authorized; the DNS flip (phase 6) and the admin-email write (D-019) keep their own gates.
+
+**Phase 2, env-free half, all green.** Rehearsal tree at `/root/scratch/rn-prod-build`: a fresh fetch leaves their `main` at `1f09ce7` (unchanged), a detached worktree of `origin/main` carries the 8-file patch applied with rc=0 and exactly the expected 8 paths, `npm ci` rc=0 in both apps (`rn-prod-admin-npmci.log` / `rn-prod-next-npmci.log`, mtime 22:01), and `npx tsc` rc=0 in both (`rn-prod-next-tsc.log` / `rn-prod-admin-tsc.log`, mtime 22:02, 0 B each — a clean typecheck prints nothing). The real `next build` and `vite build` deliberately wait for the prod env files, because those bake `NEXT_PUBLIC_*` / `VITE_*` values in.
+
+**Blocked, by design, on the owner's three phase-1 items:** the two env files (`/root/restnest-prod/.env.production` and `admin.env`, created by the owner via `read`-style entry so values never pass through chat), the main admin account's current email, and the Plesk-mail confirmation. **No production system was touched.**
+
 ## 2026-12-14 20:21 CET — the production cutover to the VPS is planned; the four owner answers are recorded as decisions
 
 **Trigger:** the owner asked (voice, transcribed) to move the entire production `restnest.ca` off the current host onto the RestNest VPS so the live site gains the analytics panel, the new `/management` page and the blog automation — preserving everything changed lately on the live side (properties, owners, clients, guests, data) — and to change the main admin account's email to `info@restnest.ca`. Four scoping answers locked the shape of it: **the Plesk box only is being left behind — Supabase stays as the production database with zero data migration**; `info@restnest.ca` applies to the **admin login account only**; the owner will hand over a **scoped Cloudflare token** and the DNS flip runs after an explicit GO; blog automation gets a **new isolated production D1**, separate from staging.
