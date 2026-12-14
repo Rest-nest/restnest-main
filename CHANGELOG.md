@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 23:11 CET — Plesk mail confirmed as staying
+
+The owner answered the last open phase-1 item with **"PLEX MAIL STAYS"**. The plan's G1 checklist and phase-1 gate now record it as confirmed: Plesk keeps running as the mail fallback (MX 10, indefinitely) and as the warm rollback origin for at least the 48 h flip window. Phase 1 now waits only on the secret half (sources named in the env drafts' comments) and the admin account's current email for D-019.
+
 ## 2026-12-14 22:28–22:31 CET — the production env's public half is recovered from the live bundles, and both production builds turn green on it
 
 **What "find it" could and could not do.** The Plesk box's env is unreachable (no shell), and the repositories hold only `.env.example` — so the public half was mined from the live site's own bundles in three scripted passes (`/root/scratch/rn-env-recover-2222/`): `NEXT_PUBLIC_SUPABASE_URL=https://supabase.restnest.ca`, the anon key (a legacy JWT, role `anon`, **identical** in the public and admin bundles), checkout mode `hostaway` (the live `/api/checkout/config` answers `{"staging":false,"hostaway":true}`), the storage bucket name `stoarge` (the example default `property-images` is likely stale), and the deployer identity (Waseem). The secret half — service_role, Hostaway, Stripe, Mailgun/Resend — is present on no public surface by design and cannot be mined; it must come from the box's env or the vendor dashboards.

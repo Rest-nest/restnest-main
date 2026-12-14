@@ -1,6 +1,6 @@
 # Production cutover to VPS — plan
 
-**Status:** **Approved by the owner (G0) on 2026-12-14 — phases 1–5 are authorized.** The four locked decisions below are confirmed (recorded as D-018 / D-019 / D-020); the DNS flip (phase 6) and the admin-email write (D-019) additionally need their own GO. **Progress 22:31 CET:** the env public half is recovered from the live bundles (Supabase URL + anon key, checkout mode, bucket) and the G2 rehearsal builds are green on it — Next 214/214 rc=0, admin production-mode rc=0, no build step consumes a secret; G1 remains blocked on the secret half, whose sources are named in the env drafts' comments.
+**Status:** **Approved by the owner (G0) on 2026-12-14 — phases 1–5 are authorized.** The four locked decisions below are confirmed (recorded as D-018 / D-019 / D-020); the DNS flip (phase 6) and the admin-email write (D-019) additionally need their own GO. **Progress 22:31 CET:** the env public half is recovered from the live bundles (Supabase URL + anon key, checkout mode, bucket) and the G2 rehearsal builds are green on it — Next 214/214 rc=0, admin production-mode rc=0, no build step consumes a secret; G1 remains blocked on the secret half, whose sources are named in the env drafts' comments. **Plesk mail confirmed as staying by the owner 2026-12-14 ("PLEX MAIL STAYS").**
 **Written:** 2026-12-14 (evening CET); the landing commit is recorded in `CHANGELOG.md`.
 
 ---
@@ -90,7 +90,7 @@ Every phase ends at a gate. **No phase after G0 starts without the owner's expli
 ### Phase 0 — Decisions locked (done) · Gate G0: owner approves this plan
 All four scoping answers are recorded (D-018…D-020). Approving this document is the approval for phases 1–5; the DNS flip (phase 6) and the data write (D-019) additionally need their own GO.
 
-### Phase 1 — Credentials channel · Gate G1: env files exist with every key name; admin account and Plesk-mail confirmed
+### Phase 1 — Credentials channel · Gate G1: env files exist with every key name; admin account confirmed; Plesk-mail **confirmed by the owner 2026-12-14**
 The owner creates the environment files **themselves** on the VPS — values never pass through chat, logs or this agent:
 
 ```
@@ -107,7 +107,7 @@ Paste the production values from the Plesk box's own env (or the Supabase/Hostaw
 
 My verification reads **key names only** (`grep -c '^NAME='` prints a count, never a value) and never cats the files.
 
-The owner also confirms at G1: (a) which account is "the main admin account" for D-019 — its current email, so the change targets the right row; (b) that the Plesk box keeps running as mail fallback and rollback origin for at least the 48 h window (and indefinitely for mail).
+The owner also confirms at G1: (a) which account is "the main admin account" for D-019 — its current email, so the change targets the right row. (b) Plesk-mail is **confirmed by the owner 2026-12-14** ("PLEX MAIL STAYS"): the box keeps running as mail fallback (MX 10, indefinitely) and as rollback origin for at least the 48 h window.
 
 ### Phase 2 — Build rehearsal in scratch · Gate G2: build rc=0, production-mode React, sane route table
 In `/root/scratch/rn-prod-build` (never touching `/root/restnest-prod`): a clean detached checkout of their `1f09ce7`, `git apply rn-prod-port-20261214T1851.patch`, `npm ci`, then `next build` with the owner's `.env.production` referenced in place (the build consumes it; nothing prints it). Checks: build exit code, the route table (all current routes present, `/management` static), and the `#117` counter-test — the emitted main chunk carries `Minified React error` markers and **zero** `validateDOMNesting`/`Warning:` strings, i.e. production-mode React. Also `vite build` for the admin SPA with the admin env. This phase proves the tree builds before anything is installed.
@@ -136,7 +136,7 @@ Owner hands over the **scoped Cloudflare token** (Zone → DNS edit on `restnest
 1. **Env files** (phase 1): the two files above, created on the VPS with the values from the box's own env — the agent never receives the values.
 2. **Scoped CF token** (phase 6): Zone.DNS-edit on `restnest.ca` only, handed over at GO time.
 3. **Admin account identity** (G1): the current email of the account to rebrand to `info@restnest.ca`, and who executes it (dashboard vs authorized SQL).
-4. **Plesk-mail confirmation** (G1): the box stays up for mail (MX 10) and as rollback origin.
+4. **Plesk-mail confirmation** (G1): **confirmed by the owner 2026-12-14** ("PLEX MAIL STAYS") — the box stays up for mail (MX 10) and as rollback origin.
 5. **Origin certificate** (phase 3): generate the CF origin cert (or approve `*.restnest.ca`) — a CF-dashboard action.
 6. **Proxy-mode choice** (G6 prep): apex is already orange; the plan makes `www` and `admin` orange too (recommended — the origin cert only works through the proxy). Grey would require a public CA cert on the VPS instead.
 
