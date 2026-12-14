@@ -11,7 +11,7 @@
 - [x] Canonical commit/push audit recorded in `COMMIT_LOG.md`.
 - [x] Staging domain: **`https://staging.restnest.ca:8443`** (public Next.js preview) with the admin SPA and Worker on `https://staging.restnest.ca` — corrected 2026-12-14; the earlier value `https://restnestnew.clubemkt.digital` is another client's site on the shared ClubMKT box, and D-004 no longer names it.
 - [x] Production domain: `https://restnest.ca`.
-- [x] Automatic deployment to staging.
+- [x] Deployment to staging is authorized without approval (D-004). **Corrected 2026-12-14:** this line read "Automatic deployment to staging", which was never true — `ci.yml` runs 6 check jobs with **0 deploy steps**, so staging changes only when `scripts/deploy-preview.sh` / `scripts/deploy-worker.sh` / `scripts/deploy-admin.sh` is run on the `restnest` VPS. The authorization stands; the automation does not exist.
 - [x] Production and DNS/cutover require explicit approval.
 - [x] Database architecture must be investigated and documented before selection.
 - [x] Analytics integrations: GA4, Google Search Console, Meta Pixel and first-party tracking.

@@ -14,7 +14,7 @@
 1. Confirm target branch and commit.
 2. Confirm CI checks.
 3. Confirm staging environment configuration.
-4. Deploy staging automatically.
+4. Deploy staging — authorized without approval, but **not automatic** (D-004, corrected 2026-12-14): run `scripts/deploy-preview.sh`, `scripts/deploy-worker.sh` or `scripts/deploy-admin.sh` on the `restnest` VPS, since CI contains no deploy step.
 5. Run smoke tests.
 6. Inspect logs and integration health.
 7. Record deployment artifact/commit.

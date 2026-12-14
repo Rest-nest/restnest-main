@@ -142,7 +142,7 @@
 
 ## Phase 11 — Staging soak and user acceptance
 
-- Deploy automatically to staging.
+- Deploy to staging — a manual script run on the `restnest` VPS today (`scripts/deploy-preview.sh` / `deploy-worker.sh` / `deploy-admin.sh`); adding a CI deploy step is still open (D-004 amended 2026-12-14, `ci.yml` has 0 deploy steps).
 - Run smoke tests.
 - Verify critical workflows.
 - Conduct manual acceptance.
