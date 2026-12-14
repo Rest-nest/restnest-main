@@ -14,16 +14,16 @@ Production is **not** built from `Rest-nest/restnest-main`. It runs from the pri
 
 | fact | value | how it was measured |
 |---|---|---|
-| their `main` tip | `1f09ce7` 2026-12-14 10:59 +0300 "feat: extend guest invitations to confirmed stays" | `git log -1 origin/main` after `git clone` |
-| their `staging` tip | `c9286e6` 2026-12-02 14:57 +0300 | `git ls-remote --heads` |
+| their `main` tip | `1f09ce7` 2026-12-14 10:59 +0300 "feat: extend guest invitations to confirmed stays" — **re-confirmed live at 19:35 CET, unchanged**: `git ls-remote --heads origin` → same sha, `git fetch --all --prune` rc=0, `git rev-list --count 1f09ce7..origin/main` → **0** | `git log -1 origin/main` after `git clone`, then re-read after a live fetch (`/root/scratch/rn-hq-lsremote-1935.log` mtime 19:35:15, `/root/scratch/rn-hq-fetch-1935.log` mtime 19:35:36) |
+| their `staging` tip | `c9286e6` 2026-12-02 14:57 +0300 — 12 days behind `main` and carrying no newer work, so `main` is the only live lineage and the only valid delivery target | `git ls-remote --heads`, tip date from `git log -1 --format="%h %cI %an" c9286e6` |
 | common ancestor with our `main` | `ff83ddb` 2026-12-02 17:09 +0300 "feat: manage live e-transfer requests from the dashboard" | `git merge-base origin/main ours/main` |
-| their commits since the ancestor | 10 | `git rev-list --count ff83ddb..origin/main` |
+| their commits since the ancestor | 10 — re-counted 19:36 CET after the live fetch, still **10** | `git rev-list --count ff83ddb..origin/main` |
 | our commits since the ancestor | 219 | `git rev-list --count ff83ddb..ours/main` |
 | their tree contains `worker/` | **no** | `ls worker/src` → No such file or directory |
 | their `restnest-nextjs/src/lib/` | has `seo.ts`, `analytics.ts`; **no** `site-url.js`, `media-hosts.js`, `restnest-api.ts` | `ls` + `grep` |
 | admin SPA has `src/lib/restnest-admin.ts`, `automation-api.ts` | **absent** (both are Worker-era) | presence check, both ABSENT |
 | their Next app exposes any analytics API route | **no** — 42 routes listed, 0 matching `analytics` | `find restnest-nextjs/src/app/api -name route.ts \| wc -l` → 42, `grep -c analytics` → 0 |
-| overlap between their 10 commits and this patch | **zero** | `comm -12` of the sorted `git diff --name-only ff83ddb..origin/main` (69 files) against the sorted `git diff --cached --name-only` (8 files) → no output, re-run 18:55 CET on the 8-file patch |
+| overlap between their 10 commits and this patch | **zero** | `comm -12` of the sorted `git diff --name-only ff83ddb..origin/main` (69 files) against the sorted `git diff --cached --name-only` (8 files) → no output. Re-run 18:55 CET on the 8-file patch, and again **19:36 CET after the live fetch** — `/root/scratch/rn-their-files-1936.txt` (69 lines) against `/root/scratch/rn-ours-files-1936.txt` (8 lines), `comm -12` → **0 lines** |
 
 Consequence: shipping these two features to production means porting them onto the **Supabase**
 lineage, which is what this candidate does. The 219 D1/Worker commits are not part of it and are
@@ -203,7 +203,7 @@ Staged stat:
 | admin SPA production build `npx vite build` | rc=0, "✓ built in 18.22s"; **re-run 18:53 on the 8-file tree → "✓ built in 14.38s", `spa_build_rc=0`** | `/root/scratch/rn-port-vite-1629.log`, `/root/scratch/rn-port-verify-1851.log` (mtime 18:53:03) |
 | panel is really reachable in the bundle | `dist/assets/FirstPartyAnalyticsPanel-Bay4z_5d.js` emitted — **11,523 B, same hash after the rebuild, so the `/management` change does not perturb the admin bundle** | `ls dist/assets/` at 18:53 |
 | `globals.css` is genuinely additive | one hunk `@@ -161,6 +161,74 @@`, 68 `+` lines, **0** `-` lines; the two lineages' pre-edit files hash identically at `bd13f2b1d2db5cb6ab1cb1436f9065c5` | `/root/scratch/rn-globals-additions.diff` |
-| patch applies to their tip | `git apply --check` rc=0, `git apply` rc=0 on a clean detached worktree of `origin/main` | `/root/scratch/rn-verify-apply-1851`, `git status` shows the same 8 paths |
+| patch applies to their tip | `git apply --check` rc=0, `git apply` rc=0 on a clean detached worktree of `origin/main`, **re-run 19:35 CET against the freshly fetched tip — both rc=0 again, and `git status --porcelain` the same 8 paths** | `/root/scratch/rn-verify-apply-1851` (18:51, kept); the 19:35 run used a second detached worktree created 19:35:51 and removed afterwards — reproduce it with `git -C /root/scratch/rn-source-inspect worktree add --detach /root/scratch/rn-verify-apply-now origin/main` then `git apply --check /root/scratch/rn-prod-port-20261214T1851.patch` |
 | apply script is idempotent | second run prints both "skipped" lines, rc=0 | `/root/scratch/rn-port-apply.py` rerun at 18:51 → `rc=0 both edits verified` |
 
 **Not verified, and cannot be from here:** the Next app's `next build` (it queries Supabase at
@@ -439,6 +439,12 @@ staging values, and is guarded on both `id` and the value the UPDATE wrote.
    upload) — the runbook above assumes a git checkout, and C1 exists to prove that before anything
    is written.
 3. Confirm the target branch: patch built against `RestNestHQ/restnest` `main` at `1f09ce7`. If the
-   live build is older or comes from `staging`, rebase the patch before applying.
+   live build is older or comes from `staging`, rebase the patch before applying. **The remote half of
+   this is already settled — re-read live at 19:35 CET (`ssh -T git@github.com` authenticates this box
+   as `hudsonargollo`, `/root/scratch/rn-gh-ssh-probe-1935.log`), `origin/main` is still `1f09ce7`
+   (0 commits
+   since) and their `staging` has been untouched since 2026-12-02, so no rebase is pending on the repo
+   side.** What remains unknown is the *box*: only C1/C1b can say whether the checkout on
+   `157.180.15.83` sits on that tip and whether its `dist` was built from it.
 4. `git apply` is offered instead of a push because no branch or commit of mine goes to the private
    repo without you saying so.

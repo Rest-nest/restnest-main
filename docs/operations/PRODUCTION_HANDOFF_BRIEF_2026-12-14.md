@@ -35,7 +35,10 @@ Eight files, `1,702 insertions(+), 457 deletions(-)`. **Zero overlap** with your
 **Artifact:** `rn-prod-port-20261214T1851.patch` — 1,347,686 B, md5
 `7a3c7f9777e145b81a94dc52839c8ec5`, 8 `diff --git` headers, binary-safe (the two webp images are
 embedded as base85). Generated with `git diff --cached --binary` against a clone of your `main` at
-`1f09ce7`. Full runbook — preflight, apply, build, restart, smoke, rollback:
+`1f09ce7`, and re-checked against your remote afterwards: your `main` is still `1f09ce7` and your
+`staging` has not moved since 2026-12-02, so the patch has not drifted out of date. If you push before
+applying it, `git apply --check` tells you in one line whether it still fits. Full runbook — preflight,
+apply, build, restart, smoke, rollback:
 `docs/operations/PRODUCTION_RELEASE_CANDIDATE_2026-12-14.md` in `Rest-nest/restnest-main`. If you do not
 have read access to that repository, ask and we will send both files directly — the patch is a single
 1.3 MB file, and this brief plus the patch is everything needed; nothing here depends on our staging
