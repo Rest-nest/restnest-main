@@ -65,8 +65,10 @@ I can read but not administer, and the Plesk panel belongs to whoever provisione
 
 So section C is not a to-do for you. **It is the question sheet to forward** to whoever holds the box —
 the client's sysadmin, or whoever pushed `1f09ce7` at 10:59 +0300 today. Every C block is read-only and
-prints names and counts, never values, so it is safe to hand over as-is. Section D and E stay unrun
-until that person answers and you approve in writing.
+prints names and counts, never values, so it is safe to hand over as-is. For that, the three questions
+and the patch identity have been cut into a standalone one-pager:
+**`docs/operations/PRODUCTION_HANDOFF_BRIEF_2026-12-14.md`**. Section D and E stay unrun until that
+person answers and you approve in writing.
 
 That changes what this release is waiting on. The blocker is no longer a technical unknown I can close
 from the staging VPS; it is a **channel**. See F.
@@ -405,7 +407,10 @@ staging values, and is guarded on both `id` and the value the UPDATE wrote.
 
 0. **The channel.** Neither of us can open a shell on `157.180.15.83` (measured 17:15 CET, section A),
    so the apply in D has to be executed by whoever administers the Plesk box. Pick one:
-   (a) send them this document — sections C, D and E are complete and read-only until D's first write;
+   (a) send them this document — sections C, D and E are complete and read-only until D's first write.
+   For that route there is a one-page version written for a stranger to this project:
+   `docs/operations/PRODUCTION_HANDOFF_BRIEF_2026-12-14.md`, which stands alone and needs nothing else
+   from this repository to answer the three questions;
    (b) get me read-only or write access to the box, which is their call, not mine;
    (c) push the patch as a branch or PR on `RestNestHQ/restnest` so they can review and merge it in
    GitHub instead of on the host. (c) needs your explicit go-ahead — nothing of mine reaches that repo
