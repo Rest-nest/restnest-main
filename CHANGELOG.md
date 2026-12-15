@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-15 (live) — the brand prompt and the image step are live on staging; the first rehearsal under them passes
+
+The owner ran the two token-gated commands on the VPS. `bash scripts/deploy-worker.sh` deployed the Worker — upload 230.38 KiB / gzip 52.20 KiB, startup 5 ms, **Version ID `139cac4b-07b8-4143-9cbe-9b2944332527`**, `all probes passed` (health names the service and staging, admin/analytics 401 without a session, CSRF gates, retired-origin preflights refused, content/runner routes gated, public feed draft-free, media typed and allowlisted). Then `bash scripts/qa-first-draft.sh` ran the live first-draft rehearsal against the deployed Worker and the installed runner: **RESULT PASS (0 failures)**. The runner logged `generating … brief_chars=6142` (the new brand prompt), `cover_skipped` with `reason="image generation is not configured (IMAGE_API_URL is unset)"` — the env gate behaving exactly as designed — and `draft_returned … status=READY_FOR_REVIEW` after one attempt (model `upstage/solar-mini-4-5:free`, 1874 tokens, cost 0). The draft — "Booking a longer stay in B.C.: what the written agreement should settle", slug `…-746452`, 267 words — passed **8/8 validation checks with `warn: []`** (no brand-voice warnings on this body), and the ADR-004 invariants held: Draft status, `published_at` NULL, the topic did not move past PLANNED. Cleanup restored the settings snapshot and removed the QA identity.
+
+New staging rows kept for review (`#46`'s scrub list): topic `f685b305-14f2-48c3-abe2-5e18b04c43ce`, job `d8877014-4d34-4c63-8fda-c1d61dc8f6b0`, article `f71fc920-943a-4b95-8f5b-2530586b7fad` plus its `blog_posts` Draft row. Production untouched; cover generation stays off until a provider is chosen.
+
 ## 2026-12-15 — the Blanc Page brand strategy is now the blog engine's operating rules, and the engine can generate Journal covers
 
 The owner's direction ("for the blog automation and also for image generation which we need to add to the blog engine, we have to abide to this and follow the brand's guidelines, tones etc") is encoded, not remembered. Three pieces:
