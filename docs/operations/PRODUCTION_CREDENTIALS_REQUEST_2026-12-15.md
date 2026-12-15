@@ -26,7 +26,7 @@ Date: 2026-12-15. Audience: the owner, and Waseem who administers the Plesk box.
 
 ## Optional 30-second confirmations (answers only, no credentials)
 
-- The current email of the main admin account, so D-019 targets the right row.
+- The current email of the main admin account, so D-019 targets the right row. **Answered 2026-12-15: `aseel@softylus.com` (GO given for the change to `info@restnest.ca`).**
 - Whether the admin "Guest Portal operations" panel shows real bookings today (shipped off/demo; one flag flips it on later).
 - Whether admin invoices carry a payment-method field (same: shipped off, one flag).
 

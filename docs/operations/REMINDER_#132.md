@@ -24,6 +24,6 @@ Do not paste the whole dump — only the six named lines. Values never pass thro
 
 **4. Fallback** for any value the dump doesn't show, read it from the dashboard instead: Supabase → restnest.ca project → Project Settings → API → service_role → Reveal (reveal only); Hostaway → API credentials; Resend → API Keys. Do not regenerate or rotate anything while the Plesk site runs.
 
-**5. Answer only (no credentials):** the current email of the main admin account, so the D-019 email change targets the right row. Optional 30-second checks: does the admin "Guest Portal operations" panel show real bookings today, and do admin invoices carry a payment-method field? (Both shipped off/demo — one flag flips them on later.)
+**5. Answered 2026-12-15:** the main admin account is `aseel@softylus.com`, and the owner wants it changed to `info@restnest.ca` (D-019 GO given). That row is the target; an email change keeps `user_id`, so `admin_user_roles` survives. Execution waits for this sheet's `SUPABASE_SERVICE_ROLE_KEY` (the credentials request names that key as D-019's executor) or an owner dashboard step: Supabase → Authentication → Users → `aseel@softylus.com` → update email. The optional 30-second checks (Guest Portal bookings today, invoice payment-method field) remain open.
 
 After these: upload the Cloudflare origin cert, then activation is two commands — `install-prod-origin-cert.sh` then `activate-prod.sh`. That's the last gate before the flip.
