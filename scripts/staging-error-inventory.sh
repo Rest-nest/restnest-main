@@ -84,6 +84,43 @@ awk '$9 ~ /^[45]/ { print $9, $7 }' "$ACCESS_SRC" \
   | awk '{ p=$2; sub(/\?.*$/, "", p);
       if (!(p ~ ENVIRON["RN_RE"]) && p !~ /[.](php|asp|aspx|jsp|env|git|sql|bak|old|conf|yml|yaml|tar\.gz|zip|7z)$/ && p !~ /:\/\// && p !~ /^[a-zA-Z0-9._-]+:[0-9]+$/ && p ~ /^\//) print $1, p }' \
   | sort | uniq -c | sort -rn | head -30 | sed 's/^/  /'
+  # The ranked list above cannot say who sent a row. The combined format records no real
+  # client IP (every address is a Cloudflare edge), so the user agent is the only client
+  # signal left — and the 2026-12-13 /admin/counts 401s turned out to be this box's own
+  # curl probes, which a UA split would have said on the page. The top candidate gets a
+  # status x user-agent split, UA truncated to 48 chars.
+  python3 - "$ACCESS_SRC" <<'PY'
+import re, sys, collections
+noise = re.compile(r"^(/(boaform|login\.html|cgi-bin|manager/html|phpmyadmin|pma|vendor/|wp-|xmlrpc\.php|HNAP1|GponForm|shell|etc/passwd|\.env|\.git|_ignition|telescope|debug|geoip|api/v1|api/v2|api/config|admin/v2|dashboard/|vpn/|userportal/|web-console/|mifs/|mics/|dana-na/|sslvpn_logon|public/login|por/login|logon/LogonPoint|extender\.html|index\.plx|com/|fog/|Install/|cs/Satellite|cdn-cgi/|mcp|remote/login))")
+def norm(p):
+    p = re.sub(r"/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "/:id", p)
+    p = re.sub(r"/[0-9]+", "/:n", p)
+    return p.split("?")[0]
+def bad(p):
+    return (noise.match(p) or re.search(r"\.(php|asp|aspx|jsp|env|git|sql|bak|old|conf|yml|yaml|tar\.gz|zip|7z)$", p)
+            or "://" in p or re.match(r"^[A-Za-z0-9._-]+:[0-9]+$", p) or not p.startswith("/"))
+per_path = collections.Counter()
+detail = collections.defaultdict(collections.Counter)
+for line in open(sys.argv[1], errors="replace"):
+    f = line.split()
+    if len(f) < 9 or not re.match(r"^[45]", f[8]):
+        continue
+    p = norm(f[6])
+    if bad(p):
+        continue
+    per_path[p] += 1
+    m = re.findall(r'"([^"]*)"', line)
+    ua = m[-1][:48] if m else "(none)"
+    detail[p][(f[8], ua)] += 1
+top = per_path.most_common(1)
+if not top:
+    print("  (no candidate rows)")
+else:
+    p, n = top[0]
+    print("  top candidate %s (%d rows) — status x user agent:" % (p, n))
+    for (st, ua), c in detail[p].most_common(6):
+        print("    %5d  %s  %s" % (c, st, ua))
+PY
 
 hdr "4. Upstream connect failures by address family (transport log)"
 if [[ -r "$TRANSPORT" ]]; then
@@ -229,6 +266,14 @@ echo "  (fix is in scripts/harden-worker-resolver.sh: a second nameserver to fai
 echo "   and a longer valid= so the in-band lookup is rare rather than every 30 s)"
 
 hdr "6. Service logs (journalctl, since today)"
+# The error/warn filter is deliberate, but it used to hide the line that explains a
+# restart: `Main process exited, code=exited, status=143/n/a` carries neither error, warn
+# nor fail, so the paired `Failed with result 'exit-code'` line showed a failure with no
+# cause. Lifecycle lines are therefore their own stream, printed with the status= number
+# intact — the number is the cause (143=SIGTERM, 137=SIGKILL, 11=SIGSEGV), so this stream
+# must NOT pass through the N-digit mask. It carries no secrets: systemd's own start/stop
+# messages and the unit's lifecycle lines only. The PID bracket is masked with [N], which
+# leaves every other digit (the status= payload) alone.
 for unit in restnest-preview restnest-content-runner; do
   echo "  --- $unit"
   journalctl -u "$unit" --since today --no-pager -q 2>/dev/null \
@@ -236,6 +281,11 @@ for unit in restnest-preview restnest-content-runner; do
     | sed -E 's/^[A-Za-z0-9: .-]+//; s#[0-9a-f]{8}-[0-9a-f-]{27}#:id#g; s#https?://[^ "]+#URL#g; s/[0-9]+/N/g' \
     | sort | uniq -c | sort -rn | head -10 | sed 's/^/    /'
   echo "    (lines matching error/warn/fail: $(journalctl -u "$unit" --since today --no-pager -q 2>/dev/null | grep -aicE 'error|warn|fail|exception|unhandled|ECONN|ETIMEDOUT'))"
+  echo "    lifecycle — start/stop/exit lines, status= unmasked:"
+  journalctl -u "$unit" --since today --no-pager -q 2>/dev/null \
+    | grep -aE 'Main process exited|Deactivated successfully|Failed with result|Started |Stopped ' \
+    | sed -E 's/^[A-Za-z0-9: .-]+//; s/\[[0-9]+\]/[N]/g' \
+    | sort | uniq -c | sort -rn | sed 's/^/    /'
 done
 
 hdr "6b. Where a runner abort actually spends its 10 s (A/B/C, joined to the transport log)"
