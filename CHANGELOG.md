@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-15 21:31 CET — D-019 executed: the main admin login email is `info@restnest.ca`
+
+The owner ran the swap in the Supabase SQL editor. The address was already held by a second `super_admin` row — `users_email_partial_key` refused the update — so that row was renamed to `info-old@restnest.ca` first, then `aseel@softylus.com` took over `info@restnest.ca`: two updates in one transaction, nothing deleted, and both rows keep their roles (`admin_user_roles` keys on `user_id`). The plan's "executed last" became "executed before activation" at the owner's direction; the six-value G1 gate is unaffected. Recorded in `DECISIONS.md`, `PROJECT_STATUS.md` and the three operations docs.
+
 ## 2026-12-15 19:50 CET — `staging-error-inventory.sh` section 6 now shows a restart's cause, and section 3 names its senders
 
 `fcea5e8` closes the KNOWN_ISSUES bullet opened on 2026-12-13. Section 6 prints a second, unmasked lifecycle stream — `Main process exited`, `Deactivated successfully`, `Failed with result`, `Started `, `Stopped ` with only the PID bracket masked to `[N]` — so the `status=` number (143=SIGTERM, 137=SIGKILL, 11=SIGSEGV) survives the N-digit mask the error stream needs, and a failure row now carries its cause. The same commit adds a status × user-agent split under section 3's top candidate, making it visible on the page when a 401 is this box's own curl probe rather than an outside scanner. Rehearsed against Mac fixtures, live run rc=0 (report in `/root/scratch/rn-110-live-run-20261215.log`).

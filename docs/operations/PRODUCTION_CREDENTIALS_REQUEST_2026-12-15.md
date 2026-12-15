@@ -5,7 +5,7 @@ Date: 2026-12-15. Audience: the owner, and Waseem who administers the Plesk box.
 ## The six values
 
 1. **`SUPABASE_SERVICE_ROLE_KEY`**
-   Unlocks: checkout, the guest portal store, and the D-019 email change — this same credential is the one that executes the single-row `auth.users` update to `info@restnest.ca` when the owner authorizes it.
+   Unlocks: checkout and the guest portal store — the D-019 email change is already executed (2026-12-15, SQL editor), so this key no longer carries that task.
    Where it lives: Supabase dashboard → the restnest.ca project → Project Settings → API → service_role → Reveal.
    Do not regenerate while the Plesk site runs — regenerating revokes the live site instantly. Reveal only.
 
@@ -26,7 +26,7 @@ Date: 2026-12-15. Audience: the owner, and Waseem who administers the Plesk box.
 
 ## Optional 30-second confirmations (answers only, no credentials)
 
-- The current email of the main admin account, so D-019 targets the right row. **Answered 2026-12-15: `aseel@softylus.com` (GO given for the change to `info@restnest.ca`).**
+- The current email of the main admin account, so D-019 targets the right row. **Answered and executed 2026-12-15: `aseel@softylus.com` → `info@restnest.ca` (SQL editor); the prior holder, a second `super_admin`, moved to `info-old@restnest.ca`. Nothing deleted.**
 - Whether the admin "Guest Portal operations" panel shows real bookings today (shipped off/demo; one flag flips it on later).
 - Whether admin invoices carry a payment-method field (same: shipped off, one flag).
 
