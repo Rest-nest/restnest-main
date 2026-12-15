@@ -84,6 +84,14 @@ Environment (see install-runner.sh, which prompts for the secrets):
   RUNNER_CLAIM_TIMEOUT_MS        ceiling for a claim round trip (default 10000)
   RUNNER_TRANSPORT_CONNECT_TIMEOUT_MS  socket phase of a Worker round trip (default 4000)
   RUNNER_ALLOW_PRODUCTION_ORIGIN must be '1' to point at restnest.ca
+
+Cover images (optional; the cover step is disabled until IMAGE_API_URL is set):
+  IMAGE_API_URL                  OpenAI-compatible image generations endpoint, e.g.
+                                 https://api.example.com/v1/images/generations
+  IMAGE_API_KEY                  bearer key for that endpoint (never logged)
+  IMAGE_MODEL                    model id to send, e.g. gpt-image-1
+  IMAGE_SIZE                     '1536x1024' by default; must be one the provider accepts
+  IMAGE_TIMEOUT_MS               ceiling for one generation (default 240000)
 `
 
 export function parseArgs(argv = []) {
@@ -190,6 +198,24 @@ export function readConfig(env = process.env) {
       model: String(env.RUNNER_HERMES_MODEL || DEFAULT_HERMES_MODEL).trim(),
       sessionPrefix: String(env.RUNNER_HERMES_SESSION_PREFIX || 'restnest-content'),
     },
+  }
+
+  // The cover step is opt-in at the environment level: no IMAGE_API_URL means no
+  // image request is ever made, and the Worker's property-photography fallback is
+  // what every article keeps. The brand allows generated Journal covers only under
+  // its art direction, which the Worker's cover_brief already encodes -- the runner
+  // just forwards that prompt and uploads the bytes.
+  const imageUrl = String(env.IMAGE_API_URL || '').trim()
+  config.image = {
+    url: imageUrl.replace(/\/+$/, ''),
+    key: String(env.IMAGE_API_KEY || '').trim(),
+    model: String(env.IMAGE_MODEL || '').trim(),
+    size: String(env.IMAGE_SIZE || '1536x1024').trim(),
+    timeoutMs: clampNumber(env.IMAGE_TIMEOUT_MS, 240_000, 15_000, 1_800_000),
+    enabled: imageUrl !== '',
+  }
+  if (config.image.enabled && !/^https?:\/\//.test(config.image.url)) {
+    throw new ConfigError(`IMAGE_API_URL is not an http(s) origin: ${config.image.url}`)
   }
 
   if (mode === 'http' && !config.http.key) {
@@ -344,6 +370,31 @@ export function contentFromResponse(payload) {
   return ''
 }
 
+/**
+ * Pull cover bytes or a URL out of an OpenAI-compatible image generation answer.
+ * The two shapes providers actually send: base64 inline (`data[0].b64_json`) or a
+ * hosted URL (`data[0].url`). Anything else is a failure rather than a guess, and
+ * the caller treats a cover failure as non-fatal -- the article keeps its property
+ * photography fallback.
+ */
+export function imageFromResponse(payload) {
+  const first = Array.isArray(payload?.data) ? payload.data[0] : null
+  if (!first || typeof first !== 'object') return { ok: false, error: 'the provider answer carried no image' }
+  if (typeof first.b64_json === 'string' && first.b64_json.trim() !== '') {
+    try {
+      const bytes = Buffer.from(first.b64_json.trim(), 'base64')
+      if (bytes.length === 0) return { ok: false, error: 'the provider image decoded to zero bytes' }
+      return { ok: true, bytes, url: null }
+    } catch {
+      return { ok: false, error: 'the provider image b64_json did not decode' }
+    }
+  }
+  if (typeof first.url === 'string' && /^https?:\/\//i.test(first.url.trim())) {
+    return { ok: true, bytes: null, url: first.url.trim() }
+  }
+  return { ok: false, error: 'the provider answer carried neither b64_json nor an http(s) url' }
+}
+
 /** Hermes' --usage-file keys are not a published contract, so read the common shapes. */
 export function usageFromReport(report) {
   if (!report || typeof report !== 'object') return { token_usage: 0, estimated_cost: 0, model: null }
@@ -363,7 +414,7 @@ export function usageFromReport(report) {
 /**
  * Environment keys that are credentials rather than configuration.
  */
-export const SECRET_ENV_KEYS = ['RUNNER_TOKEN', 'RUNNER_HERMES_KEY']
+export const SECRET_ENV_KEYS = ['RUNNER_TOKEN', 'RUNNER_HERMES_KEY', 'IMAGE_API_KEY']
 
 /**
  * The Hermes child must not inherit the queue's write credential. An agent with

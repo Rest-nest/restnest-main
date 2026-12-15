@@ -5,9 +5,12 @@ import { DatabaseSync } from 'node:sqlite'
 import * as automation from '../src/content-automation.mjs'
 import {
   PROMPT_VERSION,
+  acceptedCoverUrl,
   actorForAction,
   articleRow,
   booleanFlag,
+  BRAND_BANNED_PHRASES,
+  buildCoverBrief,
   buildGenerationPayload,
   canTransition,
   claimJobQuery,
@@ -1043,4 +1046,108 @@ test('an absolute link to our own property page is not an unapproved source', ()
   assert.equal(result.checks.some((check) => check.name === 'external_links_approved' && !check.passed), false,
     JSON.stringify(result.checks))
   assert.equal(result.passed, true, JSON.stringify(result.warnings))
+})
+
+// --- brand voice and cover art direction ------------------------------------
+//
+// The Blanc Page brand strategy (docs/content-engine/RESTNEST_BRAND_GUIDELINES.md)
+// is encoded in the generation prompt, the validation warnings, and the cover
+// brief. These tests pin the load-bearing strings: a rule that silently drops out
+// of the prompt or the brief is a brand regression, not a refactor.
+
+test('the generation prompt carries the brand voice rules', () => {
+  const payload = automation.buildGenerationPayload({
+    topic: { id: 't-brand', title: 'Winter on the Lake', target_keyword: 'kelowna winter', description: 'What the lake does in winter.', destination: 'Kelowna', category: 'Guides' },
+    settings: { preferred_word_count: 1200, approved_source_domains: '[]' },
+    sources: [],
+    properties: [],
+  })
+  const system = payload.messages.find((message) => message.role === 'system').content
+  assert.ok(system.includes('private hospitality collection rooted in British Columbia'), system)
+  assert.ok(system.includes('restrained (one precise detail, not stacked adjectives)'), system)
+  assert.ok(system.includes('Never use exclamation points. Never apologise or over-qualify.'), system)
+  assert.ok(system.includes('world-class'), system)
+  assert.ok(system.includes('could a booking platform have written this'), system)
+  assert.ok(system.includes('Target length: about 1200 words.'), system)
+})
+
+test('the banned-phrase list names the strategy defaults', () => {
+  for (const phrase of ['world-class', 'unforgettable', 'nestled', 'boasts', 'state-of-the-art', 'we are committed to', "whether you're", 'look no further', 'seamless', 'delve']) {
+    assert.ok(BRAND_BANNED_PHRASES.includes(phrase), `${phrase} must stay banned`)
+  }
+})
+
+test('the payload ships a cover brief that follows the photography art direction', () => {
+  const payload = automation.buildGenerationPayload({
+    topic: { id: 't-cover', title: 'Summer on the Bench', destination: 'Kelowna' },
+    settings: {},
+    sources: [],
+    properties: [],
+  })
+  const brief = payload.coverBrief
+  assert.equal(brief.destination, 'Kelowna')
+  assert.ok(brief.prompt.includes('vineyard light and lake warmth'), brief.prompt)
+  assert.ok(brief.prompt.includes('Photographed at ground level, not from a drone; no wide-angle distortion.'), brief.prompt)
+  assert.ok(brief.prompt.includes('only a hand, feet, or a back turned toward the view -- never a posed face.'), brief.prompt)
+  assert.ok(brief.prompt.includes('No HDR, no heavy contrast filters.'), brief.prompt)
+  assert.ok(brief.prompt.includes('warm off-black #1A1814, linen cream #F4EFE6, stone grey #B8AFA5'), brief.prompt)
+  assert.ok(brief.prompt.includes('vineyard terracotta #A65E3F'), brief.prompt)
+  assert.ok(brief.prompt.includes('No text, no logos, no watermark, no border.'), brief.prompt)
+  // Retired gold must never appear in the positive prompt, only in the negative.
+  assert.ok(!brief.prompt.includes('#C9A14A'), brief.prompt)
+  assert.ok(brief.negative.includes('gold #C9A14A'), brief.negative)
+  assert.ok(brief.negative.includes('drone'), brief.negative)
+  assert.equal(brief.size, '1536x1024')
+})
+
+test('the cover brief switches destination palettes and never guesses a place', () => {
+  const whistler = automation.buildCoverBrief({ topic: { title: 'Alpine', destination: 'Whistler' }, settings: {} })
+  assert.ok(whistler.prompt.includes('slate blue #5F7A8C'), whistler.prompt)
+
+  const coast = automation.buildCoverBrief({ topic: { title: 'Inlet', destination: 'Sunshine Coast' }, settings: {} })
+  assert.ok(coast.prompt.includes('grey-green #6E7F76'), coast.prompt)
+
+  const unknown = automation.buildCoverBrief({ topic: { title: 'Somewhere in BC', destination: 'Tofino' }, settings: {} })
+  assert.ok(unknown.prompt.includes('slate blue-green #5F7A86'), unknown.prompt)
+
+  const sized = automation.buildCoverBrief({ topic: { title: 'Square', destination: 'Kelowna' }, settings: { cover_image_size: '1024x1024' } })
+  assert.equal(sized.size, '1024x1024')
+})
+
+test('acceptedCoverUrl only accepts a URL on the configured media host', () => {
+  const base = 'https://media-staging.restnest.ca'
+  assert.equal(automation.acceptedCoverUrl('https://media-staging.restnest.ca/covers/a.jpg', base), 'https://media-staging.restnest.ca/covers/a.jpg')
+  assert.equal(automation.acceptedCoverUrl('https://media-staging.restnest.ca/covers/a.jpg', `${base}/`), 'https://media-staging.restnest.ca/covers/a.jpg')
+  assert.equal(automation.acceptedCoverUrl('https://evil.example/covers/a.jpg', base), null)
+  assert.equal(automation.acceptedCoverUrl('https://media-staging.restnest.ca.evil.example/covers/a.jpg', base), null)
+  // No host to prove against means no acceptance.
+  assert.equal(automation.acceptedCoverUrl('https://media-staging.restnest.ca/covers/a.jpg', ''), null)
+  assert.equal(automation.acceptedCoverUrl('javascript:alert(1)', base), null)
+})
+
+test('validateDraft surfaces banned phrases and exclamation marks as brand voice warnings', () => {
+  const dirty = automation.validateDraft({
+    draft: {
+      title: 'A long enough title',
+      body: '## The shape of a stay\n\n'
+        + `${'Lake and hill, orchard and shore. '.repeat(30)}`
+        + 'It really is Seamless, world-class, and stunning!',
+    },
+    settings: { preferred_word_count: 300, approved_source_domains: '[]' },
+    properties: [],
+  })
+  assert.ok(dirty.warnings.some((warning) => warning.startsWith('brand voice: 3 banned phrase(s)') && warning.includes('seamless') && warning.includes('world-class')), dirty.warnings.join(' | '))
+  assert.ok(dirty.warnings.some((warning) => warning.includes('brand voice: 1 exclamation mark(s)')), dirty.warnings.join(' | '))
+  // Warnings, not failures: the reviewer overrules borderline use.
+  assert.equal(dirty.passed, true)
+
+  const clean = automation.validateDraft({
+    draft: {
+      title: 'A long enough title',
+      body: `## The shape of a stay\n\n${'Lake and hill, orchard and shore. '.repeat(30)}`,
+    },
+    settings: { preferred_word_count: 300, approved_source_domains: '[]' },
+    properties: [],
+  })
+  assert.ok(!clean.warnings.some((warning) => warning.startsWith('brand voice')), clean.warnings.join(' | '))
 })

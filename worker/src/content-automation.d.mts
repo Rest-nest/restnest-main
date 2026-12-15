@@ -151,6 +151,8 @@ export interface GenerationPayload {
   /** The property pages this brief allows, mirrored into the runner contract. */
   propertyLinks: string[]
   warnings: string[]
+  /** Brand art direction for an optional generated cover; the runner never invents it. */
+  coverBrief: CoverBrief
   idempotency_key: string | null
 }
 
@@ -320,6 +322,20 @@ export interface CoverImage {
   source: string
 }
 
+/** The brand art direction for a generated Journal cover, built Worker-side. */
+export interface CoverBrief {
+  prompt: string
+  destination: string | null
+  negative: string
+  size: string
+}
+
+/**
+ * The brand's banned/default-move phrases (Blanc Page tone of voice). The prompt
+ * forbids them; validateDraft reports any that still slipped through.
+ */
+export const BRAND_BANNED_PHRASES: readonly string[]
+
 /**
  * Markdown -> the HTML shape blog_posts.content has always held. An already-HTML
  * body is returned untouched, which is what keeps the twenty hand-written posts
@@ -344,6 +360,13 @@ export function selectCoverImage(input: {
   article?: { featured_image_url?: unknown; title?: unknown; destination?: unknown; body?: unknown }
   properties?: readonly PromptProperty[]
 }): CoverImage | null
+
+/** A runner-reported cover is accepted only when its URL is on the media host. */
+export function acceptedCoverUrl(value: unknown, mediaBaseUrl?: unknown): string | null
+export function buildCoverBrief(input?: {
+  topic?: TopicRow | RawRow | null
+  settings?: SettingsRow | RawRow | null
+}): CoverBrief
 
 export function buildGenerationPayload(input?: {
   topic?: TopicRow | RawRow | null

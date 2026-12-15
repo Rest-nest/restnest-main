@@ -27,6 +27,7 @@ import {
   describeEmptyResponse,
   flattenMessages,
   formatLine,
+  imageFromResponse,
   inspectModelCatalogue,
   isHttpRetryable,
   modelsUrlOf,
@@ -457,13 +458,35 @@ async function processJob(config, claim) {
 
     if (result.warning) log('warn', 'hermes_warning', { job: job.id, warning: redact(result.warning, secrets) })
 
-    const payload = await report(config, `/admin/content/jobs/${job.id}/complete`, {
+    // Optional generated cover, opt-in at the environment level (IMAGE_API_URL).
+    // The prompt comes from the Worker's cover_brief -- the brand art direction,
+    // versioned with the prompt -- and the runner only forwards it. A cover failure
+    // never costs the draft: the Worker falls back to property photography and the
+    // journal says why.
+    let cover = null
+    const coverBrief = claim.prompt?.coverBrief ?? null
+    if (config.image.enabled && coverBrief?.prompt) {
+      try {
+        cover = await generateCover(config, coverBrief, { jobId: job.id, attempt, topic: job.topic_title ?? null })
+      } catch (error) {
+        log('warn', 'cover_generation_failed', {
+          job: job.id,
+          error: redact(error instanceof Error ? error.message : String(error), [...secrets, config.image.key]).slice(0, 300),
+        })
+      }
+    } else if (coverBrief?.prompt) {
+      log('info', 'cover_skipped', { job: job.id, reason: 'image generation is not configured (IMAGE_API_URL is unset)' })
+    }
+
+    const completeBody = {
       content: result.text,
       provider: config.mode === 'http' ? 'hermes-api' : 'hermes-cli',
       model: result.usage.model ?? null,
       token_usage: result.usage.token_usage,
       estimated_cost: result.usage.estimated_cost,
-    }, 'complete')
+    }
+    if (cover) completeBody.cover = cover
+    const payload = await report(config, `/admin/content/jobs/${job.id}/complete`, completeBody, 'complete')
 
     log(payload?.ok ? 'info' : 'error', 'draft_returned', {
       job: job.id,
@@ -490,6 +513,114 @@ async function tick(config) {
   if (!claim.job) return claim
   await processJob(config, claim)
   return { job: null, reason: 'processed' }
+}
+
+// --- optional cover step ----------------------------------------------------
+
+/** Sniff the raster type from magic bytes so the upload declares a real type. */
+function sniffImageType(bytes) {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp'
+  if (bytes.length >= 8 && bytes.subarray(0, 8).toString('latin1') === '\u0089PNG\r\n\u001a\n') return 'image/png'
+  return null
+}
+
+/**
+ * One generated cover, end to end: POST the Worker's brand-art-direction prompt to
+ * the configured image endpoint, decode base64 or fetch the provider URL, sniff the
+ * raster type, and upload the bytes through the runner-gated cover route so the
+ * returned URL is one the Worker's complete handler will accept. Every failure
+ * throws; the caller logs it and keeps the draft.
+ */
+async function generateCover(config, coverBrief, { jobId, attempt, topic }) {
+  const timeoutMs = config.image.timeoutMs
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  let response
+  try {
+    response = await fetch(config.image.url, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(config.image.key ? { Authorization: `Bearer ${config.image.key}` } : {}),
+      },
+      body: JSON.stringify({
+        model: config.image.model || undefined,
+        prompt: coverBrief.prompt,
+        n: 1,
+        size: coverBrief.size || config.image.size,
+      }),
+      signal: controller.signal,
+    })
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error(`image api did not answer within ${Math.round(timeoutMs / 1000)}s`)
+    throw new Error(`image api request failed: ${error.message}`)
+  } finally {
+    clearTimeout(timer)
+  }
+  const json = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(`image api returned ${response.status}: ${redact(JSON.stringify(json).slice(0, 200), [...secrets, config.image.key]) || 'no body'}`)
+  }
+  const image = imageFromResponse(json)
+  if (!image.ok) throw new Error(image.error)
+
+  let bytes = image.bytes ?? null
+  if (!bytes && image.url) {
+    const dlController = new AbortController()
+    const dlTimer = setTimeout(() => dlController.abort(), timeoutMs)
+    let dl
+    try {
+      dl = await fetch(image.url, { signal: dlController.signal })
+    } catch (error) {
+      if (error.name === 'AbortError') throw new Error('fetching the provider image url timed out')
+      throw new Error(`fetching the provider image url failed: ${error.message}`)
+    } finally {
+      clearTimeout(dlTimer)
+    }
+    if (!dl.ok) throw new Error(`fetching the provider image url returned ${dl.status}`)
+    const length = Number(dl.headers.get('content-length') ?? 0)
+    if (length > 10 * 1024 * 1024) throw new Error('the provider image url exceeds the 10 MB upload ceiling')
+    bytes = Buffer.from(await dl.arrayBuffer())
+  }
+  if (!bytes || bytes.length === 0) throw new Error('the provider image fetched to zero bytes')
+  if (bytes.length > 10 * 1024 * 1024) throw new Error(`the provider image is ${bytes.length} bytes; the upload ceiling is 10 MB`)
+
+  const type = sniffImageType(bytes) ?? 'image/png'
+  const extension = type === 'image/jpeg' ? 'jpg' : type === 'image/webp' ? 'webp' : 'png'
+  const safeJob = String(jobId).replace(/[^A-Za-z0-9_-]/g, '')
+  const form = new FormData()
+  form.append('file', new Blob([bytes], { type }), `cover-${safeJob}-${attempt}.${extension}`)
+  const upController = new AbortController()
+  const upTimer = setTimeout(() => upController.abort(), config.reportTimeoutMs)
+  let upload
+  try {
+    upload = await fetch(`${config.apiOrigin}/admin/content/covers`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', Authorization: `Bearer ${config.token}` },
+      body: form,
+      signal: upController.signal,
+    })
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('the cover upload timed out')
+    throw new Error(`the cover upload failed: ${error.message}`)
+  } finally {
+    clearTimeout(upTimer)
+  }
+  const uploaded = await upload.json().catch(() => ({}))
+  if (!upload.ok) {
+    throw new Error(`the cover upload returned ${upload.status}: ${redact(JSON.stringify(uploaded).slice(0, 160), secrets) || 'no body'}`)
+  }
+  const publicUrl = typeof uploaded?.object?.public_url === 'string' ? uploaded.object.public_url : ''
+  if (!publicUrl) throw new Error('the cover upload answer carried no public_url')
+  log('info', 'cover_generated', { job: jobId, bytes: bytes.length, type, uploaded: 'yes' })
+  return {
+    url: publicUrl,
+    alt: `${topic || 'RestNest Journal'} -- a RestNest Journal cover`,
+    provider: 'image-api',
+    model: config.image.model || null,
+  }
 }
 
 // --- self test -------------------------------------------------------------
@@ -646,6 +777,7 @@ async function main() {
     config = readConfig()
     secrets.push(config.token)
     if (config.http.key) secrets.push(config.http.key)
+    if (config.image.key) secrets.push(config.image.key)
     mkdirSync(config.usageDir, { recursive: true })
   } catch (error) {
     if (error instanceof ConfigError) {
@@ -677,6 +809,9 @@ async function main() {
     connect_ceiling_ms: config.connectTimeoutMs,
     hermes: config.mode === 'cli' ? config.cli.bin : config.http.url,
     model: config.mode === 'cli' ? (config.cli.model || 'agent default') : config.http.model,
+    image: config.image.enabled ? 'yes' : 'no',
+    image_model: config.image.enabled ? (config.image.model || '(provider default)') : undefined,
+    image_size: config.image.enabled ? config.image.size : undefined,
   })
 
   if (args.selfTest) {

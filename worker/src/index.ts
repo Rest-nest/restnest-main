@@ -4,6 +4,7 @@ import { buildOverview, mediaInternalHosts, overviewQueries, resolveRange } from
 import {
   PROMPT_VERSION,
   STALE_JOB_SECONDS,
+  acceptedCoverUrl,
   articleRow,
   booleanFlag,
   buildGenerationPayload,
@@ -808,6 +809,50 @@ async function handleMediaUpload(context: RouteContext): Promise<Response> {
     // catalog is advisory; the object URL is still returned below
   }
   return json({ object: { id, key, public_url: publicUrl, content_type: storedType.contentType, size_bytes: file.size } }, 201, headers)
+}
+
+/**
+ * Runner-gated cover upload for the content engine's image step. The runner holds
+ * HUDS_RUNNER_TOKEN, not an admin session, and the browser-facing /admin/media
+ * upload requires a signed-in human -- so a generated cover needs its own, narrower
+ * door. What it may do is deliberately small: store one raster image under
+ * covers/, refuse script-capable types (the same uploadMediaType gate as the admin
+ * path) and anything that is not an image, and return the media-host URL the
+ * complete handler will accept back (acceptedCoverUrl).
+ */
+async function handleContentCoverUpload(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const denied = await requireContentRunner(context, headers)
+  if (denied) return denied
+  const bucket = mediaBucket(context.env)
+  if (!bucket) return json({ error: 'media_binding_missing' }, 503, headers)
+
+  const form = await context.request.formData()
+  const file = form.get('file')
+  if (!(file instanceof File)) return json({ error: 'file_required' }, 400, headers)
+  if (file.size > 10 * 1024 * 1024) return json({ error: 'file_too_large' }, 413, headers)
+
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_') || 'cover.png'
+  const key = `covers/${crypto.randomUUID()}-${safeName}`
+  const storedType = uploadMediaType({ declaredType: file.type, key })
+  if (!storedType.ok) return json({ error: 'unsupported_media_type', reason: storedType.error }, 415, headers)
+  if (!storedType.contentType.startsWith('image/')) return json({ error: 'cover_must_be_an_image' }, 415, headers)
+  await bucket.put(key, file.stream(), { httpMetadata: { contentType: storedType.contentType } })
+  const base = context.env.MEDIA_PUBLIC_BASE_URL?.replace(/\/$/, '')
+  const publicUrl = base ? `${base}/${key}` : `r2://${key}`
+  // Best-effort catalog write, the same advisory contract as the admin upload:
+  // the object is already in R2, so a D1 failure must not fail the cover.
+  // uploaded_by stays NULL -- the runner is not a users row.
+  try {
+    await context.db.run(
+      `INSERT INTO media_objects (id, r2_key, public_url, content_type, size_bytes, uploaded_by)
+       VALUES (?, ?, ?, ?, ?, NULL)`,
+      [crypto.randomUUID(), key, publicUrl, storedType.contentType, file.size],
+    )
+  } catch {
+    // catalog is advisory; the object URL is still returned below
+  }
+  return json({ object: { key, public_url: publicUrl, content_type: storedType.contentType, size_bytes: file.size } }, 201, headers)
 }
 
 async function handleMediaList(context: RouteContext): Promise<Response> {
@@ -2479,15 +2524,37 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
 
     const articleId = crypto.randomUUID()
     const finalStatus = validation.passed ? 'READY_FOR_REVIEW' : 'FAILED_VALIDATION'
-    // Every generated article gets a cover, and it is a real photograph of a real
-    // home rather than a synthetic scene: hermes proxy forwards only
-    // /chat/completions, /completions, /embeddings and /models, so this runner has no
-    // image path at all, and an invented villa is a claim about a property nobody
-    // owns. The pick is recorded on the article so the reviewer can overrule it.
-    const cover = selectCoverImage({
-      article: { title: parsed.draft.title, body: parsed.draft.body, destination: topic?.destination ?? '' },
-      properties: knownProperties,
-    })
+    // Every generated article gets a cover. The default is a real photograph of a
+    // real home rather than a synthetic scene: the brand forbids stock imagery, and
+    // an invented villa is a claim about a property nobody owns. When the runner has
+    // an image provider configured it may report a generated cover instead -- but
+    // only a URL on the configured media host is accepted, which is the one place
+    // the cover upload route stores. Anything else falls back to property
+    // photography and the refusal is recorded on the validation report.
+    const extraCoverWarnings = []
+    const reportedCoverUrl = acceptedCoverUrl(
+      body.cover && typeof body.cover === 'object' ? (body.cover as Record<string, unknown>).url : '',
+      context.env.MEDIA_PUBLIC_BASE_URL || '',
+    )
+    const cover = reportedCoverUrl
+      ? {
+          url: reportedCoverUrl,
+          alt: contentText((body.cover as Record<string, unknown>)?.alt, 200) || `${parsed.draft.title} -- a RestNest Journal cover`,
+          source: 'runner',
+        }
+      : selectCoverImage({
+          article: { title: parsed.draft.title, body: parsed.draft.body, destination: topic?.destination ?? '' },
+          properties: knownProperties,
+        })
+    if (body.cover && !reportedCoverUrl) {
+      extraCoverWarnings.push('cover: the runner-reported cover URL was not on the media host, so property photography was used instead')
+    } else if (reportedCoverUrl) {
+      extraCoverWarnings.push('cover: generated image accepted; confirm the provider license terms before publishing')
+    }
+    const coverAttribution = reportedCoverUrl
+      ? `Generated cover (${contentText((body.cover as Record<string, unknown>)?.provider, 60) || 'image provider'})`
+      : 'RestNest property photography'
+    const coverLicense = reportedCoverUrl ? 'generated' : 'owned'
     await context.db.run(
       `INSERT INTO "content_articles" ("id", "topic_id", "title", "slug", "excerpt", "body", "category",
          "target_keyword", "supporting_keywords", "meta_title", "meta_description", "featured_image_url",
@@ -2512,7 +2579,11 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
         language,
         settings?.brand_voice ?? null,
         settings?.image_license ?? null,
-        toJsonText({ ...validation.report, validated_at: now }),
+        toJsonText({
+          ...validation.report,
+          warnings: [...(validation.report.warnings ?? []), ...extraCoverWarnings],
+          validated_at: now,
+        }),
         now,
         now,
       ],
@@ -2521,8 +2592,8 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
       await context.db.run(
         `INSERT INTO "content_media" ("id", "article_id", "storage_key", "media_type", "alt_text",
            "attribution", "license_status", "created_at")
-         VALUES (?, ?, ?, 'image', ?, 'RestNest property photography', 'owned', ?)`,
-        [crypto.randomUUID(), articleId, mediaKeyOf(cover.url), cover.alt, now],
+         VALUES (?, ?, ?, 'image', ?, ?, ?, ?)`,
+        [crypto.randomUUID(), articleId, mediaKeyOf(cover.url), cover.alt, coverAttribution, coverLicense, now],
       )
     }
 
@@ -2610,6 +2681,8 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
       blogPostId,
       status: finalStatus,
       status_write_applied: status,
+      cover: cover?.url ?? null,
+      cover_source: cover?.source ?? null,
       validation: { passed: validation.passed, checks: validation.checks, warnings: validation.warnings },
     }, 201, headers)
   } catch (error) {
@@ -3476,6 +3549,7 @@ export default {
       if (url.pathname === '/admin/content/generate-weekly' && request.method === 'POST') return await handleContentGenerateWeekly(context)
       if (url.pathname === '/admin/content/jobs' && request.method === 'GET') return await handleContentJobs(context)
       if (url.pathname === '/admin/content/jobs/claim' && request.method === 'POST') return await handleContentJobClaim(context)
+      if (url.pathname === '/admin/content/covers' && request.method === 'POST') return await handleContentCoverUpload(context)
       if (url.pathname.startsWith('/admin/content/jobs/') && url.pathname.endsWith('/complete') && request.method === 'POST') {
         return await handleContentJobComplete(context, decodeURIComponent(url.pathname.replace('/admin/content/jobs/', '').replace(/\/complete$/, '')))
       }

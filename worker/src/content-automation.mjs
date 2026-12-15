@@ -24,7 +24,13 @@
 // phrasings that made three consecutive drafts open the same way. Because the
 // idempotency key is (topic, prompt version), a topic whose previous job already
 // finished is free to be queued again under this version -- 0009 made that legal.
-export const PROMPT_VERSION = '2026-12-05.1'
+//
+// Bumped 2026-12-15: the prompt now carries the brand platform ("Private British
+// Columbia"), the five tonal qualities, the expanded banned-phrase list, the
+// four-question test and the Journal-as-editorial direction, all drawn from the
+// Blanc Page brand strategy (docs/content-engine/RESTNEST_BRAND_GUIDELINES.md).
+// A topic drafted under an older version stays legal to queue again under this one.
+export const PROMPT_VERSION = '2026-12-15.1'
 
 /** Provider the runner uses when it does not report one. */
 export const DEFAULT_PROVIDER = 'hudsai'
@@ -814,6 +820,72 @@ export function selectCoverImage({ article = {}, properties = [] } = {}) {
   return null
 }
 
+/**
+ * Where a reported cover may legally point. The runner uploads generated covers
+ * through POST /admin/content/covers, which returns a URL on the configured media
+ * host -- so a URL on any other host is not an image this Worker stored, and it is
+ * refused rather than trusted. An unconfigured media host refuses everything, which
+ * is the safe reading: no host to prove against means no acceptance.
+ */
+export function acceptedCoverUrl(value, mediaBaseUrl = '') {
+  const url = safeUrl(value)
+  if (!url) return null
+  const expected = hostOf(mediaBaseUrl)
+  if (!expected || hostOf(url) !== expected) return null
+  return url
+}
+
+/**
+ * The destination-specific art direction for a generated Journal cover, drawn from
+ * the brand's photography brief (docs/content-engine/RESTNEST_BRAND_GUIDELINES.md):
+ * ground level, natural light with a warm pulled-back grade, the destination's own
+ * palette, and the brand neutrals. Gold #C9A14A is retired and must never appear.
+ */
+const DESTINATION_DIRECTIONS = {
+  kelowna: {
+    scene: 'an Okanagan setting with vineyard light and lake warmth: benchland, orchard or lake detail',
+    light: 'Morning lake light or late-afternoon benchland warmth; avoid the golden-hour postcard.',
+    palette: 'muted sage green #8A9B6E and warm vineyard terracotta #A65E3F',
+  },
+  whistler: {
+    scene: 'an alpine setting with snow, old timber and the blue-white of high elevation',
+    light: 'Overcast alpine daylight, or the hour before dusk when the snow goes silver.',
+    palette: 'muted slate blue #5F7A8C and old timber brown #6B5847',
+  },
+  'sunshine coast': {
+    scene: 'a Sunshine Coast setting with the grey-green inlet, driftwood and Pacific mist',
+    light: 'Soft coastal daylight; Pacific mist and muted Pacific Northwest light.',
+    palette: 'muted grey-green #6E7F76 and driftwood grey #9A958C',
+  },
+  default: {
+    scene: 'a British Columbia setting that is specific and grounded: the material, the light, the place itself',
+    light: 'Natural light with a warm, slightly pulled-back grade.',
+    palette: 'muted slate blue-green #5F7A86 and warm stone greige #A99E90',
+  },
+}
+
+export function buildCoverBrief({ topic = {}, settings = {} } = {}) {
+  const destination = text(topic?.destination, 80) || ''
+  const direction = DESTINATION_DIRECTIONS[normalizePlace(destination)] ?? DESTINATION_DIRECTIONS.default
+  const subject = text(topic?.title, 200) || text(topic?.target_keyword, 200) || destination || 'British Columbia'
+  const prompt = [
+    `Editorial travel photograph for the RestNest Journal about ${subject}.`,
+    `Scene: ${direction.scene}.`,
+    'Photographed at ground level, not from a drone; no wide-angle distortion.',
+    'If any person appears, only a hand, feet, or a back turned toward the view -- never a posed face.',
+    `Light: ${direction.light}`,
+    `Grade: warm, slightly pulled-back saturation. No HDR, no heavy contrast filters.`,
+    `Palette: warm off-black #1A1814, linen cream #F4EFE6, stone grey #B8AFA5, ${direction.palette}.`,
+    'No text, no logos, no watermark, no border.',
+  ].join(' ')
+  return {
+    prompt,
+    destination: destination || null,
+    negative: 'drone, aerial, wide-angle distortion, posed guests, golden-hour cliche, HDR, over-saturated, stock-photo look, gold #C9A14A, text, watermark, logo',
+    size: text(settings.cover_image_size, 20) || '1536x1024',
+  }
+}
+
 // --- generation payload ----------------------------------------------------
 
 function approvedSources(sources, domains) {
@@ -875,13 +947,17 @@ export function buildGenerationPayload({
 
   const language = text(settings.default_language, 20) || 'en'
   const wordCount = Math.min(5000, Math.max(300, Number(settings.preferred_word_count) || 1200))
-  const brandVoice = text(settings.brand_voice, LIMITS.brandVoice) || 'Warm, precise, locally informed.'
+  const brandVoice = text(settings.brand_voice, LIMITS.brandVoice) || 'Restrained, specific, warm, confident, sensory -- the private side of British Columbia.'
   const title = text(topic?.title, LIMITS.title) || text(topic?.target_keyword, LIMITS.title)
   const links = (Array.isArray(properties) ? properties : []).filter((entry) => entry?.url)
 
   const system = [
     `You are writing a RestNest blog draft in ${language}.`,
+    `Platform: RestNest is a private hospitality collection rooted in British Columbia -- a curated collection of exceptional properties, local expertise, and quiet care across Kelowna, Whistler and the Sunshine Coast. Write from inside that world, not about it.`,
+    `This is editorial destination content for the RestNest Journal: a destination guide, seasonal itinerary, or local knowledge piece that introduces the private side of the destination. It is not a generic travel blog post.`,
     `Brand voice: ${brandVoice}`,
+    `Voice rules: restrained (one precise detail, not stacked adjectives); specific (name the place, the moment, the thing); warm (a person who knows the place); confident (state facts, no hedging); sensory but economical (one or two physical details, then stop).`,
+    'Never use exclamation points. Never apologise or over-qualify. Never write about RestNest in the third person.',
     `Target length: about ${wordCount} words.`,
     'Use only the approved research sources supplied for factual claims.',
     'Never invent property details, prices, availability, amenities or guest reviews.',
@@ -890,7 +966,7 @@ export function buildGenerationPayload({
     'Write like a person who has stayed in these places: contractions, specific detail, short sentences next to long ones.',
     'Address the reader as "you". Name what they would actually do, not how the experience feels in the abstract.',
     'Do not open with "There is", "There are", "There\'s", "In today\'s", "Nestled in" or a definition.',
-    'Do not use these phrases: delve, tapestry, seamless, curated escape, elevate your stay, discover the magic, nestles, "it is important to note", "whether you\'re", "look no further", "in conclusion".',
+    'Do not use these phrases: delve, tapestry, seamless, curated escape, elevate your stay, elevate your experience, discover the magic, nestles, nestled, "it is important to note", "whether you\'re", "look no further", "in conclusion", world-class, unparalleled, unforgettable, stunning, breathtaking, boasting, boasts, state-of-the-art, "we are committed to", "we strive to", "our team of dedicated professionals", truly exceptional, one-of-a-kind, and never "luxury" as a stacked adjective before a noun.',
     'Do not start two paragraphs with the same three words, and do not end the article with a summary of the article.',
     'Body structure: 2-4 sentences per paragraph, then a "## " heading every few paragraphs (3-6 words, no punctuation). Use "##" only -- never "#", the page already has the title.',
     'Where the content is a set of steps, options or checks, write a Markdown list instead of a paragraph that lists them.',
@@ -898,6 +974,7 @@ export function buildGenerationPayload({
       ? `Link 2 to 4 of the supplied properties in the prose, as [Exact property name](/properties/slug) using the url field exactly. Never link a property that is not supplied, and never write a /properties/ URL that is not in the list. If the topic description says not to mention properties, follow the topic and link none.`
       : 'No properties were supplied, so do not mention or link any property page.',
     'Only link external pages that appear in approved_sources, as [title](url).',
+    'Before returning the draft, apply this test and rewrite if it fails: could a booking platform have written this? Does it sound like a person who knows this place? If not, make it more specific.',
     'Return strict JSON only: {"title":"","excerpt":"","body":"","metaTitle":"","metaDescription":""}.',
     'body is Markdown, and a Markdown line break inside a JSON string must be written as \\n (a backslash and an n), never as a real newline.',
     'Do not wrap the JSON in prose or code fences.',
@@ -935,6 +1012,7 @@ export function buildGenerationPayload({
     heldSources: held,
     propertyLinks: links.map((entry) => entry.url),
     warnings,
+    coverBrief: buildCoverBrief({ topic, settings }),
     idempotency_key: topic?.id ? jobIdempotencyKey(topic.id, promptVersion) : null,
   }
 }
@@ -1048,6 +1126,22 @@ function wordCount(body) {
 }
 
 /**
+ * The brand's banned/default-move phrases (Blanc Page tone of voice). Validation
+ * surfaces them as warnings rather than hard failures: the reviewer can overrule a
+ * borderline use, and a small model that already spent the topic's attempts should
+ * not lose the draft over one adjective. The prompt forbids them; the report makes
+ * any that still slipped through visible before the human approves.
+ */
+export const BRAND_BANNED_PHRASES = [
+  'world-class', 'unparalleled', 'unforgettable', 'stunning', 'breathtaking',
+  'nestled', 'nestles', 'boasting', 'boasts', 'state-of-the-art',
+  'we are committed to', 'we strive to', 'our team of dedicated professionals',
+  'truly exceptional', 'one-of-a-kind', 'elevate your experience', 'elevate your stay',
+  'discover the magic', 'curated escape', 'seamless', 'tapestry', 'delve',
+  'it is important to note', "whether you're", 'look no further', 'in conclusion',
+]
+
+/**
  * The validation pass between DRAFT and READY_FOR_REVIEW. These are checks that
  * can be answered from the row itself; nothing here pretends to judge prose.
  *
@@ -1120,6 +1214,18 @@ export function validateDraft({ draft, settings = {}, sources = [], language = '
   }
   if (language && !/^[a-z-]+$/i.test(language)) {
     warnings.push(`unexpected language value "${language}"`)
+  }
+
+  // Brand voice, measured rather than argued: the phrases the strategy bans and the
+  // punctuation it forbids, counted on the text a reviewer is about to read.
+  const lowerBody = body.toLowerCase()
+  const banned = BRAND_BANNED_PHRASES.filter((phrase) => lowerBody.includes(phrase))
+  if (banned.length > 0) {
+    warnings.push(`brand voice: ${banned.length} banned phrase(s) need a rewrite: ${banned.slice(0, 3).join(', ')}`)
+  }
+  const exclaims = (body.match(/!/g) || []).length
+  if (exclaims > 0) {
+    warnings.push(`brand voice: ${exclaims} exclamation mark(s) -- RestNest copy never exclaims`)
   }
 
   const passed = checks.every((check) => check.passed)

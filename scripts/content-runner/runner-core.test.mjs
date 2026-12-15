@@ -16,6 +16,7 @@ import {
   flattenMessages,
   formatLine,
   hostOf,
+  imageFromResponse,
   inspectModelCatalogue,
   isHttpRetryable,
   modelsUrlOf,
@@ -502,4 +503,50 @@ test('an idle poll says something without filling the journal', () => {
   assert.equal(shouldLogIdle({ reason: 'retired_exhausted', previousReason: 'retired_exhausted', sinceLastMs: 1_000, queued: 1 }), true)
   // queue_empty claiming a queued count is the Worker contradicting itself; not news.
   assert.equal(shouldLogIdle({ reason: 'queue_empty', previousReason: 'queue_empty', sinceLastMs: 1_000, queued: 3 }), false)
+})
+
+// --- optional image generation ---------------------------------------------
+
+test('the image config is env-gated, off by default, and validated when on', () => {
+  const off = config()
+  assert.equal(off.image.enabled, false)
+  assert.equal(off.image.url, '')
+  assert.equal(off.image.size, '1536x1024')
+
+  const on = config({ IMAGE_API_URL: 'https://images.example.com/v1/images/generations/', IMAGE_API_KEY: 'k', IMAGE_MODEL: 'model-x', IMAGE_SIZE: '1024x1024', IMAGE_TIMEOUT_MS: '90000' })
+  assert.equal(on.image.enabled, true)
+  assert.equal(on.image.url, 'https://images.example.com/v1/images/generations')
+  assert.equal(on.image.model, 'model-x')
+  assert.equal(on.image.size, '1024x1024')
+  assert.equal(on.image.timeoutMs, 90_000)
+
+  // No provider URL means the cover step never runs; no key is required to boot.
+  assert.equal(config({ IMAGE_API_KEY: '' }).image.enabled, false)
+
+  assert.throws(() => config({ IMAGE_API_URL: 'ftp://images.example.com' }), ConfigError)
+  assert.throws(() => config({ IMAGE_API_URL: 'not-a-url' }), ConfigError)
+})
+
+test('imageFromResponse reads base64 and url shapes and refuses the rest', () => {
+  const b64 = imageFromResponse({ data: [{ b64_json: Buffer.from([0xff, 0xd8, 0xff, 0x00]).toString('base64') }] })
+  assert.equal(b64.ok, true)
+  assert.deepEqual([...b64.bytes], [0xff, 0xd8, 0xff, 0x00])
+
+  const url = imageFromResponse({ data: [{ url: 'https://cdn.example.com/a.jpg' }] })
+  assert.equal(url.ok, true)
+  assert.equal(url.bytes, null)
+  assert.equal(url.url, 'https://cdn.example.com/a.jpg')
+
+  // A provider URL that is not http(s) is not something the runner should fetch.
+  assert.equal(imageFromResponse({ data: [{ url: 'file:///etc/passwd' }] }).ok, false)
+  assert.equal(imageFromResponse({ data: [] }).ok, false)
+  assert.equal(imageFromResponse({}).ok, false)
+})
+
+test('IMAGE_API_KEY is treated as a secret: never inherited by the Hermes child', () => {
+  const env = childEnv({ ...baseEnv, IMAGE_API_KEY: 'image-secret', PATH: '/bin' })
+  assert.equal(env.IMAGE_API_KEY, undefined)
+  assert.equal(env.RUNNER_TOKEN, undefined)
+  assert.equal(env.RUNNER_HERMES_KEY, undefined)
+  assert.equal(env.PATH, '/bin')
 })
