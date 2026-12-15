@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-15 06:40–06:42 CET — regenerable secrets generated in place, and the unit + vhosts installed inert and syntax-tested
+
+**What "do it" could cover, measured first:** the owner's two artifacts are still absent — 0 of 6 vendor secrets filled, no `/etc/ssl/prod` — so this run does everything that does not need them, and nothing more.
+
+**Regenerable secrets, generated server-side.** `REVALIDATE_SECRET` + `VITE_REVALIDATE_SECRET` (one fresh value, both files), `GUEST_PORTAL_OTP_SECRET`, and `HOSTAWAY_CHECKOUT_IDEMPOTENCY_SECRET` (64-hex, matching the code's `/^[a-f0-9]{64}$/` check) were produced with `openssl rand -hex 32` and written only into the empty-key lines of the tree env files. No value was printed or logged. Verified by counts: Next 5→8 filled, admin 4→5 filled, the 6 vendor secrets still 0 — nothing invented; chmod 600 held.
+
+**Systemd unit installed, inert:** `/etc/systemd/system/restnest-prod.service` (draft header stripped, mirrors the staging unit at port 3002), `systemctl daemon-reload` rc=0, `is-enabled` = **disabled**. It runs nothing until the env is complete.
+
+**nginx vhosts installed, not enabled:** `/etc/nginx/sites-available/restnest-prod` and `restnest-prod-admin` (draft markers stripped) — `sites-enabled/` still holds exactly `restnest`, `restnest-preview`, `restnest-tls`, so the live nginx config is untouched and no reload was run. Syntax is proven with a throwaway test config that swapped the cert paths to the staging cert: `nginx -t` **rc=0**, test files removed afterwards.
+
+**Left for the owner, unchanged:** the vendor secrets + feature flags in the two env files, the CF origin cert at `/etc/ssl/prod/`, and the admin email for D-019. On their arrival the activation is mechanical: fill the env, enable + start the unit, symlink the vhosts, `nginx -t` + reload, then the full G3 smoke (admin shell and sitemap over 443 included), phase 4 parity and the phase 5 read-only dress rehearsal — all authorized; phase 6 still waits on the GO + scoped token. **Production untouched.**
+
 ## 2026-12-15 00:45–00:53 CET — the production tree stands on the VPS, built and internally smoked; #133 now waits only on the two owner artifacts
 
 **Lineage re-checked before building:** their `main` is still `1f09ce7` (`staging` still the dead `c9286e6` from 2026-12-02), divergence from `ff83ddb` still +10 — the tree below is built on the same base every earlier verification used.
