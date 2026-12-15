@@ -32,17 +32,16 @@ Date: 2026-12-15. Audience: the owner, and Waseem who administers the Plesk box.
 
 ## How the values move — never through chat
 
-Option A, preferred: the owner fills the two files on the VPS.
+Option A, preferred: the owner fills one file on the VPS — only the Next file has empty lines that matter.
 
 ```
 ssh -t restnest
 nano /root/restnest-prod/restnest-nextjs/.env.production
-nano /root/restnest-prod/.env.production
 ```
 
-Paste each value onto its existing empty line, save, close. The agent then verifies key-name counts only and never reads the values.
+Paste each of the six values onto its existing empty line, save, close. The admin file (`/root/restnest-prod/.env.production`) needs nothing: its four empty keys are disabled by design. The agent then verifies key-name counts only and never reads the values.
 
-Option B: one env dump from the Plesk box, applied to the same two files by whoever has the box. Same verification.
+Option B: one env dump from the Plesk box, applied to the same file by whoever has the box. Same verification.
 
 ## What we will not do
 
