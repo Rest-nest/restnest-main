@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-15 10:05 CET — the env's derivable half is derived from live evidence, and the must-get list shrinks to exactly six
+
+**Answer to "you have the env info, no?":** the public half is recovered, the secret half exists on no public surface, but almost everything in between is derivable — and now it is derived. Evidence: fresh logs `/root/scratch/rn-live-mine-0950.log`, `rn-live-dns-mine-0950.log`, `rn-live-mine2-*.log`, `rn-env-code-mine-*.log`, `rn-env-fill-0959.log`.
+
+- **Email provider = Resend.** Live DNS carries `resend._domainkey.restnest.ca`; their `.env.example:15` says resend; no Mailgun DKIM exists. `GUEST_PORTAL_EMAIL_PROVIDER=resend`; the Mailgun keys stay unused.
+- **All guest-portal feature flags = false** (guides, door codes, payments, services, support, settings, home details, plus the `NEXT_PUBLIC_` twins): their `.env.example` documents false, code treats unset as false, the only door-code string in the live guest chunk is the demo text "Door codes are never shown in this demo", and the live `guest.html` has zero door-code UI.
+- **Discount popup = false:** the live home's flight payload carries `showDiscountPopup:false` (the lone "DiscountPopup" match is that prop).
+- **GA4 = the literal placeholder:** live HTML ships `gtag/js?id=G-XXXXXXXXXX` and the string exists nowhere in the tree — the box env carries the placeholder, so `NEXT_PUBLIC_GA_MEASUREMENT_ID=G-XXXXXXXXXX` reproduces live byte-for-byte and keeps G4 head parity. A real GA4 ID later is a one-line change.
+- **Checkout = plain Hostaway redirect:** review, onsite-card, e-transfer and direct-card flags all false — live checkout page has 0 `pk_live_`, 0 review markers, 0 e-transfer; the property page's one card mention is the "4% processing fee" policy text; the map is the keyless Google embed iframe (`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` unset in prod: 0 `maps.googleapis.com` across all live bundles).
+- **Admin SPA:** `VITE_STORAGE_BUCKET` is dead (never read — `stoarge` is hardcoded in LoginPage/PhotoManager/PropertyForm), Drive is unconfigured (0 `apps.googleusercontent.com`, 0 `google.picker` in the live bundle), `VITE_GUEST_PORTAL_API_ORIGIN` has a `https://restnest.ca` code fallback, and the five `VITE_ENABLE_*` flags are false (operations panel = demo mode). Admin env now **10 filled / 4 empty**.
+- **`GUEST_SUPABASE_URL` empty is proven correct:** `guestPortalStore()` falls back to `NEXT_PUBLIC_SUPABASE_URL` and always pairs it with the main `SUPABASE_SERVICE_ROLE_KEY`, so a separate guest project cannot be the live configuration.
+
+**Result:** Next env **31 filled / 17 empty** (real-key dup check 0 — the one awk hit was a repeated `# Source:` comment line), admin **10 / 4**. The remaining empties are the exactly-six must-get values plus vendor lines the code never reads with these flags. The six — service_role, Hostaway client id/secret, Resend API key, the two sync secrets — each with its dashboard location, its do-not-rotate warning and the hand-over rules, live in the new forwardable one-pager `docs/operations/PRODUCTION_CREDENTIALS_REQUEST_2026-12-15.md`. No rebuild was run: the flags are build-time inlined and the activation pass already rebuilds both apps with the final env. Production untouched.
+
 ## 2026-12-15 06:40–06:42 CET — regenerable secrets generated in place, and the unit + vhosts installed inert and syntax-tested
 
 **What "do it" could cover, measured first:** the owner's two artifacts are still absent — 0 of 6 vendor secrets filled, no `/etc/ssl/prod` — so this run does everything that does not need them, and nothing more.

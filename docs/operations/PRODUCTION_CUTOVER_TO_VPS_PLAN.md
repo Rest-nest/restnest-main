@@ -133,7 +133,7 @@ Owner hands over the **scoped Cloudflare token** (Zone → DNS edit on `restnest
 
 ## 6. Owner-supplied items checklist
 
-1. **Env files** (phase 1): the two files above, created on the VPS with the values from the box's own env — the agent never receives the values.
+1. **Env files** (phase 1): everything derivable is already filled on the VPS by the agent — the six remaining values (`SUPABASE_SERVICE_ROLE_KEY`, `HOSTAWAY_CLIENT_ID`/`HOSTAWAY_CLIENT_SECRET`, `RESEND_API_KEY`, `GUEST_REWARDS_SYNC_SECRET`, `GUEST_HOSTAWAY_SYNC_SECRET`) are listed with their dashboard locations and hand-over rules in `docs/operations/PRODUCTION_CREDENTIALS_REQUEST_2026-12-15.md`, forwardable to Waseem as-is. The owner fills the two files on the VPS; the agent never receives the values (key-name-count verification only).
 2. **Scoped CF token** (phase 6): Zone.DNS-edit on `restnest.ca` only, handed over at GO time.
 3. **Admin account identity** (G1): the current email of the account to rebrand to `info@restnest.ca`, and who executes it (dashboard vs authorized SQL).
 4. **Plesk-mail confirmation** (G1): **confirmed by the owner 2026-12-14** ("PLEX MAIL STAYS") — the box stays up for mail (MX 10) and as rollback origin.
