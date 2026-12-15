@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-15 22:10 CET — prod rehearsal round 2: the staged instance now ships its assets, its sharp, and the corrected guest flags
+
+The second G5 dress rehearsal (`/root/scratch/rn-g5-local-20261215-r2.log`) exposed three staged-instance gaps, all fixed in place — nothing on production or in either repo tree changed:
+
+- **The standalone tree was missing its static assets and public files.** Next's standalone output carries neither `.next/static` nor `public/`; the original staging copied neither, so every file 404'd while all server-rendered checks stayed green (the first rehearsal never probed a file). Both are now copied into `.next/standalone/` and the unit restarted: `/_next/static` chunk 200, `/favicon.svg` 200, `/hero.avif` 200 image/avif 170726 B — byte-identical to live.
+- **sharp failed to load** (`ERR_DLOPEN_FAILED: libvips-cpp.so.8.18.7`): the trace kept the `@img/sharp-libvips-linux-x64` package but not its vendored library. Copying `lib/` from the main `node_modules` fixed it; the trigger was `/api/guest/payments/summary`, whose chunk imports sharp via `src/lib/guest-portal/invoice-summary.ts`.
+- **Four guest-portal flags were wrong in the staged env.** Live demonstrably serves `access`/`guide`/`support`/`services` behind auth, so `GUEST_PORTAL_{DOOR_CODES,GUIDES,SUPPORT,SERVICES}_ENABLED` are now `true` (48 keys / 15 empty unchanged) and those four routes match live's 401 exactly.
+
+Rehearsal r2 verdict: boot / home title / management h1 / three properties PASS, robots byte-equal, journal clean (the one error-shaped line is systemd's cosmetic SIGTERM marker from the restart). Three explained deltas remain: the sitemap holds 162 URLs vs live's 160 (build-time static; two properties added since live's build — live serves both pages 200), `/api/guest/payments/cards` 404 vs live 401 (Hostaway setup values — resolves with G1's vendor env), and `/api/guest/payments/summary` 401 vs live's 500 — live's box crashes on that route's sharp import, which also explains live serving unoptimized passthrough images (`w=64` returns the raw 170726 B avif) where the VPS instance resizes properly (1206 B at `w=64`). Both are intentional improvements, not regressions. The asset-gap crawl (`/root/scratch/rn-assets-gap.sh`, log `rn-assets-gap-20261215.log`) walked all 160 live sitemap URLs: 61 unique asset refs, 14 public-file refs, **0 missing**.
+
 ## 2026-12-15 21:31 CET — D-019 executed: the main admin login email is `info@restnest.ca`
 
 The owner ran the swap in the Supabase SQL editor. The address was already held by a second `super_admin` row — `users_email_partial_key` refused the update — so that row was renamed to `info-old@restnest.ca` first, then `aseel@softylus.com` took over `info@restnest.ca`: two updates in one transaction, nothing deleted, and both rows keep their roles (`admin_user_roles` keys on `user_id`). The plan's "executed last" became "executed before activation" at the owner's direction; the six-value G1 gate is unaffected. Recorded in `DECISIONS.md`, `PROJECT_STATUS.md` and the three operations docs.
