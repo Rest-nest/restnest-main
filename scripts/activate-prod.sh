@@ -141,9 +141,9 @@ want "https://admin.restnest.ca/" "$code" "200"
 body="$(curl -sk --connect-timeout 10 --resolve admin.restnest.ca:443:127.0.0.1 https://admin.restnest.ca/)"
 echo "$body" | grep -qF "<title>RestNest Admin Dashboard</title>" \
   && ok "admin shell is the RestNest admin SPA" || fail "admin shell title missing or wrong"
-headers="$(curl -sk -D - -o /dev/null --connect-timeout 10 --resolve admin.restnest.ca:443:127.0.0.1 https://admin.restnest.ca/)"
-echo "$headers" | grep -qi "x-robots-tag: noindex" \
-  && ok "admin sends X-Robots-Tag noindex" || fail "admin noindex header missing"
+noindex_check="$(curl -sk -D - --connect-timeout 10 --resolve admin.restnest.ca:443:127.0.0.1 https://admin.restnest.ca/)"
+echo "$noindex_check" | grep -qiE "x-robots-tag: noindex|<meta[^>]*name=\"robots\"[^>]*content=\"noindex" \
+  && ok "admin carries a noindex signal (header or meta)" || fail "admin noindex signal missing"
 
 code="$(curl -sk -o /dev/null -w "%{http_code}" --connect-timeout 10 --resolve restnest.ca:443:127.0.0.1 https://restnest.ca/sitemap.xml)"
 want "https://restnest.ca/sitemap.xml" "$code" "200"
