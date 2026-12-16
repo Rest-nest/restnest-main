@@ -80,3 +80,18 @@ Build and deploy: `tsc -b` + `vite build` green; dist copied to `/var/www/restne
 Bundle-name delta (recorded G4 known class): assets 52 → 53 — new `ContentAutomationManager-*.js` chunk; rehashed: `index-*`, `BlogManager-*`, `FirstPartyAnalyticsPanel-*` (the owner's in-flight recorder build now ships), and the rest. Lists kept at `/root/scratch/rn149/assets-{before,after,new,stale}.txt`.
 
 Known pending: the panel's Worker sign-in cannot complete until `content.restnest.ca` is bound (DNS step after G6b); until then the section shows the unreachable card by design. The super_admin-only visibility of the section still needs the owner's logged-in visual check.
+
+## Execution record — #151 DNS binding (executed 2026-12-16)
+
+The owner closed G6b on 2026-12-16 (recorded in the cutover plan), satisfying D-022's gate, and approved the binding. The method is the staging §12 pair — proxied CNAME plus zone route — because the Workers custom-domain API remains unusable with the tokens available:
+
+- CNAME content → restnest-prod-api.restnest.workers.dev, proxied — record c94e8e91ce9d16348efe983bd4d78c81
+- route content.restnest.ca/* → restnest-prod-api — route 1439bbf64b5148e3ae843d2daca92cb1
+- CNAME media → restnest-prod-api.restnest.workers.dev, proxied — record 26f9dabcf9db278bfe889691f3e23c84
+- route media.restnest.ca/* → restnest-prod-api — route 5045f00ec59c4431b021ec6a561ac57f
+
+Created with the designated scoped token through /root/scratch/cf-api.sh (that script is the only reader of the token; nothing else in the zone moved — preflight listed 36 records with no content/media names, and the phase-6 rollback source rn-zone-preflip.json is untouched).
+
+Verified: the API re-list shows both CNAMEs proxied and three zone routes (the staging media route untouched); edge probes with pinned IPs — content /auth/me → 401 {'error':'unauthenticated'}, media /health → 200, media /auth/me → 401 (one transient 522 on the first media probe: route-activation lag, cleared within seconds); public DNS from the Mac via 1.1.1.1 already serves both hostnames on Cloudflare edge IPs.
+
+Known next: the panel on admin.restnest.ca is now reachable — the unreachable card yields to the Worker sign-in. The media var flips (9a MEDIA_HOST, 9b MEDIA_PUBLIC_BASE_URL) wait on their own GO; the public site's image allowlist rebuild follows 9b.
