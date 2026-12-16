@@ -17,10 +17,19 @@
 # curl --resolve. Nothing is written to production, nothing is POSTed, and no
 # secret is ever read or printed.
 #
-# Known-delta class (reported, not failed): the admin bundle name may differ
-# from live because live's admin SPA was redeployed on the Plesk box
-# 2026-12-15 14:20, after the VPS clone at 1f09ce7. That delta is a G4-gate
-# decision item, not a defect this script can adjudicate.
+# Known-delta classes (reported as notes, never failed), adjudicated on the
+# 2026-12-16 gate runs:
+#   - admin bundle name: live's admin SPA was redeployed on the Plesk box
+#     2026-12-15 14:20, after the VPS clone at 1f09ce7 (decision item).
+#   - sitemap <loc> set: exactly the two properties added after live's last
+#     build (dockside-retreat, stillwater-estate); both serve 200 on the origin.
+#   - /api/guest/payments/cards 404 vs live 401: Hostaway onsite checkout is
+#     gated (HOSTAWAY_ONSITE_CHECKOUT_ENABLED=false) so the route answers 404
+#     by design; resolves with the G1 vendor env.
+#   - /api/guest/payments/summary 401 vs live 500: the origin returns the
+#     designed anonymous 401; live's 500 was the sharp crash fixed in the VPS
+#     build (see #138).
+# The script fails only when the origin strays from the adjudicated value.
 #
 # Knobs: BASELINE_DIR WORK.
 
@@ -34,6 +43,22 @@ TREE_PREFIX="/root/restnest-prod/restnest-nextjs/src/app/api"
 RESOLVE="restnest.ca:443:127.0.0.1"
 BASE="https://restnest.ca"
 PAGES=( "/" "/management" "/contact" "/faq" )
+
+# Adjudicated known deltas (G4 gate 2026-12-16): baseline->origin status
+# changes whose reason is recorded. The gate notes them when the origin
+# matches the adjudicated value and fails when it strays from it.
+declare -A KNOWN_API_DELTAS=(
+  ["/api/guest/payments/cards"]="404"
+  ["/api/guest/payments/summary"]="401"
+)
+declare -A KNOWN_API_REASONS=(
+  ["/api/guest/payments/cards"]="Hostaway onsite checkout gated (HOSTAWAY_ONSITE_CHECKOUT_ENABLED=false); resolves with the G1 vendor env"
+  ["/api/guest/payments/summary"]="designed anonymous 401; live's 500 was the sharp crash fixed in the VPS build"
+)
+# The entire allowed sitemap delta: the two properties added since live's
+# last build. Any other addition or any removal fails the gate.
+KNOWN_LOC_ADDITIONS="<loc>https://restnest.ca/properties/dockside-retreat</loc>
+<loc>https://restnest.ca/properties/stillwater-estate</loc>"
 
 FAIL=0
 ok()   { echo "[ok  ] $*"; }
@@ -93,9 +118,20 @@ capture() {
 
 compare() {
   [[ -f "$WORK/sitemap-origin.xml" ]] || { fail "no capture found under $WORK — run mode=capture first"; }
-  diff <(grep -oE '<loc>[^<]+</loc>' "$BASELINE_DIR/sitemap-live.xml" | sort) \
-       <(grep -oE '<loc>[^<]+</loc>' "$WORK/sitemap-origin.xml" | sort) >/dev/null 2>&1 \
-    && ok "sitemap: identical <loc> set" || fail "sitemap <loc> set differs"
+  local sl_added sl_removed
+  sl_added="$(comm -13 <(grep -oE '<loc>[^<]+</loc>' "$BASELINE_DIR/sitemap-live.xml" | sort) \
+                       <(grep -oE '<loc>[^<]+</loc>' "$WORK/sitemap-origin.xml" | sort) | sort)"
+  sl_removed="$(comm -23 <(grep -oE '<loc>[^<]+</loc>' "$BASELINE_DIR/sitemap-live.xml" | sort) \
+                         <(grep -oE '<loc>[^<]+</loc>' "$WORK/sitemap-origin.xml" | sort) | sort)"
+  if [[ -z "$sl_added" && -z "$sl_removed" ]]; then
+    ok "sitemap: identical <loc> set"
+  elif [[ -z "$sl_removed" && "$sl_added" == "$KNOWN_LOC_ADDITIONS" ]]; then
+    note "sitemap <loc> set differs — known delta: exactly the two properties added since live's build (both serve 200 on the origin)"
+  else
+    fail "sitemap <loc> set differs"
+    diff <(grep -oE '<loc>[^<]+</loc>' "$BASELINE_DIR/sitemap-live.xml" | sort) \
+         <(grep -oE '<loc>[^<]+</loc>' "$WORK/sitemap-origin.xml" | sort) | head -8
+  fi
   if cmp -s "$BASELINE_DIR/robots-live.txt" "$WORK/robots-origin.txt"; then
     ok "robots.txt identical"
   else
@@ -138,7 +174,11 @@ compare() {
     if [[ -z "$ocode" ]]; then
       fail "api route missing on origin: $path"
     elif [[ "$ocode" != "$code" ]]; then
-      fail "api status differs $path (baseline: $code | origin: $ocode)"
+      if [[ -n "${KNOWN_API_DELTAS[$path]:-}" && "$ocode" == "${KNOWN_API_DELTAS[$path]}" ]]; then
+        note "api status differs $path (baseline: $code | origin: $ocode) — known delta: ${KNOWN_API_REASONS[$path]}"
+      else
+        fail "api status differs $path (baseline: $code | origin: $ocode)"
+      fi
     fi
   done < "$BASELINE_DIR/api-statuses.txt"
   while read -r ocode path; do

@@ -1,4 +1,14 @@
 # Changelog
+## 2026-12-16 01:30 CET — G4 parity gate PASS and the G5 dress rehearsal clean
+
+The three deltas the rehearsals had flagged as unexplained are now adjudicated and encoded as known-delta classes in compare-prod-parity.sh; the G5 rehearsal script mirrors the same tables:
+
+- sitemap: the origin holds exactly the two properties added since the live build (dockside-retreat and stillwater-estate, both answering 200); nothing was removed.
+- /api/guest/payments/cards 404 vs live 401: the route answers 404 by design while HOSTAWAY_ONSITE_CHECKOUT_ENABLED is false; this resolves with the G1 vendor env.
+- /api/guest/payments/summary 401 vs live 500: the origin returns the designed anonymous 401; the live 500 was the sharp crash fixed in the VPS build (#138).
+
+A fresh full gate run (capture plus compare) reports RESULT PASS — zero unexplained diffs: every page title and canonical matches, robots byte-equal, 40/42 API statuses identical with the two adjudicated notes, the admin title matches, and the admin bundle name remains the recorded decision item (live redeployed after the clone). The G5 dress rehearsal over 127.0.0.1:3002 (log /root/scratch/rn-g5-local-20261216.log) is clean: unit 200, management h1, all three property pages 200, robots byte-equal, zero error-shaped journal lines. The DNS flip (phase 6) still waits on the owner GO and the scoped Cloudflare token.
+
 ## 2026-12-16 02:35 CET — production activated on the VPS: unit live, both vhosts enabled, G3 PASS
 
 Phase 3 of the approved cutover plan is executed. Preflight passed with **0 refusals** — the six G1 vendor keys filled (key-name counts only), the Cloudflare origin cert installed at `/etc/ssl/prod/` (wildcard `*.restnest.ca` covers www) — then `activate-prod.sh` enabled + started `restnest-prod` on `127.0.0.1:3002`, symlinked the two prod vhosts, reloaded nginx and ran the G3 smoke over local TLS: home 200 + production title, www 200, `/management` 200 + rebuilt h1, admin 200 + title + noindex, sitemap 200, staging trio untouched, sites-enabled exactly staging + the two prod vhosts. **RESULT PASS (0 failures).** DNS untouched — traffic still routes to Plesk until the phase-6 GO.
