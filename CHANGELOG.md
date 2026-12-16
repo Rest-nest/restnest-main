@@ -1,4 +1,9 @@
 # Changelog
+
+## 2026-12-16 03:35 CET — D-021 executed: a second owner login exists on production Supabase
+
+The owner created `hudsonargollo@gmail.com` in the Supabase dashboard (Auto Confirm) and inserted its `admin_user_roles` row in the SQL editor, then logged in at admin.restnest.ca successfully. The password never passes through any command, message or log — it is typed in the dashboard UI only. The panel native Add User path (`admin_create_user` from migration 20260715000000_admin_user_management.sql) was not exercised, so whether that migration is applied to production Supabase remains unverified. Role tier per the handed SQL unless the owner edited the value.
+
 ## 2026-12-16 02:04 CET — phase 6 executed: restnest.ca now serves from the VPS
 
 The DNS flip ran with the scoped Cloudflare token (GO given). The zone was exported to /root/scratch/rn-zone-preflip.json (36 records, mode 600, the rollback source), the grey admin record got TTL 60, and the three names moved to 77.216.136.111 with proxy on via scripts/flip-restnest-dns.py: the apex A flipped in place, the admin A flipped in place, and the grey www CNAME to restnest.ca was replaced by a direct proxied A (the CNAME routed www to the Cloudflare edge without a proxied www hostname). Mail is untouched: mail.restnest.ca, every MX and all TXT/SPF/DKIM/DMARC records match the export exactly.
