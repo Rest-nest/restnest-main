@@ -1,4 +1,16 @@
 # Changelog
+## 2026-12-16 02:35 CET — production activated on the VPS: unit live, both vhosts enabled, G3 PASS
+
+Phase 3 of the approved cutover plan is executed. Preflight passed with **0 refusals** — the six G1 vendor keys filled (key-name counts only), the Cloudflare origin cert installed at `/etc/ssl/prod/` (wildcard `*.restnest.ca` covers www) — then `activate-prod.sh` enabled + started `restnest-prod` on `127.0.0.1:3002`, symlinked the two prod vhosts, reloaded nginx and ran the G3 smoke over local TLS: home 200 + production title, www 200, `/management` 200 + rebuilt h1, admin 200 + title + noindex, sitemap 200, staging trio untouched, sites-enabled exactly staging + the two prod vhosts. **RESULT PASS (0 failures).** DNS untouched — traffic still routes to Plesk until the phase-6 GO.
+
+Three defects were found and fixed on the way:
+
+- **The cert SAN check was literal.** Both scripts grepped `DNS:$name`, which the wildcard cert (`DNS:*.restnest.ca, DNS:admin.restnest.ca, DNS:restnest.ca`) fails for `www`. Both now accept wildcard coverage for single-label subdomains.
+- **The G3 probes were rewritten.** In the first activation run the two body greps failed in the seconds after the nginx reload (transient empty captures), and the retry-flagged rewrite exposed that curl 8.5.0 on this box mis-handles `--retry`/`--retry-all-errors` (URL rejected on the retry pass, `-w` written per attempt, bodies leaked to stdout). Probes now retry in bash (`probe_code`/`probe_body`, three tries, proper three-part `--resolve`), and the script gained a standalone `smoke` mode for re-runs.
+- **The admin dist no longer serves from `/root`.** nginx serves it as `www-data`, and `/root` is mode 0700, so between the activation run (whose admin probe passed) and the first smoke re-run the vhost began answering 500 with `stat() … Permission denied` on `/root/restnest-prod/dist/index.html`. The dist is copied to `/var/www/restnest-prod-admin` (57 files) and the vhost root points there; the build artifact stays at `/root/restnest-prod/dist`.
+
+Next: G4 parity (`compare-prod-parity.sh`) and the G5 dress rehearsal. The DNS flip (phase 6) still waits on the owner GO and the scoped Cloudflare token.
+
 
 ## 2026-12-15 22:10 CET — prod rehearsal round 2: the staged instance now ships its assets, its sharp, and the corrected guest flags
 

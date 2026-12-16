@@ -8,6 +8,13 @@
 #
 # Usage: activate-prod.sh            # full activation + G3 smoke
 #        activate-prod.sh check      # preflight only, never writes anything
+#        activate-prod.sh smoke      # G3 smoke only (re-run), never writes anything
+# Exit code 0 only when every executed check passed.
+#
+# Probes retry in bash rather than with curl --retry: this box runs curl 8.5.0,
+# whose --retry/--retry-all-errors mis-handles the URL on the retry pass and
+# writes -w output once per attempt (observed: 400/000 codes and bodies leaked
+# to stdout).
 set -u
 
 MODE="${1:-activate}"
@@ -26,6 +33,82 @@ want() {
   if [[ "$2" == "$3" ]]; then ok "$1 (got $2)"; else fail "$1 (got $2, want $3)"; fi
 }
 
+# $1=host, $2=port, $3=path -> prints the HTTP status code of a local-TLS GET,
+# retrying in bash up to 3 times while curl reports total failure (code 000).
+probe_code() {
+  local c="000"
+  for i in 1 2 3; do
+    c="$(curl -sk --connect-timeout 10 --resolve "$1:$2:127.0.0.1" -o /dev/null -w "%{http_code}" "https://$1:$2$3" 2>/dev/null)"
+    [[ "$c" != "000" ]] && break
+    sleep 1
+  done
+  printf '%s' "$c"
+}
+
+# $1=host, $2=port, $3=path, remaining args pass through to curl -> prints the
+# body (headers too when -D - is passed), retrying in bash on empty replies.
+probe_body() {
+  local out=""
+  for i in 1 2 3; do
+    out="$(curl -sk --connect-timeout 10 --resolve "$1:$2:127.0.0.1" "$@" "https://$1:$2$3" 2>/dev/null)"
+    [[ -n "$out" ]] && break
+    sleep 1
+  done
+  printf '%s' "$out"
+}
+
+smoke() {
+  echo "==> G3 internal smoke (GETs only, Host headers over the local TLS)"
+
+  code="$(probe_code restnest.ca 443 /)"
+  want "https://restnest.ca/" "$code" "200"
+  probe_body restnest.ca 443 / | grep -qF "<title>Luxury Vacation Rentals in British Columbia | RestNest</title>" \
+    && ok "home carries the production title" || fail "home title missing or wrong"
+
+  code="$(probe_code www.restnest.ca 443 /)"
+  want "https://www.restnest.ca/" "$code" "200"
+
+  code="$(probe_code restnest.ca 443 /management)"
+  want "https://restnest.ca/management" "$code" "200"
+  probe_body restnest.ca 443 /management | grep -qF "Local expertise for your vacation rental." \
+    && ok "management carries the rebuilt heading" || fail "management heading missing or wrong"
+
+  code="$(probe_code admin.restnest.ca 443 /)"
+  want "https://admin.restnest.ca/" "$code" "200"
+  probe_body admin.restnest.ca 443 / | grep -qF "<title>RestNest Admin Dashboard</title>" \
+    && ok "admin shell is the RestNest admin SPA" || fail "admin shell title missing or wrong"
+  probe_body admin.restnest.ca 443 / -D - | grep -qiE "x-robots-tag: noindex|<meta[^>]*name=\"robots\"[^>]*content=\"noindex" \
+    && ok "admin carries a noindex signal (header or meta)" || fail "admin noindex signal missing"
+
+  code="$(probe_code restnest.ca 443 /sitemap.xml)"
+  want "https://restnest.ca/sitemap.xml" "$code" "200"
+
+  echo "==> staging untouched"
+
+  code="$(probe_code staging.restnest.ca 443 /)"
+  want "staging :443 still answers" "$code" "200"
+  code="$(probe_code staging.restnest.ca 8443 /)"
+  want "staging :8443 preview still answers" "$code" "200"
+  code="$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 5 http://127.0.0.1:3001/)"
+  want "staging preview unit on 3001 still answers" "$code" "200"
+
+  after="$(ls /etc/nginx/sites-enabled/ | sort | tr '\n' ' ')"
+  [[ "$after" == "restnest restnest-preview restnest-prod restnest-prod-admin restnest-tls " ]] \
+    && ok "sites-enabled is the staging set plus exactly the two prod vhosts" \
+    || fail "unexpected sites-enabled after activation: $after"
+}
+
+if [[ "$MODE" == "smoke" ]]; then
+  smoke
+  echo
+  if (( FAIL == 0 )); then
+    echo "RESULT PASS (0 failures) - G3 smoke only, no writes made"
+  else
+    echo "RESULT FAIL ($FAIL failure(s))"
+  fi
+  exit $(( FAIL == 0 ? 0 : 1 ))
+fi
+
 echo "==> preflight (read-only; nothing changes if any check fails)"
 
 [[ -f /etc/systemd/system/$UNIT.service ]] \
@@ -42,9 +125,15 @@ done
 if [[ -r "$CERT" && -r "$KEY" ]]; then
   openssl x509 -in "$CERT" -noout -checkend 0 >/dev/null 2>&1 \
     && ok "certificate not expired" || fail "certificate is expired"
+  san="$(openssl x509 -in "$CERT" -noout -ext subjectAltName 2>/dev/null)"
   for name in restnest.ca www.restnest.ca admin.restnest.ca; do
-    openssl x509 -in "$CERT" -noout -ext subjectAltName 2>/dev/null | grep -q "DNS:$name" \
-      && ok "cert covers $name" || fail "cert does not cover $name"
+    if echo "$san" | grep -Fq "DNS:$name"; then
+      ok "cert covers $name"
+    elif [[ "$name" == *.restnest.ca ]] && echo "$san" | grep -Fq 'DNS:*.restnest.ca'; then
+      ok "cert covers $name (wildcard)"
+    else
+      fail "cert does not cover $name"
+    fi
   done
   cert_hash="$(openssl x509 -in "$CERT" -noout -pubkey | openssl sha256)"
   key_hash="$(openssl pkey -in "$KEY" -pubout 2>/dev/null | openssl sha256)"
@@ -119,48 +208,7 @@ systemctl reload nginx
 want "nginx reload" "$?" "0"
 
 echo
-echo "==> G3 internal smoke (GETs only, Host headers over the local TLS)"
-
-code="$(curl -sk -o /dev/null -w "%{http_code}" --connect-timeout 10 --resolve restnest.ca:443:127.0.0.1 https://restnest.ca/)"
-want "https://restnest.ca/" "$code" "200"
-body="$(curl -sk --connect-timeout 10 --resolve restnest.ca:443:127.0.0.1 https://restnest.ca/)"
-echo "$body" | grep -qF "<title>Luxury Vacation Rentals in British Columbia | RestNest</title>" \
-  && ok "home carries the production title" || fail "home title missing or wrong"
-
-code="$(curl -sk -o /dev/null -w "%{http_code}" --connect-timeout 10 --resolve www.restnest.ca:443:127.0.0.1 https://www.restnest.ca/)"
-want "https://www.restnest.ca/" "$code" "200"
-
-body="$(curl -sk --connect-timeout 10 --resolve restnest.ca:443:127.0.0.1 https://restnest.ca/management)"
-code="$(curl -sk -o /dev/null -w "%{http_code}" --connect-timeout 10 --resolve restnest.ca:443:127.0.0.1 https://restnest.ca/management)"
-want "https://restnest.ca/management" "$code" "200"
-echo "$body" | grep -qF "Local expertise for your vacation rental." \
-  && ok "management carries the rebuilt heading" || fail "management heading missing or wrong"
-
-code="$(curl -sk -o /dev/null -w "%{http_code}" --connect-timeout 10 --resolve admin.restnest.ca:443:127.0.0.1 https://admin.restnest.ca/)"
-want "https://admin.restnest.ca/" "$code" "200"
-body="$(curl -sk --connect-timeout 10 --resolve admin.restnest.ca:443:127.0.0.1 https://admin.restnest.ca/)"
-echo "$body" | grep -qF "<title>RestNest Admin Dashboard</title>" \
-  && ok "admin shell is the RestNest admin SPA" || fail "admin shell title missing or wrong"
-noindex_check="$(curl -sk -D - --connect-timeout 10 --resolve admin.restnest.ca:443:127.0.0.1 https://admin.restnest.ca/)"
-echo "$noindex_check" | grep -qiE "x-robots-tag: noindex|<meta[^>]*name=\"robots\"[^>]*content=\"noindex" \
-  && ok "admin carries a noindex signal (header or meta)" || fail "admin noindex signal missing"
-
-code="$(curl -sk -o /dev/null -w "%{http_code}" --connect-timeout 10 --resolve restnest.ca:443:127.0.0.1 https://restnest.ca/sitemap.xml)"
-want "https://restnest.ca/sitemap.xml" "$code" "200"
-
-echo "==> staging untouched"
-
-code="$(curl -sk -o /dev/null -w "%{http_code}" --connect-timeout 10 --resolve staging.restnest.ca:443:127.0.0.1 https://staging.restnest.ca/)"
-want "staging :443 still answers" "$code" "200"
-code="$(curl -sk -o /dev/null -w "%{http_code}" --connect-timeout 10 --resolve staging.restnest.ca:8443:127.0.0.1 https://staging.restnest.ca:8443/)"
-want "staging :8443 preview still answers" "$code" "200"
-code="$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 5 http://127.0.0.1:3001/)"
-want "staging preview unit on 3001 still answers" "$code" "200"
-
-after="$(ls /etc/nginx/sites-enabled/ | sort | tr '\n' ' ')"
-[[ "$after" == "restnest restnest-preview restnest-prod restnest-prod-admin restnest-tls " ]] \
-  && ok "sites-enabled is the staging set plus exactly the two prod vhosts" \
-  || fail "unexpected sites-enabled after activation: $after"
+smoke
 
 echo
 if (( FAIL == 0 )); then
@@ -169,3 +217,4 @@ if (( FAIL == 0 )); then
 else
   echo "RESULT FAIL ($FAIL failure(s))"
 fi
+exit $(( FAIL == 0 ? 0 : 1 ))

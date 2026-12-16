@@ -20,9 +20,15 @@ DEST_DIR=/etc/ssl/prod
 
 echo "==> validating certificate"
 openssl x509 -in "$CERT" -noout -checkend 0 >/dev/null || { echo "certificate is expired" >&2; exit 1; }
+san="$(openssl x509 -in "$CERT" -noout -ext subjectAltName)"
 for name in restnest.ca www.restnest.ca admin.restnest.ca; do
-  openssl x509 -in "$CERT" -noout -ext subjectAltName | grep -q "DNS:$name" \
-    || { echo "certificate does not cover $name" >&2; exit 1; }
+  if echo "$san" | grep -Fq "DNS:$name"; then
+    continue
+  fi
+  if [[ "$name" == *.restnest.ca ]] && echo "$san" | grep -Fq 'DNS:*.restnest.ca'; then
+    continue  # the wildcard covers any single-label subdomain
+  fi
+  echo "certificate does not cover $name" >&2; exit 1
 done
 
 cert_hash="$(openssl x509 -in "$CERT" -noout -pubkey | openssl sha256)"
