@@ -61,3 +61,22 @@ The live blog gains the automated content pipeline: the runner drafts articles t
 4. Panel: the Content Automation section is visible to `super_admin` only.
 
 Implementation note: the production admin SPA authenticates against Supabase while the panel endpoints live on the prod Worker, so the ported panel carries its own Worker login (a seeded admin user in prod D1). This keeps production Supabase credentials in exactly one place (D-020) — the Worker never holds them.
+
+## Execution record — 7.3 Admin UI port (executed 2026-12-16)
+
+Patch `/root/scratch/rn149/rn149-port.patch` (apply with `git apply -p2`), 6 files against `/root/restnest-prod` at HEAD 1f09ce7:
+
+- NEW `src/lib/restnest-admin.ts` — Worker content-service client; API base pinned to `https://content.restnest.ca` (`VITE_RESTNEST_API_ORIGIN` override), `credentials:'include'`; only `RestnestApiError`/`restnestFetch`/`workerMe`/`workerLogin`/`workerLogout` (no `/admin/rows` CRUD — prod blog and stats stay on Supabase, D-020).
+- NEW `src/hooks/useContentAutomation.ts` — worker-only port (legacy automation-api branch dropped); the jobs read degrades to an empty queue on failure.
+- NEW `src/components/admin/ContentAutomationManager.tsx` — staging manager plus a scoped Worker login gate: `workerMe` → signed-out card (`workerLogin` + `is_admin` check) / forbidden / unreachable (with the DNS hint) / ready; sign-out logs out of the Worker only, never the Supabase session.
+- MOD `src/App.tsx` — lazy route `'content'`; `SUPER_ADMIN_ONLY_SECTIONS` gains `'content'`.
+- MOD `src/components/admin/Sidebar.tsx` — nav item "Content Automation" (FileText), `adminOnly: true`.
+- MOD `src/components/admin/BlogManager.tsx` — null-safe guards only (title/category/publish_date/tags). `BlogForm`/`useBlogPosts` intentionally not ported: their Worker-mode forms would write the empty prod D1 mirror; the prod blog stays Supabase.
+
+D-016 checks: the patch applies clean to a clean HEAD worktree and to the real tree (the tree carries the owner's uncommitted analytics-recorder work; the hunks were placed not to overlap it). Reverse-apply check passes (`git apply -R --check -p2`) — the rollback is the reverse patch.
+
+Build and deploy: `tsc -b` + `vite build` green; dist copied to `/var/www/restnest-prod-admin` (53 assets; 47 stale hashed chunks pruned, `.htaccess` untouched). Headless Chrome: `admin.restnest.ca` renders the Supabase login page with no page errors.
+
+Bundle-name delta (recorded G4 known class): assets 52 → 53 — new `ContentAutomationManager-*.js` chunk; rehashed: `index-*`, `BlogManager-*`, `FirstPartyAnalyticsPanel-*` (the owner's in-flight recorder build now ships), and the rest. Lists kept at `/root/scratch/rn149/assets-{before,after,new,stale}.txt`.
+
+Known pending: the panel's Worker sign-in cannot complete until `content.restnest.ca` is bound (DNS step after G6b); until then the section shows the unreachable card by design. The super_admin-only visibility of the section still needs the owner's logged-in visual check.
