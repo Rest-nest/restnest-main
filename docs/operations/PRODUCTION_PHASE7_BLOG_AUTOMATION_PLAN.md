@@ -1,0 +1,61 @@
+# Phase 7 — Blog automation on production (mini-plan)
+
+Status: **draft for owner GO** · 2026-12-16 · reads as a standalone mini-plan under `PRODUCTION_CUTOVER_TO_VPS_PLAN.md` phase 7 (D-020). Nothing here is executed; every section ends at a GO/NO-GO gate.
+
+## Goal
+
+The live blog gains the automated content pipeline: the runner drafts articles through Hermes, the owner reviews them in a Content Automation panel on the production admin SPA, and an approved article is published into the existing production Supabase `blog_posts` table (with its cover in a production R2 bucket), which is what the live blog page already reads. Human approval before publishing is unchanged (ADR-004).
+
+## What production already has (measured 2026-12-16)
+
+- The admin SPA served at admin.restnest.ca ships the analytics panel and the rebuilt `/management` page, but **no Content Automation section** — the panel exists only in the main repo's staging admin SPA (task #43) and must be ported.
+- The public site's blog page reads `blog_posts` from production Supabase and is untouched.
+- `SUPABASE_SERVICE_ROLE_KEY` is already present in `/root/restnest-prod/restnest-nextjs/.env.production` (key name verified; value never read). That is the one place production Supabase credentials live, per D-020.
+- The staging pipeline — the template — runs on the VPS today: Worker `restnest-staging-api` (wrangler `database_id` `6db8f37a-…`, R2 bucket `restnest-staging-media`), `restnest-content-runner.service` (`User=restnest-runner`, `EnvironmentFile=/etc/restnest/content-runner.env`, `ExecStart=node /usr/local/lib/restnest-content-runner/run-drafts.mjs`), and `restnest-hermes-proxy.service` (the loopback OpenAI-compatible gateway to Hermes, shared).
+- Branded generation (the RestNest voice prompt and 4:3 typeset covers) ships inside the runner and needs no separate work.
+
+## Components
+
+### 7.1 Cloudflare resources (new, isolated per D-020)
+
+- Worker `restnest-prod-api` — the same `worker/` code with a prod wrangler config; routes under a new origin hostname, proposed `content.restnest.ca` (proxied, zone-scoped, same pattern as `media-staging.restnest.ca`).
+- D1 `restnest-prod-content` — fresh database, `worker/migrations` applied; never the staging D1.
+- R2 `restnest-prod-media` — public bucket for blog covers, served under a media hostname (proposed `media.restnest.ca`, custom domain on the bucket).
+- Deploy path: a prod variant of `deploy-worker.sh`. **Gate item:** wrangler deploys need a Cloudflare token with Workers + D1 + R2 scopes; the phase-6 token was DNS/zone-scoped, so the owner either extends it or hands a second scoped token (values never harvested — the self-fill routine applies).
+
+### 7.2 Production runner
+
+- New systemd unit `restnest-content-runner-prod`, `User=restnest-runner`, `EnvironmentFile=/etc/restnest/content-runner-prod.env` (owner-filled, 0600, values never read — key-name count verification only), a `run-drafts.mjs` variant pointed at the prod Worker and prod Supabase.
+- Publish step: the runner POSTs the approved article to Supabase REST with `SUPABASE_SERVICE_ROLE_KEY` (D-020's recommended path) and uploads the cover to prod R2.
+- Hermes proxy unit is reused as-is (loopback, no new exposure).
+
+### 7.3 Admin UI port
+
+- Port the Content Automation panel + BlogManager from the main repo's admin SPA into `/root/restnest-prod/src` (D-016 pattern: a reviewable patch, `git apply --check` on a clean worktree of their tree, reverse-apply rollback), API base pointed at `content.restnest.ca`.
+- Build and copy the new dist to `/var/www/restnest-prod-admin`; the admin bundle-name delta this creates is a recorded known class in the G4 gate.
+
+### 7.4 Rehearsal and first publish
+
+- One real draft through the deployed prod queue into the review list (no publish) — verified in the panel.
+- Preflight for the publish step: owner runs a read-only column check on `blog_posts` in the SQL editor so the insert matches the live blog page's render contract (handed query, no secrets).
+
+## Gates and sequencing
+
+- 7.1 resources — GO after the wrangler-token question is settled.
+- 7.2 runner — GO after the owner fills the prod runner env file.
+- 7.3 UI port — GO after the patch builds clean and the admin panel loads with the new section.
+- 7.5 first publish — GO on the article itself (ADR-004).
+- **Sequencing:** start after G6b closes the 48 h post-flip window, unless the owner directs otherwise.
+
+## Risks and rollback
+
+- The only production write in the whole plan is the `blog_posts` insert (reversible: unpublish/delete the row). Everything else is new isolated resources whose deletion restores nothing and touches nothing.
+- D1 quota: staging taught us the usage lesson (task #108); the prod plan carries a usage watch from day one.
+- Rollback for the UI port is the reverse patch; for the runner it is `systemctl disable --now`; for the Worker/D1/R2 it is deleting the prod resources (staging untouched).
+
+## Open decisions for the owner
+
+1. Cloudflare credentials for wrangler (extend the existing token's scopes or a second token).
+2. Hostnames: `content.restnest.ca` and `media.restnest.ca` as proposed.
+3. Draft cadence (how many per day).
+4. Panel visibility: `super_admin` only, or all admin roles.
