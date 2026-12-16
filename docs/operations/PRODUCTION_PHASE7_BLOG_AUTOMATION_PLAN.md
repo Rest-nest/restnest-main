@@ -95,3 +95,16 @@ Created with the designated scoped token through /root/scratch/cf-api.sh (that s
 Verified: the API re-list shows both CNAMEs proxied and three zone routes (the staging media route untouched); edge probes with pinned IPs — content /auth/me → 401 {'error':'unauthenticated'}, media /health → 200, media /auth/me → 401 (one transient 522 on the first media probe: route-activation lag, cleared within seconds); public DNS from the Mac via 1.1.1.1 already serves both hostnames on Cloudflare edge IPs.
 
 Known next: the panel on admin.restnest.ca is now reachable — the unreachable card yields to the Worker sign-in. The media var flips (9a MEDIA_HOST, 9b MEDIA_PUBLIC_BASE_URL) wait on their own GO; the public site's image allowlist rebuild follows 9b.
+
+## Execution record — #151 media flips and allowlist (executed 2026-12-16)
+
+Owner GO for both flips the same day. Staging's two-deploy discipline kept: 9a and 9b are separate commits and separate wrangler deploys, each with the full prod probe set (DNS_READY=1).
+
+- 9a (`0e31912`): `MEDIA_HOST = "media.restnest.ca"` — worker version `21837f39-e4b6-4450-b793-1fb1e59f8a75`. All probes green; the media origin's first `/health` probe needed one retry (edge propagation of the new version), then refused `/health` 404, refused `POST /auth/login` 404, set no cookie. `MEDIA_PUBLIC_BASE_URL` deliberately stayed on the workers.dev base during 9a, so no stored URL moved until the cookieless host was proven.
+- 9b (`51f2b04`): `MEDIA_PUBLIC_BASE_URL = "https://media.restnest.ca/media"` — worker version `d01e430a-47ae-4fdd-a1bf-15a5b10d7ab1`; the deploy output's binding list names the new base. The same probe set ran green again, including the content.restnest.ca path over real DNS.
+
+Prod-specific note: staging's 9b assertion (grep-count the catalog for the new host) has no prod twin — prod D1 holds no public catalog by design (D-020). The first media.restnest.ca URLs in production will come from the first runner draft (7.4) and are verified by the owner in the panel.
+
+Public site allowlist (owner-approved in the same GO): `remotePatterns` in the prod tree's next.config.js gained `media.restnest.ca` (uncommitted, per the D-016 prod-tree convention). Rebuild rc=0; standalone re-synced (public/ 28 entries, .next/static); `restnest-prod` restarted and active; https://restnest.ca/ 200 with the production title. The optimizer probe proves the pattern is live: a media.restnest.ca URL answers `url parameter is valid but upstream response is invalid` (allowed, fetch attempted — no object exists yet), while `attacker.example` answers `url parameter is not allowed` (gated). Same distinction staging §13 recorded.
+
+Rollbacks: 9a = empty `MEDIA_HOST` and redeploy; 9b = restore the workers.dev base and redeploy (stored URLs are rewritten at read time, nothing persisted); allowlist = drop the one pattern block and rebuild.
