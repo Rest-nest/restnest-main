@@ -186,3 +186,19 @@ Remaining owner items: the runner still reports `publication=no image=no` until 
 the SUPABASE and IMAGE_API env lines (key-name count verification only), so the three queued
 publication jobs wait on that; the two gate-held drafts need a human decision (edit or re-queue).
 
+## Execution record — local image API (executed 2026-12-16)
+
+The owner chose local image generation over an external API. The VPS has no GPU (8 cores, 23 GB RAM,
+383 GB free), so covers are generated on CPU by a self-hosted OpenAI-compatible service:
+`restnest-image-api.service` runs `scripts/content-runner/image-api/app.py` (FastAPI) from a venv at
+/opt/restnest-image-api, bound to 127.0.0.1:7860 only, sandboxed like the runner (NoNewPrivileges,
+ProtectSystem=full, ProtectHome, MemoryMax 20G, OMP_NUM_THREADS=8) as user `restnest-image`. Model:
+SDXL-Lightning 8-step (Apache 2.0) over the SDXL base (Open RAIL++-M) — commercial use OK, no external
+API key. It speaks the runner's contract exactly: POST /v1/images/generations {model,prompt,n,size} →
+{"data":[{"b64_json":…}]}; guidance pinned to 0.0 as Lightning requires; requested sizes mapped to the
+SDXL aspect-ratio buckets. Measured live: pipeline loads in ~21 s, one brand-cover prompt (1536x1024)
+in 190 s. Runner env handed to the owner: IMAGE_API_URL=http://127.0.0.1:7860/v1/images/generations,
+IMAGE_MODEL=sdxl-lightning-8step, IMAGE_SIZE=1536x1024, IMAGE_TIMEOUT_MS=600000; IMAGE_API_KEY is not
+needed (the loopback service ignores bearer). The SUPABASE lines are still pending for publication.
+
+
