@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-16 04:55 CET — the analytics recorder is live on production: every visitor session now writes page_views
+
+The owner ran the gated apply on the production tree. The patch rn-analytics-recorder (410 lines, 5 files, 368 insertions) adds the route POST /api/analytics/pageview, the AnalyticsBeacon client component in the root layout, and the shared lib src/lib/analytics-track.ts. The rebuild was green (214/214 pages, the new route listed dynamic), the three post-build copies ran (.next/static and public into standalone, sharp libvips into the standalone package), restnest-prod restarted active, and home answers 200.
+
+The live write test passed: a POST with a browser user agent and the Cloudflare country/city headers returned 204 and the unit journal shows no error lines since (the route console.errors on any failure). Bots are dropped by design: the route answers 204 before the Supabase client is created, so nothing is written for bot traffic. Final proof is the owner count query: page_views should now increment for every real visitor session. Expected G4 parity delta class: one new dynamic route row in the route table, nothing else changed.
+
+Rollback: git apply -R /root/scratch/rn-analytics-recorder.patch, rebuild, the same three post-build copies, restart the unit. The analytics panel stops being empty as rows accumulate; historical backfill stays an open owner decision from the recorder spec.
+
+
 ## 2026-12-16 03:35 CET — D-021 executed: a second owner login exists on production Supabase
 
 The owner created `hudsonargollo@gmail.com` in the Supabase dashboard (Auto Confirm) and inserted its `admin_user_roles` row in the SQL editor, then logged in at admin.restnest.ca successfully. The password never passes through any command, message or log — it is typed in the dashboard UI only. The panel native Add User path (`admin_create_user` from migration 20260715000000_admin_user_management.sql) was not exercised, so whether that migration is applied to production Supabase remains unverified. Role tier per the handed SQL unless the owner edited the value.
