@@ -3795,7 +3795,11 @@ export default {
 
     try {
       if (url.pathname === '/health') {
-        return json({ ok: true, service: 'restnest-staging-api', environment: env.ENVIRONMENT ?? 'unset' }, 200, headers)
+        // Each deployment names itself from its environment: staging keeps its
+        // historical name and the prod bundle stops answering with it (the prod
+        // deploy probe failed on exactly this before the name was derived).
+        const service = String(env.ENVIRONMENT ?? '') === 'production' ? 'restnest-prod-api' : 'restnest-staging-api'
+        return json({ ok: true, service, environment: env.ENVIRONMENT ?? 'unset' }, 200, headers)
       }
 
       if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname.startsWith('/media/')) {

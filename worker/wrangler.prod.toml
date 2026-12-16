@@ -23,7 +23,7 @@ MEDIA_HOST = ""
 binding = "DB"
 database_name = "restnest-prod-content"
 # Filled by scripts/deploy-worker-prod.sh on first run (create-if-missing).
-database_id = ""
+database_id = "0817bfee-8bca-47f9-a38f-666191c92775"
 
 [[r2_buckets]]
 binding = "restnest_prod_media"
