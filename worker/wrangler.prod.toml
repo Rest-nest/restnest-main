@@ -11,10 +11,10 @@ ENVIRONMENT = "production"
 # the one surface that talks to this Worker, with its own Worker login.
 ALLOWED_ORIGINS = "https://admin.restnest.ca"
 PUBLIC_ADMIN_ORIGIN = "https://admin.restnest.ca"
-# Day-one value: the Worker's own origin. After G6b binds media.restnest.ca, a
-# follow-up deploy flips this to https://media.restnest.ca/media (the staging
-# step-9b discipline: absolute URLs flip only once the cookieless host answers).
-MEDIA_PUBLIC_BASE_URL = "https://restnest-prod-api.restnest.workers.dev/media"
+# 9b (executed 2026-12-16): the cookieless host answers (9a's gate is live), so
+# emitted media URLs move to it. Rollback: restore the workers.dev base and
+# redeploy — stored URLs are rewritten at read time, nothing persisted.
+MEDIA_PUBLIC_BASE_URL = "https://media.restnest.ca/media"
 # 9a (executed 2026-12-16): bound post-G6b, so the cookieless media-origin
 # gate fires for this host. Rollback: empty the value and redeploy.
 MEDIA_HOST = "media.restnest.ca"
