@@ -1,0 +1,30 @@
+name = "restnest-prod-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+ENVIRONMENT = "production"
+# The production admin SPA (admin.restnest.ca) is the only deployed caller of
+# this Worker: CORS echo, the cookie-bearing write gate (RN-S1) and /media
+# script reads (RN-S5) all key off this list. The prod SPA authenticates
+# against Supabase for its existing screens; the Content Automation panel is
+# the one surface that talks to this Worker, with its own Worker login.
+ALLOWED_ORIGINS = "https://admin.restnest.ca"
+PUBLIC_ADMIN_ORIGIN = "https://admin.restnest.ca"
+# Day-one value: the Worker's own origin. After G6b binds media.restnest.ca, a
+# follow-up deploy flips this to https://media.restnest.ca/media (the staging
+# step-9b discipline: absolute URLs flip only once the cookieless host answers).
+MEDIA_PUBLIC_BASE_URL = "https://restnest-prod-api.restnest.workers.dev/media"
+# Empty until the media hostname is bound post-G6b (staging's step-8 order).
+# Empty is the safe value: the media-origin gate never fires.
+MEDIA_HOST = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "restnest-prod-content"
+# Filled by scripts/deploy-worker-prod.sh on first run (create-if-missing).
+database_id = ""
+
+[[r2_buckets]]
+binding = "restnest_prod_media"
+bucket_name = "restnest-prod-media"
