@@ -294,6 +294,29 @@ export function claimableQueuedCountQuery(maxAttempts?: number): SqlQuery
 export function isStale(claimedAtIso: string | null | undefined, nowMs: number, seconds?: number): boolean
 export function jobIdempotencyKey(topicId: string, promptVersion?: string): string
 
+export const PUBLICATION_MAX_ATTEMPTS: number
+export interface PublicationJobRow {
+  id: string
+  article_id: string | null
+  scheduled_at: string | null
+  status: 'queued' | 'running' | 'success' | 'failed'
+  attempts: number
+  published_at: string | null
+  last_error: string | null
+  claimed_at: string | null
+  created_at: string
+  updated_at: string | null
+  slug: string | null
+  title: string | null
+}
+export function publicationJobRow(row: RawRow | null | undefined): PublicationJobRow | null
+export function oldestQueuedPublicationJob(): SqlQuery
+export function claimPublicationJobQuery(id: string, now: string, maxAttempts?: number): SqlQuery
+export function hasStalePublicationJobQuery(olderThanIso: string): SqlQuery
+export function reapStalePublicationJobsQuery(now: string, olderThanIso: string): SqlQuery
+export function reportPublicationOutcomeQuery(id: string, now: string, errorText: string | null, nextStatus: string): SqlQuery
+export function publicationQueuedCountQuery(maxAttempts?: number): SqlQuery
+
 export function weeklyPlan(input: {
   weeklyTarget?: number
   generatedThisWeek?: number

@@ -19,8 +19,12 @@
 #
 # Nothing here reads somebody else's credential file and no secret is echoed: the
 # token is generated, written, and piped straight into wrangler in one process.
-# Production restnest.ca is out of scope -- the runner refuses it, and this script
-# demands a typed confirmation before it will even write that origin down.
+# Production is reachable only through a deliberate path: the origin gate demands
+# a typed confirmation and writes RUNNER_ALLOW_PRODUCTION_ORIGIN=1, the Supabase
+# publication prompts only appear under INCLUDE_PUBLICATION_ENV=1, and a
+# production install must pass --no-worker-secret because the inline wrangler
+# push targets the *staging* Worker config (deploy-worker-prod.sh pushes
+# HUDS_RUNNER_TOKEN to the prod Worker).
 set -euo pipefail
 
 REPO="${REPO:-/root/restnest-main}"
@@ -28,15 +32,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/lib/restnest-content-runner}"
 ENV_FILE="${ENV_FILE:-/etc/restnest/content-runner.env}"
 WORK_DIR="${WORK_DIR:-/var/lib/restnest-content-runner}"
-UNIT_NAME="restnest-content-runner"
+# Overridable so the same script installs the production unit side by side with
+# the staging one (UNIT_NAME=restnest-content-runner-prod + its own ENV_FILE,
+# INSTALL_DIR and WORK_DIR), and so the dry-run harness can redirect the systemd
+# paths. The template file name is separate: the repo can hold one template
+# while two installed units are rendered from it.
+UNIT_NAME="${UNIT_NAME:-restnest-content-runner}"
+UNIT_TEMPLATE="${UNIT_TEMPLATE:-restnest-content-runner.service}"
 # The code the service runs, in one place, because `run-drafts.mjs` imports the others and
 # only these files are copied out of the repo. A new module that is not listed here installs
 # a runner that cannot start: ERR_MODULE_NOT_FOUND at the next restart, which is the worst
 # possible moment to discover it. That is not hypothetical -- worker-transport.mjs was added
 # to run-drafts.mjs without touching this list, and the runner would have died on its next
 # restart with the queue left unclaimed.
-RUNNER_CODE_FILES=(runner-core.mjs worker-transport.mjs run-drafts.mjs)
-RUNNER_FILES=("${RUNNER_CODE_FILES[@]}" "$UNIT_NAME.service")
+RUNNER_CODE_FILES=(runner-core.mjs worker-transport.mjs publication-executor.mjs run-drafts.mjs)
+RUNNER_FILES=("${RUNNER_CODE_FILES[@]}" "$UNIT_TEMPLATE")
 # Overridable so the script can be exercised against a scratch directory (the harness
 # in scripts/content-runner/) without touching a real systemd path.
 UNIT_FILE="${UNIT_FILE:-/etc/systemd/system/${UNIT_NAME}.service}"
@@ -145,8 +155,11 @@ fi
 
 API_ORIGIN=""
 ask API_ORIGIN "Worker origin" "https://staging.restnest.ca"
+PRODUCTION_ORIGIN=""
 case "$API_ORIGIN" in
-  *"://restnest.ca" | *"://restnest.ca/" | *"://www.restnest.ca" | *"://www.restnest.ca/")
+  *"://restnest.ca" | *"://restnest.ca/" | *"://www.restnest.ca" | *"://www.restnest.ca/" | \
+  *"://content.restnest.ca" | *"://content.restnest.ca/" | \
+  *"://restnest-prod-api.restnest.workers.dev" | *"://restnest-prod-api.restnest.workers.dev/")
     echo "!! $API_ORIGIN is production. A runner writes blog_posts rows, so it needs" \
          "written approval and RUNNER_ALLOW_PRODUCTION_ORIGIN=1 in $ENV_FILE." >&2
     read -r -p "   type PRODUCTION to continue: " confirm
@@ -154,6 +167,7 @@ case "$API_ORIGIN" in
       echo "aborted"
       exit 1
     fi
+    PRODUCTION_ORIGIN=1
     ;;
 esac
 
@@ -225,11 +239,46 @@ if [[ "$RUNNER_MODE" == "http" ]]; then
   fi
 fi
 
+# --- publication: the Supabase bridge (D-020) ------------------------------
+# The runner alone holds the Supabase service key that writes the live blog, so
+# both halves are kept out of a default install: the prompts only appear under
+# INCLUDE_PUBLICATION_ENV=1, and values already in the env file are preserved on
+# a re-run whether or not the prompts were asked. A re-run with the gate off is
+# a routine redeploy, so it must not silently drop the publication credential.
+SUPABASE_URL=""
+SUPABASE_KEY=""
+if [[ -f "$ENV_FILE" ]]; then
+  SUPABASE_URL="$(sed -n 's/^SUPABASE_URL=//p' "$ENV_FILE" | head -1)"
+  SUPABASE_KEY="$(sed -n 's/^SUPABASE_SERVICE_ROLE_KEY=//p' "$ENV_FILE" | head -1)"
+fi
+if [[ "${INCLUDE_PUBLICATION_ENV:-0}" == "1" ]]; then
+  ask SUPABASE_URL "Supabase REST base (empty disables the publication step)" "https://supabase.restnest.ca"
+  if [[ -n "$SUPABASE_URL" && "$SUPABASE_URL" != https://* ]]; then
+    echo "SUPABASE_URL must be https (the service key never travels http)" >&2
+    exit 1
+  fi
+  if [[ -n "$SUPABASE_URL" ]]; then
+    if [[ -n "$SUPABASE_KEY" ]]; then
+      echo "==> keeping the stored Supabase service key"
+    else
+      ask_hidden SUPABASE_KEY "Supabase service-role key (hidden; the runner writes blog_posts with it)"
+      if [[ -z "$SUPABASE_KEY" ]]; then
+        echo "SUPABASE_URL was set but the key is empty; disabling the publication step" >&2
+        SUPABASE_URL=""
+      fi
+    fi
+  fi
+else
+  if [[ -n "$SUPABASE_URL" || -n "$SUPABASE_KEY" ]]; then
+    echo "==> keeping the stored publication configuration"
+  fi
+fi
+
 umask 077
 {
   echo "# RestNest content runner -- written by scripts/content-runner/install-runner.sh"
   echo "# Root-only (0600). systemd reads it as PID 1 before dropping to $RUNNER_USER,"
-  echo "# and run-drafts.mjs strips RUNNER_TOKEN from the Hermes child environment."
+  echo "# and run-drafts.mjs strips the write credentials from the Hermes child environment."
   echo "RUNNER_TOKEN=$TOKEN"
   echo "RUNNER_MODE=$RUNNER_MODE"
   echo "RUNNER_API_ORIGIN=$API_ORIGIN"
@@ -237,9 +286,12 @@ umask 077
   if [[ -n "$HERMES_BIN" ]]; then echo "RUNNER_HERMES_BIN=$HERMES_BIN"; fi
   echo "RUNNER_POLL_SECONDS=20"
   echo "RUNNER_MAX_JOBS=1"
+  if [[ -n "$PRODUCTION_ORIGIN" ]]; then echo "RUNNER_ALLOW_PRODUCTION_ORIGIN=1"; fi
   if [[ -n "$HERMES_URL" ]]; then echo "RUNNER_HERMES_URL=$HERMES_URL"; fi
   if [[ -n "$HERMES_MODEL" ]]; then echo "RUNNER_HERMES_MODEL=$HERMES_MODEL"; fi
   if [[ -n "$HERMES_KEY" ]]; then echo "RUNNER_HERMES_KEY=$HERMES_KEY"; fi
+  if [[ -n "$SUPABASE_URL" ]]; then echo "SUPABASE_URL=$SUPABASE_URL"; fi
+  if [[ -n "$SUPABASE_KEY" ]]; then echo "SUPABASE_SERVICE_ROLE_KEY=$SUPABASE_KEY"; fi
 } >"$ENV_FILE"
 chmod 600 "$ENV_FILE"
 chown root:root "$ENV_FILE"
@@ -281,10 +333,11 @@ sed -e "s|@NODE@|$NODE_BIN|g" \
   -e "s|@ENV_FILE@|$ENV_FILE|g" \
   -e "s|@INSTALL_DIR@|$INSTALL_DIR|g" \
   -e "s|@WORK_DIR@|$WORK_DIR|g" \
+  -e "s|@UNIT_NAME@|$UNIT_NAME|g" \
   -e "s|@PROTECT_HOME@|$PROTECT_HOME|g" \
   -e "s|@INACCESSIBLE_PATHS@|$INACCESSIBLE_PATHS|g" \
   -e "s|@PROXY_UNIT@|${PROXY_UNIT:+$PROXY_UNIT.service}|g" \
-  "$SCRIPT_DIR/$UNIT_NAME.service" >"$UNIT_FILE"
+  "$SCRIPT_DIR/$UNIT_TEMPLATE" >"$UNIT_FILE"
 echo "==> wrote $UNIT_FILE"
 
 # --- the model gateway, which is a separate trust zone ---------------------

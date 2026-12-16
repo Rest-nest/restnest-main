@@ -121,7 +121,9 @@ chmod 755 "$BIN_DIR/systemd-run"
 
 # Prompt order in install-runner.sh, for anyone adding a question:
 #   user, mode, [create? -- only when the account is missing], api origin,
-#   [http: url, model, key, proxy user, provider, y/n]  /  [cli: hermes bin]
+#   [production confirm -- only when the origin matches the production gate],
+#   [http: url, model, key, proxy user, provider, y/n]  /  [cli: hermes bin],
+#   [publication: supabase url, supabase key -- only under INCLUDE_PUBLICATION_ENV=1]
 # `id` is not stubbed, so on a box where restnest-runner already exists the create? prompt
 # never appears and every later answer shifts up by one -- which is how the api-origin
 # assertion started failing here after the real install created the account. run_case takes
@@ -148,6 +150,7 @@ drive_installer() { # <case name> <output file> <user> <mode> <answers...>
     UNIT_FILE="$case_dir/$name.service" \
     PROXY_UNIT_FILE="$case_dir/proxy.service" \
     RUN_SYSTEMD_DIR="$STUB_DIR/run-systemd" \
+    INCLUDE_PUBLICATION_ENV="${INCLUDE_PUBLICATION_ENV:-0}" \
     REPO="$REPO_DIR" \
     bash "$INSTALLER" --no-worker-secret >"$out" 2>&1 || true
 }
@@ -245,6 +248,34 @@ assert 'cli wants no proxy unit'       'Wants=network-online.target ' "$(grep '^
 assert_absent   'no proxy unit written'    'restnest-hermes-proxy.service' "$STUB_DIR/legacy/proxy.service"
 assert_contains 'warns about sudo+docker'  'root-equivalent reach' "$STUB_DIR/legacy/out"
 assert 'no runner placeholders left'     '0' "$(grep -c '@[A-Z_]*@' "$UNIT_L" || true)"
+
+echo "==> case 5: production install with the publication bridge"
+# The phase-7 production shape: a production origin, the typed PRODUCTION confirm, and
+# the gated Supabase prompts. The prod preview host is the origin the rehearsal uses
+# before content.restnest.ca exists in DNS, so the gate must cover it too.
+INCLUDE_PUBLICATION_ENV=1 \
+  run_case prod dryrun-runner http \
+    "https://restnest-prod-api.restnest.workers.dev" PRODUCTION "" "" "" "" "" y \
+    "https://supabase.restnest.ca" "test-key-value"
+ENV_P="$STUB_DIR/prod/content-runner.env"
+UNIT_P="$STUB_DIR/prod/prod.service"
+[[ -f "$ENV_P" ]] || { echo "installer produced no env file"; sed -n '1,80p' "$STUB_DIR/prod/out"; exit 1; }
+assert_contains 'prod origin recorded'      'RUNNER_API_ORIGIN=https://restnest-prod-api.restnest.workers.dev' "$ENV_P"
+assert_contains 'production opt-in written' 'RUNNER_ALLOW_PRODUCTION_ORIGIN=1' "$ENV_P"
+assert_contains 'supabase url recorded'     'SUPABASE_URL=https://supabase.restnest.ca' "$ENV_P"
+assert_contains 'supabase key recorded'     'SUPABASE_SERVICE_ROLE_KEY=test-key-value' "$ENV_P"
+assert 'unit journal id rendered'          'SyslogIdentifier=restnest-content-runner' "$(grep '^SyslogIdentifier=' "$UNIT_P")"
+assert 'no runner placeholders left'       '0' "$(grep -c '@[A-Z_]*@' "$UNIT_P" || true)"
+
+echo "==> case 6: a re-run without the gate keeps the publication credentials"
+# A routine redeploy (no INCLUDE_PUBLICATION_ENV) must not silently drop the Supabase
+# credential the first run recorded. The stored bearer and the stored service key skip
+# their prompts, so this run answers fewer questions than case 5.
+drive_installer prod "$STUB_DIR/prod/out6" dryrun-runner http \
+  "https://restnest-prod-api.restnest.workers.dev" PRODUCTION "" "" "" "" y
+assert_contains 'service key survives a plain re-run' 'SUPABASE_SERVICE_ROLE_KEY=test-key-value' "$ENV_P"
+assert_contains 'url survives a plain re-run'         'SUPABASE_URL=https://supabase.restnest.ca' "$ENV_P"
+assert_contains 'says it kept the publication config' 'keeping the stored publication configuration' "$STUB_DIR/prod/out6"
 
 echo "==> case 4: a bad mode is refused, not installed"
 if printf 'someuser\nssh\n' | env \

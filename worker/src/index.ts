@@ -3,14 +3,17 @@ import type { D1Adapter } from './adapter'
 import { buildOverview, mediaInternalHosts, overviewQueries, resolveRange } from './analytics-overview.mjs'
 import {
   PROMPT_VERSION,
+  PUBLICATION_MAX_ATTEMPTS,
   STALE_JOB_SECONDS,
   acceptedCoverUrl,
   articleRow,
   booleanFlag,
   buildGenerationPayload,
   claimJobQuery,
+  claimPublicationJobQuery,
   claimableQueuedCountQuery,
   hasStaleJobQuery,
+  hasStalePublicationJobQuery,
   isApprovedUrl,
   isHtmlBody,
   jobIdempotencyKey,
@@ -18,12 +21,17 @@ import {
   jsonList,
   markdownToHtml,
   oldestQueuedJob,
+  oldestQueuedPublicationJob,
   normalizeDomain,
   parseDraft,
   pickPropertiesForTopic,
   planTransition,
+  publicationJobRow,
+  publicationQueuedCountQuery,
   reapStaleJobsQuery,
+  reapStalePublicationJobsQuery,
   reportOutcomeJobQuery,
+  reportPublicationOutcomeQuery,
   selectCoverImage,
   settingsRow,
   terminaliseExhaustedJobQuery,
@@ -1789,7 +1797,10 @@ async function revalidateBlog(slug: string, env: Env): Promise<Record<string, un
     return { revalidated: false, reason: 'REVALIDATE_API_ORIGIN and REVALIDATE_SECRET are not configured on the Worker' }
   }
   if (!/^[a-z0-9-]+$/.test(slug)) return { revalidated: false, reason: 'unsafe article slug' }
-  if (origin.replace(/^https?:\/\//, '').split('/')[0] === 'restnest.ca') {
+  if (origin.replace(/^https?:\/\//, '').split('/')[0] === 'restnest.ca' && env.ENVIRONMENT !== 'production') {
+    // On staging a Worker misconfigured with the production origin must not poke
+    // the live site's cache; the production Worker revalidating restnest.ca is the
+    // design, not the accident.
     return { revalidated: false, reason: 'refusing to revalidate the production origin from staging' }
   }
   try {
@@ -2034,6 +2045,10 @@ async function handleContentArticleTransition(context: RouteContext, id: string)
   const action = contentText(body.action, 40).toLowerCase()
   const reviewerId = String(admin.id ?? '')
   const now = nowIso()
+  // D-020: on production the site reads Supabase blog_posts, the Worker holds no
+  // Supabase credential, and a publish enqueues a publication job instead of
+  // flipping the D1 row itself. Staging keeps the single-request flip.
+  const production = String(context.env.ENVIRONMENT ?? '') === 'production'
 
   try {
     const settings = await contentSettings(context.db)
@@ -2152,6 +2167,38 @@ async function handleContentArticleTransition(context: RouteContext, id: string)
     let revalidation: Record<string, unknown> | undefined
     if (action === 'publish') {
       if (!blogPostId) return json({ error: 'article_is_not_linked_to_a_blog_post' }, 409, headers)
+
+      if (production) {
+        // Enqueue, never flip. The D1 blog_posts row stays Draft until the
+        // publication complete handler confirms the Supabase write, so the panel's
+        // mirror cannot get ahead of the live site. A second publish click while a
+        // job is still queued or running reuses it (the state machine would refuse
+        // the transition anyway; this is the idempotency belt).
+        const pending = await context.db.first<{ id: string, status: string }>(
+          `SELECT "id", "status" FROM "content_publication_jobs"
+            WHERE "article_id" = ? AND "status" IN ('queued', 'running')
+            ORDER BY "created_at" DESC LIMIT 1`,
+          [id],
+        )
+        if (pending) {
+          return json({
+            ok: true, articleId: id, status: plan.to, actor: plan.actor, blogPostId,
+            publication: { jobId: String(pending.id), status: String(pending.status) },
+          }, 200, headers)
+        }
+        const publicationId = crypto.randomUUID()
+        await context.db.run(
+          `INSERT INTO "content_publication_jobs" ("id", "article_id", "scheduled_at", "status",
+             "attempts", "published_at", "last_error", "idempotency_key", "created_at", "updated_at")
+           VALUES (?, ?, ?, 'queued', 0, NULL, NULL, ?, ?, ?)`,
+          [publicationId, id, now, `publish-${id}-${now}`, now, now],
+        )
+        return json({
+          ok: true, articleId: id, status: plan.to, actor: plan.actor, blogPostId,
+          publication: { jobId: publicationId, status: 'queued' },
+        }, 200, headers)
+      }
+
       const presentation = await articlePresentation(context, effective)
       const current = await context.db.first<{ author: string, featured_image_url: string | null }>(
         `SELECT "author", "featured_image_url" FROM "blog_posts" WHERE "id" = ? LIMIT 1`,
@@ -2178,9 +2225,9 @@ async function handleContentArticleTransition(context: RouteContext, id: string)
       )
       await context.db.run(
         `INSERT INTO "content_publication_jobs" ("id", "article_id", "scheduled_at", "status", "attempts",
-           "published_at", "idempotency_key", "created_at")
-         VALUES (?, ?, ?, 'success', 1, ?, ?, ?)`,
-        [crypto.randomUUID(), id, now, now, `publish-${id}-${now}`, now],
+           "published_at", "idempotency_key", "created_at", "updated_at")
+         VALUES (?, ?, ?, 'success', 1, ?, ?, ?, ?)`,
+        [crypto.randomUUID(), id, now, now, `publish-${id}-${now}`, now, now],
       )
       revalidation = await revalidateBlog(String(article.slug ?? ''), context.env)
     }
@@ -2718,6 +2765,266 @@ async function handleContentJobFail(context: RouteContext, id: string): Promise<
     return json({ ok: true, job_status: status, attempts: attempts + 1 }, 200, headers)
   } catch (error) {
     return contentError(context, error, headers, 'fail_report_failed')
+  }
+}
+
+// --- publication queue -----------------------------------------------------
+//
+// On production the site reads Supabase blog_posts, the Worker holds no
+// Supabase credential (D-020), and the publish transition enqueues a
+// content_publication_jobs row instead of flipping the D1 mirror. The runner
+// claims the job here, receives the fully computed blog_posts row, writes it to
+// Supabase with the service key it alone holds, and reports back. Staging never
+// creates a queued row -- its publishes flip in-request and record a 'success'
+// audit row -- so these endpoints exist on staging but stay inert, which keeps
+// the two environments on one bundle.
+
+async function handleContentPublications(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const limit = boundedInt(context.url.searchParams.get('limit'), 50, 1, 200)
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(
+      `SELECT p.*, a."slug", a."title" FROM "content_publication_jobs" p
+         LEFT JOIN "content_articles" a ON a."id" = p."article_id"
+        ORDER BY p."created_at" DESC LIMIT ?`,
+      [limit],
+    )
+    return json({ publications: rows.map((row) => publicationJobRow(row)) }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers)
+  }
+}
+
+async function handleContentPublicationClaim(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const denied = await requireContentRunner(context, headers)
+  if (denied) return denied
+
+  const now = nowIso()
+  try {
+    const olderThan = new Date(Date.now() - STALE_JOB_SECONDS * 1000).toISOString()
+
+    // Same read-before-write discipline as the generation claim: the poll runs
+    // every ~20 seconds against a normally empty queue, and the UPDATE costs a
+    // D1 write even when it matches nothing. Ask first; write only to reap.
+    const staleCheck = hasStalePublicationJobQuery(olderThan)
+    if (await context.db.first<{ one: number }>(staleCheck.sql, staleCheck.params)) {
+      const stale = reapStalePublicationJobsQuery(now, olderThan)
+      await context.db.run(stale.sql, stale.params)
+    }
+
+    // The new accounting cannot leave a `queued` row at the attempts cap -- a
+    // report counts the attempt and the failure path only re-queues below the
+    // cap -- but the head-of-line guard mirrors the generation claim so a future
+    // accounting change cannot silently starve the queue again.
+    let retired = 0
+    let candidate: { id: string } | null = null
+    for (let pick = 0; pick < CONTENT_CLAIM_PICKS; pick += 1) {
+      const headQuery = oldestQueuedPublicationJob()
+      const head = await context.db.first<{ id: string; attempts: number | null }>(
+        headQuery.sql,
+        headQuery.params,
+      )
+      if (!head) break
+      if (Number(head.attempts ?? 0) < PUBLICATION_MAX_ATTEMPTS) {
+        candidate = { id: head.id }
+        break
+      }
+      retired += await context.db.run(
+        `UPDATE "content_publication_jobs"
+            SET "status" = 'failed', "updated_at" = ?,
+                "last_error" = COALESCE(NULLIF("last_error", ''), 'attempts exhausted without a report')
+          WHERE "id" = ? AND "status" = 'queued' AND "attempts" >= ?`,
+        [now, head.id, PUBLICATION_MAX_ATTEMPTS],
+      )
+    }
+
+    if (!candidate) {
+      const countQuery = publicationQueuedCountQuery(PUBLICATION_MAX_ATTEMPTS)
+      const queued = await context.db.first<{ count: number }>(countQuery.sql, countQuery.params)
+      const idle: Record<string, unknown> = { job: null, queued: Number(queued?.count ?? 0) }
+      if (retired > 0) idle.retired_exhausted = retired
+      return json(idle, 200, headers)
+    }
+
+    const claim = claimPublicationJobQuery(candidate.id, now, PUBLICATION_MAX_ATTEMPTS)
+    const changes = await context.db.run(claim.sql, claim.params)
+    if (changes !== 1) return json({ job: null, reason: 'claim_taken' }, 200, headers)
+
+    const job = await context.db.first<Record<string, unknown>>(
+      `SELECT p.*, a."slug", a."title" FROM "content_publication_jobs" p
+         LEFT JOIN "content_articles" a ON a."id" = p."article_id" WHERE p."id" = ?`,
+      [candidate.id],
+    )
+    const article = await context.db.first<Record<string, unknown>>(
+      `SELECT "id", "title", "slug", "body", "blog_post_id", "topic_id", "category",
+         "featured_image_url", "excerpt"
+         FROM "content_articles" WHERE "id" = ? LIMIT 1`,
+      [String(job?.article_id ?? '')],
+    )
+    if (!article) {
+      // An article that vanished cannot be published by any retry, so this is a
+      // terminal failure and it is recorded without spending an attempt, exactly
+      // like the generation claim's 'topic is gone' path.
+      await context.db.run(
+        `UPDATE "content_publication_jobs" SET "status" = 'failed', "last_error" = 'article is gone',
+           "updated_at" = ? WHERE "id" = ?`,
+        [now, candidate.id],
+      )
+      return json({ job: null, reason: 'article_missing' }, 200, headers)
+    }
+    const blogPost = await context.db.first<Record<string, unknown>>(
+      `SELECT * FROM "blog_posts" WHERE "id" = ? LIMIT 1`,
+      [String(article.blog_post_id ?? '')],
+    )
+    if (!blogPost) {
+      await context.db.run(
+        `UPDATE "content_publication_jobs" SET "status" = 'failed', "last_error" = 'blog post is gone',
+           "updated_at" = ? WHERE "id" = ?`,
+        [now, candidate.id],
+      )
+      return json({ job: null, reason: 'blog_post_missing' }, 200, headers)
+    }
+
+    const presentation = await articlePresentation(context, article)
+    // The full row the runner writes to Supabase. Every field is computed here so
+    // the runner only transports bytes, and it matches the staging flip
+    // branch-by-branch so the two environments cannot publish different content.
+    const blogPostPayload = {
+      id: String(blogPost.id),
+      title: String(article.title ?? ''),
+      slug: String(article.slug ?? ''),
+      excerpt: contentText(blogPost.excerpt ?? article.excerpt, CONTENT_LIMITS.excerpt),
+      content: presentation.html,
+      author: bylineFor(blogPost.author),
+      category: contentText(article.category ?? blogPost.category, 120) || 'Guide',
+      tags: jsonList(blogPost.tags),
+      // Only fill a missing cover, never replace one: the generated pick is
+      // already on the row from the draft write, so anything different here was
+      // set by a person in BlogManager.
+      featured_image_url: blogPost.featured_image_url ?? presentation.cover?.url ?? null,
+      status: 'Published',
+      is_featured: Number(blogPost.is_featured ?? 0) === 1,
+      publish_date: now.slice(0, 10),
+      updated_at: now,
+    }
+
+    return json({ job: publicationJobRow(job), blog_post: blogPostPayload }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'publication_claim_failed')
+  }
+}
+
+async function handleContentPublicationComplete(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const denied = await requireContentRunner(context, headers)
+  if (denied) return denied
+
+  const now = nowIso()
+  try {
+    const job = await context.db.first<Record<string, unknown>>(
+      `SELECT * FROM "content_publication_jobs" WHERE "id" = ? LIMIT 1`,
+      [id],
+    )
+    if (!job) return json({ error: 'job_not_found' }, 404, headers)
+    if (job.status !== 'running') return json({ error: 'job_is_not_running', status: job.status }, 409, headers)
+
+    // The report applies first, guarded on 'running', so a reap that beat this
+    // request cannot leave a success record on a row another runner is about to
+    // re-claim -- the 409 is what tells the runner its report arrived late and
+    // must not be retried. Only a report that actually applied gets the flip.
+    const outcome = reportPublicationOutcomeQuery(id, now, null, 'success')
+    const changes = await context.db.run(outcome.sql, outcome.params)
+    if (changes !== 1) return json({ error: 'job_is_not_running' }, 409, headers)
+
+    // Flip the D1 mirror only after the runner confirmed the Supabase write, so
+    // the panel can never show Published ahead of the live site. The live row is
+    // the source of truth for readers; these updates are the panel's mirror, and
+    // a failure here costs only that mirror, not the publish.
+    const article = await context.db.first<{ blog_post_id: string | null; slug: string | null }>(
+      `SELECT "blog_post_id", "slug" FROM "content_articles" WHERE "id" = ? LIMIT 1`,
+      [String(job.article_id ?? '')],
+    )
+    if (article?.blog_post_id) {
+      await context.db.run(
+        `UPDATE "blog_posts" SET "status" = 'Published', "publish_date" = ?, "updated_at" = ?
+          WHERE "id" = ?`,
+        [now.slice(0, 10), now, article.blog_post_id],
+      )
+    }
+    // published_at mirrors what a staging publish writes at transition time;
+    // COALESCE keeps a later re-publish from rewinding the first date.
+    await context.db.run(
+      `UPDATE "content_articles" SET "published_at" = COALESCE("published_at", ?), "updated_at" = ?
+        WHERE "id" = ?`,
+      [now, now, String(job.article_id ?? '')],
+    )
+    const revalidation = await revalidateBlog(String(article?.slug ?? ''), context.env)
+    return json({ ok: true, job_status: 'success', revalidation }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'publication_complete_failed')
+  }
+}
+
+async function handleContentPublicationFail(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const denied = await requireContentRunner(context, headers)
+  if (denied) return denied
+
+  const body = await readContentBody(context, headers)
+  if (body instanceof Response) return body
+
+  const now = nowIso()
+  try {
+    const job = await context.db.first<Record<string, unknown>>(
+      `SELECT "id", "status", "attempts" FROM "content_publication_jobs" WHERE "id" = ? LIMIT 1`,
+      [id],
+    )
+    if (!job) return json({ error: 'job_not_found' }, 404, headers)
+
+    const attempts = Number(job.attempts ?? 0)
+    const status = attempts + 1 >= PUBLICATION_MAX_ATTEMPTS ? 'failed' : 'queued'
+    const outcome = reportPublicationOutcomeQuery(
+      id,
+      now,
+      contentText(body.error, CONTENT_LIMITS.errorText) || 'runner reported a failure',
+      status,
+    )
+    const changes = await context.db.run(outcome.sql, outcome.params)
+    if (changes !== 1) return json({ error: 'job_is_not_running' }, 409, headers)
+    return json({ ok: true, job_status: status, attempts: attempts + 1 }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'publication_fail_report_failed')
+  }
+}
+
+async function handleContentPublicationRetry(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+
+  const now = nowIso()
+  try {
+    const job = await context.db.first<Record<string, unknown>>(
+      `SELECT "id", "status", "attempts" FROM "content_publication_jobs" WHERE "id" = ? LIMIT 1`,
+      [id],
+    )
+    if (!job) return json({ error: 'job_not_found' }, 404, headers)
+    // Only a terminal failure is re-queued. A queued or running row needs no
+    // retry, and a success row is the audit trail of a publish that happened --
+    // the state machine's PUBLISHED -> ARCHIVED rule exists precisely because a
+    // re-publish must go through this endpoint, not through a transition.
+    if (job.status !== 'failed') return json({ error: 'job_is_not_failed', status: job.status }, 409, headers)
+    await context.db.run(
+      `UPDATE "content_publication_jobs" SET "status" = 'queued', "attempts" = 0,
+         "last_error" = NULL, "claimed_at" = NULL, "updated_at" = ? WHERE "id" = ?`,
+      [now, id],
+    )
+    return json({ ok: true, job_status: 'queued', attempts: 0 }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'publication_retry_failed')
   }
 }
 
@@ -3555,6 +3862,17 @@ export default {
       }
       if (url.pathname.startsWith('/admin/content/jobs/') && url.pathname.endsWith('/fail') && request.method === 'POST') {
         return await handleContentJobFail(context, decodeURIComponent(url.pathname.replace('/admin/content/jobs/', '').replace(/\/fail$/, '')))
+      }
+      if (url.pathname === '/admin/content/publications' && request.method === 'GET') return await handleContentPublications(context)
+      if (url.pathname === '/admin/content/publications/claim' && request.method === 'POST') return await handleContentPublicationClaim(context)
+      if (url.pathname.startsWith('/admin/content/publications/') && url.pathname.endsWith('/complete') && request.method === 'POST') {
+        return await handleContentPublicationComplete(context, decodeURIComponent(url.pathname.replace('/admin/content/publications/', '').replace(/\/complete$/, '')))
+      }
+      if (url.pathname.startsWith('/admin/content/publications/') && url.pathname.endsWith('/fail') && request.method === 'POST') {
+        return await handleContentPublicationFail(context, decodeURIComponent(url.pathname.replace('/admin/content/publications/', '').replace(/\/fail$/, '')))
+      }
+      if (url.pathname.startsWith('/admin/content/publications/') && url.pathname.endsWith('/retry') && request.method === 'POST') {
+        return await handleContentPublicationRetry(context, decodeURIComponent(url.pathname.replace('/admin/content/publications/', '').replace(/\/retry$/, '')))
       }
       if (url.pathname.startsWith('/admin/content/articles/') && url.pathname.endsWith('/transition') && request.method === 'POST') {
         return await handleContentArticleTransition(context, decodeURIComponent(url.pathname.replace('/admin/content/articles/', '').replace(/\/transition$/, '')))

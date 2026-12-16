@@ -473,6 +473,98 @@ export function jobIdempotencyKey(topicId, promptVersion = PROMPT_VERSION) {
   return `generate-${topicId}-${promptVersion}`
 }
 
+// --- publication queue -----------------------------------------------------
+//
+// content_publication_jobs is the phase-7 bridge between a publish and the live
+// site. On staging a publish flips the D1 blog_posts row in the same request and
+// records a 'success' row for the audit trail, so no queued row is ever created
+// there. On production (D-020) the site reads Supabase blog_posts, the Worker
+// holds no Supabase credential, and the publish enqueues instead: the runner
+// claims the job, writes the post with the service key it alone holds, and
+// reports back. These queries are the publication twin of the generation ones
+// above, with the same accounting: a claim spends nothing, a report counts an
+// attempt, and a stale running row goes back to the queue rather than wedging it.
+
+export const PUBLICATION_MAX_ATTEMPTS = 3
+
+export function publicationJobRow(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    article_id: row.article_id ?? null,
+    scheduled_at: row.scheduled_at ?? null,
+    status: row.status,
+    attempts: Number(row.attempts ?? 0),
+    published_at: row.published_at ?? null,
+    last_error: row.last_error ?? null,
+    claimed_at: row.claimed_at ?? null,
+    created_at: row.created_at,
+    updated_at: row.updated_at ?? null,
+    // Joined by the list handler, absent on a plain row read.
+    slug: row.slug ?? null,
+    title: row.title ?? null,
+  }
+}
+
+export function oldestQueuedPublicationJob() {
+  return {
+    sql: `SELECT "id", "attempts" FROM "content_publication_jobs"
+           WHERE "status" = 'queued'
+           ORDER BY "created_at" ASC
+           LIMIT 1`,
+    params: [],
+  }
+}
+
+/** Atomic like the generation claim: only the runner whose UPDATE matched holds the job. */
+export function claimPublicationJobQuery(id, now, maxAttempts = PUBLICATION_MAX_ATTEMPTS) {
+  return {
+    sql: `UPDATE "content_publication_jobs"
+             SET "status" = 'running', "claimed_at" = ?, "updated_at" = ?
+           WHERE "id" = ? AND "status" = 'queued' AND "attempts" < ?`,
+    params: [now, now, id, maxAttempts],
+  }
+}
+
+export function hasStalePublicationJobQuery(olderThanIso) {
+  return {
+    sql: `SELECT 1 AS one FROM "content_publication_jobs"
+           WHERE "status" = 'running' AND "claimed_at" IS NOT NULL AND "claimed_at" < ?
+           LIMIT 1`,
+    params: [olderThanIso],
+  }
+}
+
+export function reapStalePublicationJobsQuery(now, olderThanIso) {
+  return {
+    sql: `UPDATE "content_publication_jobs"
+             SET "status" = 'queued', "claimed_at" = NULL, "updated_at" = ?,
+                 "last_error" = COALESCE("last_error", 'claim expired without a result')
+           WHERE "status" = 'running' AND "claimed_at" IS NOT NULL AND "claimed_at" < ?`,
+    params: [now, olderThanIso],
+  }
+}
+
+/** The only place a publication attempt is counted. Guarded on status='running'
+ * so a late report cannot resurrect a reaped row; success stamps published_at. */
+export function reportPublicationOutcomeQuery(id, now, errorText, nextStatus) {
+  return {
+    sql: `UPDATE "content_publication_jobs"
+             SET "status" = ?, "attempts" = "attempts" + 1, "claimed_at" = NULL,
+                 "last_error" = ?, "updated_at" = ?, "published_at" = ?
+           WHERE "id" = ? AND "status" = 'running'`,
+    params: [nextStatus, errorText, now, nextStatus === 'success' ? now : null, id],
+  }
+}
+
+export function publicationQueuedCountQuery(maxAttempts = PUBLICATION_MAX_ATTEMPTS) {
+  return {
+    sql: `SELECT COUNT(*) AS count FROM "content_publication_jobs"
+           WHERE "status" = 'queued' AND "attempts" < ?`,
+    params: [maxAttempts],
+  }
+}
+
 /**
  * Weekly batch sizing. `generatedThisWeek` counts automation drafts created in
  * the last seven days, exactly as the admin-server route did.

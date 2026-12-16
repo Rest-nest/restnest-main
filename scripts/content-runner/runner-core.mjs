@@ -52,9 +52,13 @@ export const DEFAULT_HERMES_MODEL = 'upstage/solar-mini-4-5:free'
 /**
  * Production guard. restnest.ca and staging.restnest.ca are different D1 bases,
  * but a copied env file would point a runner at live content, and a runner writes
- * blog_posts rows. Production needs a deliberate, explicit opt-in.
+ * blog_posts rows. Production needs a deliberate, explicit opt-in. The two extra
+ * entries are the phase-7 production surface: content.restnest.ca is the D-022
+ * hostname for the prod Worker, and restnest-prod-api.restnest.workers.dev is the
+ * deploy preview of the same Worker, which the runner may be pointed at during a
+ * rehearsal before the DNS record exists.
  */
-export const PRODUCTION_HOSTS = ['restnest.ca', 'www.restnest.ca']
+export const PRODUCTION_HOSTS = ['restnest.ca', 'www.restnest.ca', 'content.restnest.ca', 'restnest-prod-api.restnest.workers.dev']
 
 export class ConfigError extends Error {
   constructor(message) {
@@ -84,6 +88,15 @@ Environment (see install-runner.sh, which prompts for the secrets):
   RUNNER_CLAIM_TIMEOUT_MS        ceiling for a claim round trip (default 10000)
   RUNNER_TRANSPORT_CONNECT_TIMEOUT_MS  socket phase of a Worker round trip (default 4000)
   RUNNER_ALLOW_PRODUCTION_ORIGIN must be '1' to point at restnest.ca
+
+Publication (optional; the publication step is disabled until both SUPABASE
+variables are set, and both must be set together):
+  SUPABASE_URL                   Supabase REST base, e.g. https://supabase.restnest.ca
+                                 (https is enforced -- the service key never travels
+                                 the loopback HTTP path)
+  SUPABASE_SERVICE_ROLE_KEY      service-role key the runner writes blog_posts with
+                                 (never logged; the Worker never holds it)
+  RUNNER_PUBLICATION_TIMEOUT_MS  ceiling for one publish round trip (default 30000)
 
 Cover images (optional; the cover step is disabled until IMAGE_API_URL is set):
   IMAGE_API_URL                  OpenAI-compatible image generations endpoint, e.g.
@@ -216,6 +229,26 @@ export function readConfig(env = process.env) {
   }
   if (config.image.enabled && !/^https?:\/\//.test(config.image.url)) {
     throw new ConfigError(`IMAGE_API_URL is not an http(s) origin: ${config.image.url}`)
+  }
+
+  // The publication step is the phase-7 Supabase bridge: the Worker claims a
+  // publish, computes the full blog_posts row, and this process writes it with
+  // the service-role key it alone holds (D-020). Both halves or neither -- a
+  // half-set configuration is a typo, not a state to run in -- and https is
+  // enforced because the service key must never travel the loopback HTTP path.
+  const supabaseUrl = String(env.SUPABASE_URL || '').trim().replace(/\/+$/, '')
+  const supabaseKey = String(env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
+  if ((supabaseUrl === '') !== (supabaseKey === '')) {
+    throw new ConfigError('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set together, or not at all')
+  }
+  if (supabaseUrl && !/^https:\/\//.test(supabaseUrl)) {
+    throw new ConfigError(`SUPABASE_URL must be https (the service key never travels http): ${supabaseUrl}`)
+  }
+  config.publication = {
+    enabled: supabaseUrl !== '',
+    supabaseUrl,
+    serviceRoleKey: supabaseKey,
+    timeoutMs: clampNumber(env.RUNNER_PUBLICATION_TIMEOUT_MS, 30_000, 5_000, 120_000),
   }
 
   if (mode === 'http' && !config.http.key) {
@@ -414,12 +447,13 @@ export function usageFromReport(report) {
 /**
  * Environment keys that are credentials rather than configuration.
  */
-export const SECRET_ENV_KEYS = ['RUNNER_TOKEN', 'RUNNER_HERMES_KEY', 'IMAGE_API_KEY']
+export const SECRET_ENV_KEYS = ['RUNNER_TOKEN', 'RUNNER_HERMES_KEY', 'IMAGE_API_KEY', 'SUPABASE_SERVICE_ROLE_KEY']
 
 /**
- * The Hermes child must not inherit the queue's write credential. An agent with
- * tool access has no reason to hold a token that can post drafts, and a prompt
- * injection in a research source should not be able to reach it.
+ * The Hermes child must not inherit the queue's write credentials. An agent with
+ * tool access has no reason to hold a token that can post drafts or a Supabase
+ * key that can write the live blog, and a prompt injection in a research source
+ * should not be able to reach either.
  */
 export function childEnv(env = process.env) {
   const out = {}

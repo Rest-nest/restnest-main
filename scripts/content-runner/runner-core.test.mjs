@@ -7,6 +7,7 @@ import {
   DEFAULT_API_ORIGIN,
   DEFAULT_HERMES_MODEL,
   DEFAULT_HERMES_URL,
+  PRODUCTION_HOSTS,
   backoffMs,
   buildHermesInvocation,
   childEnv,
@@ -58,6 +59,63 @@ test('production needs an explicit opt-in', () => {
   assert.equal(config({ RUNNER_API_ORIGIN: 'https://restnest.ca', RUNNER_ALLOW_PRODUCTION_ORIGIN: '1' }).production, true)
   assert.equal(config().apiOrigin, DEFAULT_API_ORIGIN)
   assert.equal(config().production, false, 'staging is the default and is not production')
+})
+
+test('the phase-7 production surface needs the same written-approval opt-in', () => {
+  // Both phase-7 origins are production: the D-022 content hostname and the
+  // deploy preview of the same Worker. A rehearsal that pointed the runner at
+  // the preview must not slip through the staging gate.
+  assert.ok(PRODUCTION_HOSTS.includes('content.restnest.ca'), 'the D-022 content hostname is a production host')
+  assert.ok(PRODUCTION_HOSTS.includes('restnest-prod-api.restnest.workers.dev'), 'the prod deploy preview is a production host')
+  assert.throws(
+    () => config({ RUNNER_API_ORIGIN: 'https://content.restnest.ca' }),
+    /points at production/,
+  )
+  assert.throws(
+    () => config({ RUNNER_API_ORIGIN: 'https://restnest-prod-api.restnest.workers.dev' }),
+    /points at production/,
+  )
+  assert.equal(
+    config({ RUNNER_API_ORIGIN: 'https://content.restnest.ca', RUNNER_ALLOW_PRODUCTION_ORIGIN: '1' }).production,
+    true,
+  )
+  assert.equal(config({ RUNNER_API_ORIGIN: 'https://staging.restnest.ca' }).production, false)
+})
+
+test('the Supabase bridge is all-or-nothing, https-only, and off by default', () => {
+  const off = config()
+  assert.equal(off.publication.enabled, false, 'no publication variables, no publication step')
+  assert.equal(off.publication.supabaseUrl, '')
+  assert.equal(off.publication.serviceRoleKey, '')
+
+  // One half without the other is a typo, not a state to run in (D-020).
+  assert.throws(
+    () => config({ SUPABASE_URL: 'https://supabase.restnest.ca' }),
+    /SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set together/,
+  )
+  assert.throws(
+    () => config({ SUPABASE_SERVICE_ROLE_KEY: 'a-service-role-key' }),
+    /must be set together/,
+  )
+
+  // The service key must never travel http, even the loopback path.
+  assert.throws(
+    () => config({ SUPABASE_URL: 'http://supabase.restnest.ca', SUPABASE_SERVICE_ROLE_KEY: 'k' }),
+    /SUPABASE_URL must be https/,
+  )
+
+  const on = config({ SUPABASE_URL: 'https://supabase.restnest.ca/', SUPABASE_SERVICE_ROLE_KEY: '  a-service-role-key  ' })
+  assert.equal(on.publication.enabled, true)
+  assert.equal(on.publication.supabaseUrl, 'https://supabase.restnest.ca', 'the trailing slash is trimmed')
+  assert.equal(on.publication.serviceRoleKey, 'a-service-role-key', 'the key is trimmed')
+  assert.equal(on.publication.timeoutMs, 30_000, 'the default publication ceiling is 30 s')
+
+  const clamped = config({
+    SUPABASE_URL: 'https://supabase.restnest.ca',
+    SUPABASE_SERVICE_ROLE_KEY: 'k',
+    RUNNER_PUBLICATION_TIMEOUT_MS: '999999',
+  })
+  assert.equal(clamped.publication.timeoutMs, 120_000, 'the ceiling clamps at 120 s')
 })
 
 test('an origin that is not http(s), or has no host, is refused', () => {
@@ -233,10 +291,12 @@ test('the Hermes child never inherits the queue credential', () => {
     HOME: '/home/hermes',
     RUNNER_TOKEN: 'a-runner-token-of-some-length',
     RUNNER_HERMES_KEY: 'a-hermes-api-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'a-supabase-service-role-key',
     RUNNER_MODE: 'cli',
   })
   assert.equal(env.RUNNER_TOKEN, undefined)
   assert.equal(env.RUNNER_HERMES_KEY, undefined)
+  assert.equal(env.SUPABASE_SERVICE_ROLE_KEY, undefined, 'the model never sees the Supabase write key either')
   assert.equal(env.PATH, '/usr/bin:/bin', 'the agent still needs a working environment')
   assert.equal(env.RUNNER_MODE, 'cli')
   assert.deepEqual(Object.keys(childEnv({})), [])
@@ -485,7 +545,10 @@ test('every module the runner imports is one the installer copies', () => {
   // demanded at install time and then skipped.
   assert.match(installer, /for file in "\$\{RUNNER_FILES\[@\]\}"; do/)
   assert.match(installer, /for file in "\$\{RUNNER_CODE_FILES\[@\]\}"; do/)
-  assert.match(installer, /RUNNER_FILES=\("\$\{RUNNER_CODE_FILES\[@\]\}" "\$UNIT_NAME\.service"\)/)
+  // One repo template renders both units (staging and prod), so the copy list names
+  // the template, not the unit -- a UNIT_NAME-only expression would install nothing.
+  assert.match(installer, /RUNNER_FILES=\("\$\{RUNNER_CODE_FILES\[@\]\}" "\$UNIT_TEMPLATE"\)/)
+  assert.match(installer, /UNIT_TEMPLATE="\$\{UNIT_TEMPLATE:-restnest-content-runner\.service\}"/, 'the template default is the repo template file name')
 })
 
 test('an idle poll says something without filling the journal', () => {

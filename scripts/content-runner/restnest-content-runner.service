@@ -23,7 +23,9 @@ RestartSec=15
 # A draft can take minutes; give the run room to finish before SIGKILL.
 TimeoutStopSec=900
 KillSignal=SIGTERM
-SyslogIdentifier=restnest-content-runner
+# Rendered from UNIT_NAME by install-runner.sh, so the staging and production
+# units each get their own journal identifier on a host that runs both.
+SyslogIdentifier=@UNIT_NAME@
 StandardOutput=journal
 StandardError=journal
 

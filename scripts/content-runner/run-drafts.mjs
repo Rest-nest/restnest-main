@@ -40,6 +40,7 @@ import {
   transportField,
   usageFromReport,
 } from './runner-core.mjs'
+import { publishBlogPost, supabaseHeaders, supabaseRestUrl } from './publication-executor.mjs'
 import { workerTransportRequest } from './worker-transport.mjs'
 
 const secrets = []
@@ -503,6 +504,105 @@ async function processJob(config, claim) {
   }
 }
 
+// --- publication step ------------------------------------------------------
+
+/**
+ * The publication twin of claimJob, minus the retry loop. The generation claim
+ * retries a dead socket because a lost poll there is a lost draft; the
+ * publication queue holds at most a handful of rows per week, the claim is
+ * atomic (a lost response costs nothing but the stale window), and a dead
+ * socket is one wasted poll, so one attempt is the honest trade.
+ *
+ * Errors are logged as warnings, never thrown: a publication transport stall
+ * must not back off the generation loop that shares this process. The job row
+ * simply stays queued and the next poll takes it.
+ */
+async function claimPublication(config) {
+  try {
+    const result = await workerRequest(config, '/admin/content/publications/claim', {}, { timeoutMs: config.claimTimeoutMs })
+    if (result.status === 503) {
+      log('warn', 'publication_claim_refused', { reason: 'the Worker has no HUDS_RUNNER_TOKEN' })
+      return { job: null, reason: 'runner_not_configured', queued: 0 }
+    }
+    if (result.status === 401) {
+      log('warn', 'publication_claim_refused', { reason: 'the Worker rejected the runner token' })
+      return { job: null, reason: 'runner_token_rejected', queued: 0 }
+    }
+    if (!result.ok) {
+      log('warn', 'publication_claim_failed', { status: result.status, ms: result.ms, ceiling_ms: config.claimTimeoutMs })
+      return { job: null, reason: 'publication_claim_error', queued: 0 }
+    }
+    if (!result.payload?.job) {
+      return {
+        job: null,
+        reason: String(result.payload?.reason ?? (Number(result.payload?.queued ?? 0) > 0 ? 'claim_taken' : 'queue_empty')),
+        queued: Number(result.payload?.queued ?? 0),
+      }
+    }
+    return { job: result.payload.job, blogPost: result.payload.blog_post ?? null }
+  } catch (error) {
+    log('warn', 'publication_claim_transport', {
+      error: redact(error instanceof Error ? error.message : String(error), secrets),
+      ms: error?.elapsedMs,
+      ceiling_ms: config.claimTimeoutMs,
+      ...transportFields(error),
+    })
+    return { job: null, reason: 'publication_claim_transport_error', queued: 0 }
+  }
+}
+
+/**
+ * Publish the row the Worker computed to Supabase and report the outcome. The
+ * report is what counts the attempt, and a failed report lets the claim expire
+ * so the job is re-queued -- the same contract as the generation report: the
+ * outcome is a retry, never a lost publish. The upsert and its confirm are
+ * idempotent on the slug, so a retry after a lost complete-report re-applies
+ * the same write.
+ */
+async function processPublication(config, claim) {
+  const job = claim.job
+  const attempt = Number(job.attempts ?? 0) + 1
+  const blogPost = claim.blogPost
+  if (!blogPost || typeof blogPost.slug !== 'string' || !blogPost.slug) {
+    log('warn', 'publication_no_payload', { job: job.id })
+    await report(config, `/admin/content/publications/${job.id}/fail`, { error: 'the Worker claim carried no blog_post payload' }, 'publication_fail')
+    return
+  }
+
+  log('info', 'publishing', {
+    job: job.id,
+    article: job.article_id ?? '-',
+    slug: blogPost.slug,
+    attempt,
+    supabase: config.publication.supabaseUrl,
+  })
+
+  const outcome = await publishBlogPost({
+    url: config.publication.supabaseUrl,
+    key: config.publication.serviceRoleKey,
+    timeoutMs: config.publication.timeoutMs,
+    blogPost,
+  })
+  if (!outcome.ok) {
+    log('warn', 'publication_failed', {
+      job: job.id,
+      attempt,
+      error: redact(outcome.error, secrets),
+      retryable: outcome.retryable ? 'yes' : 'no',
+    })
+    await report(config, `/admin/content/publications/${job.id}/fail`, { error: outcome.error.slice(0, 500) }, 'publication_fail')
+    return
+  }
+
+  const reported = await report(config, `/admin/content/publications/${job.id}/complete`, {}, 'publication_complete')
+  log(reported ? 'info' : 'error', 'published', {
+    job: job.id,
+    slug: blogPost.slug,
+    confirmed_status: outcome.confirmed?.status ?? null,
+    reported: reported ? 'yes' : 'no',
+  })
+}
+
 /**
  * One cycle. An idle claim returns `{ job: null, reason, queued, ms }` and the caller
  * decides whether that earns a journal line (shouldLogIdle) -- it used to be discarded
@@ -510,9 +610,20 @@ async function processJob(config, claim) {
  */
 async function tick(config) {
   const claim = await claimJob(config)
-  if (!claim.job) return claim
-  await processJob(config, claim)
-  return { job: null, reason: 'processed' }
+  if (claim.job) {
+    await processJob(config, claim)
+    return { job: null, reason: 'processed' }
+  }
+  if (!config.publication.enabled) return claim
+  // Generation is idle: one publication claim per cycle. The publication queue
+  // is a separate, tiny queue, so it gets one attempt per tick rather than a
+  // loop of its own, and it never delays the next generation poll.
+  const publication = await claimPublication(config)
+  if (publication.job) {
+    await processPublication(config, publication)
+    return { job: null, reason: 'processed' }
+  }
+  return claim
 }
 
 // --- optional cover step ----------------------------------------------------
@@ -702,6 +813,33 @@ async function selfTest(config) {
     return config.usageDir
   })
 
+  if (config.publication.enabled) {
+    await check('supabase reachable', async () => {
+      // Read-only on purpose: the service key is what writes the live blog, and
+      // a typo in either half of the Supabase configuration is exactly what this
+      // probe exists to catch at install time, before the first publish burns an
+      // attempt. `select=id&limit=1` writes nothing; it only proves the URL, the
+      // key, and that the blog_posts table exists behind both.
+      const url = supabaseRestUrl(config.publication.supabaseUrl, 'blog_posts', '?select=id&limit=1')
+      if (!url) throw new Error(`SUPABASE_URL is not an https url: ${config.publication.supabaseUrl}`)
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 15_000)
+      try {
+        const response = await fetch(url, { headers: supabaseHeaders(config.publication.serviceRoleKey), signal: controller.signal }).catch(() => null)
+        if (!response) throw new Error(`${url} did not answer`)
+        if (response.status === 401 || response.status === 403) {
+          throw new Error(`supabase rejected the service key (${response.status}); check SUPABASE_SERVICE_ROLE_KEY in the env file`)
+        }
+        if (response.status !== 200) {
+          throw new Error(`supabase answered ${response.status}; the blog_posts table or the URL may not exist`)
+        }
+        return `${url} -> 200 with the service key`
+      } finally {
+        clearTimeout(timer)
+      }
+    })
+  }
+
   if (config.mode === 'cli') {
     await check('hermes binary', () => new Promise((resolve, reject) => {
       if (!existsSync(config.cli.bin)) reject(new Error(`${config.cli.bin} is not readable by ${process.getuid?.() ?? 'this user'}`))
@@ -778,6 +916,7 @@ async function main() {
     secrets.push(config.token)
     if (config.http.key) secrets.push(config.http.key)
     if (config.image.key) secrets.push(config.image.key)
+    if (config.publication.serviceRoleKey) secrets.push(config.publication.serviceRoleKey)
     mkdirSync(config.usageDir, { recursive: true })
   } catch (error) {
     if (error instanceof ConfigError) {
@@ -812,6 +951,9 @@ async function main() {
     image: config.image.enabled ? 'yes' : 'no',
     image_model: config.image.enabled ? (config.image.model || '(provider default)') : undefined,
     image_size: config.image.enabled ? config.image.size : undefined,
+    publication: config.publication.enabled ? 'yes' : 'no',
+    supabase: config.publication.enabled ? config.publication.supabaseUrl : undefined,
+    publication_ceiling_ms: config.publication.enabled ? config.publication.timeoutMs : undefined,
   })
 
   if (args.selfTest) {

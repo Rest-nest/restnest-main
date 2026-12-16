@@ -10,7 +10,7 @@
 # What it does, in order:
 #   1. create-if-missing: D1 restnest-prod-content and R2 restnest-prod-media
 #      (the D1 id is written into worker/wrangler.prod.toml by the script)
-#   2. apply worker/migrations 0001-0009 to the prod D1 (fresh database)
+#   2. apply worker/migrations 0001-0010 to the prod D1 (fresh database)
 #   3. push HUDS_RUNNER_TOKEN as a Worker secret, sourced from the prod runner
 #      env file when it exists (the runner installer generates it there; the
 #      value never passes through this script's output)
@@ -96,7 +96,7 @@ fi
 
 # --- 2. migrations ----------------------------------------------------------
 if [[ -z "${SKIP_DEPLOY:-}" ]]; then
-  echo '==> migrate the prod D1 (0001-0009)'
+  echo '==> migrate the prod D1 (0001-0010)'
   (cd "$WORKER_DIR" && npx wrangler d1 migrations apply restnest-prod-content --remote -c wrangler.prod.toml)
 else
   echo '==> SKIP_DEPLOY set: migrations skipped'
@@ -175,6 +175,10 @@ probe 'transition without session'      401 -X POST -H 'Content-Type: applicatio
   "$WORKER_ORIGIN/admin/content/articles/00000000-0000-0000-0000-000000000000/transition"
 probe 'job claim as an anonymous runner' '503|401' -X POST -H 'Content-Type: application/json' -d '{}' \
   "$WORKER_ORIGIN/admin/content/jobs/claim"
+probe 'publication claim as an anonymous runner' '503|401' -X POST -H 'Content-Type: application/json' -d '{}' \
+  "$WORKER_ORIGIN/admin/content/publications/claim"
+probe 'publication retry without session' 401 -X POST -H 'Content-Type: application/json' -d '{}' \
+  "$WORKER_ORIGIN/admin/content/publications/00000000-0000-0000-0000-000000000000/retry"
 probe 'cross-origin admin write'        403 -X POST -H "Origin: $FOREIGN_ORIGIN" -H "Cookie: $BOGUS_COOKIE" \
   -H 'Content-Type: application/json' -d '{}' "$WORKER_ORIGIN/admin/users"
 probe 'cross-origin approve'            403 -X POST -H "Origin: $FOREIGN_ORIGIN" -H "Cookie: $BOGUS_COOKIE" \
