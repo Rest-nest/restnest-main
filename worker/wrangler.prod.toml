@@ -15,9 +15,9 @@ PUBLIC_ADMIN_ORIGIN = "https://admin.restnest.ca"
 # follow-up deploy flips this to https://media.restnest.ca/media (the staging
 # step-9b discipline: absolute URLs flip only once the cookieless host answers).
 MEDIA_PUBLIC_BASE_URL = "https://restnest-prod-api.restnest.workers.dev/media"
-# Empty until the media hostname is bound post-G6b (staging's step-8 order).
-# Empty is the safe value: the media-origin gate never fires.
-MEDIA_HOST = ""
+# 9a (executed 2026-12-16): bound post-G6b, so the cookieless media-origin
+# gate fires for this host. Rollback: empty the value and redeploy.
+MEDIA_HOST = "media.restnest.ca"
 
 [[d1_databases]]
 binding = "DB"
