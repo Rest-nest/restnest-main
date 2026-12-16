@@ -55,6 +55,7 @@ interface Env {
   // secret — it grants nothing, it *removes* routes.
   MEDIA_HOST?: string
   SUPABASE_URL?: string
+  SUPABASE_ANON_KEY?: string
   SUPABASE_SERVICE_ROLE_KEY?: string
   HOSTAWAY_CLIENT_ID?: string
   HOSTAWAY_CLIENT_SECRET?: string

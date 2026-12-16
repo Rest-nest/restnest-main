@@ -121,3 +121,32 @@ Owner GO ("Proceed to #150"). The runner now exists on the VPS in exactly the st
 Publication config is the last owner item: the two SUPABASE lines are absent from the env until the owner fills them (self-fill, values never read — key-name count verification only), so publication=no and the runner cannot write anywhere until then; drafts still flow into the review queue regardless.
 
 Known next (7.4): owner self-fill of SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY, the read-only blog_posts preflight in the SQL editor, then one draft through the prod queue (no publish) verified in the panel; first publish on its own GO (ADR-004).
+
+
+## Execution record — D-023 Supabase session bridge (executed 2026-12-16)
+
+The Content Studio no longer shows its own sign-in card: the panel session is now derived from the
+admin Supabase session. Worker: new `POST /auth/bridge` (module `worker/src/supabase-bridge.mjs`)
+verifies the SPA's Supabase access token server-side against
+`GET https://supabase.restnest.ca/auth/v1/user` using the **public** anon key (pushed as a Worker
+secret by `deploy-worker-prod.sh` step 3b, extracted from the public admin bundle — no env file is
+ever read), then requires `app_metadata.restnest_panel === 'super_admin'` (admin-only-writable claim,
+fail-closed 403 `panel_denied`), upserts the local `users` + `admin_user_roles` rows and mints the
+standard `restnest_session` cookie. Rate limit `bridge:ip` 20/15 min per IP; unset vars → 503
+(fail-closed). SPA: `ensurePanelSession()` auto-bridges on gate check and `restnestFetch` silently
+re-bridges once on 401; the sign-in card, `workerLogin` UI and `PanelLogin` component are gone. The
+seeded Worker password login stays as a hidden break-glass (endpoints only, no UI). CSRF gate
+unchanged: the first bridge carries no cookie, a re-bridge presents the allowlisted admin Origin.
+
+Deploy 2026-12-16 ~19:50 CET: prod Worker `restnest-prod-api` v`d82e4814`; `SUPABASE_ANON_KEY` secret
+pushed (169 characters); all 19 deploy probes green, including `bridge without token → 400` and
+`bridge with a garbage token → 403`; same two shapes confirmed live on the DNS-bound host
+content.restnest.ca. The admin SPA was rebuilt and served with stale chunks pruned. One deploy-script
+fix on the way: the anon-key extraction filter expected the configured host inside the JWT `iss`, but
+the self-hosted issuer is literally `supabase` — the filter now accepts `iss == "supabase"` or the
+configured host, still requiring `role == "anon"` and exactly one match in the bundle.
+
+Owner handoff: in the Supabase dashboard (Authentication → Users), set on each authorized user
+`app_metadata = {"restnest_panel": "super_admin"}`, then open Content Studio while logged into the
+admin panel — no card, the panel loads straight from the derived session. Users without the claim see
+the denied card.

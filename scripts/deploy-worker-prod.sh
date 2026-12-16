@@ -34,6 +34,10 @@ SAME_ORIGIN="https://admin.restnest.ca"
 FOREIGN_ORIGIN="https://attacker.example"
 BOGUS_COOKIE="restnest_session=$(printf '0%.0s' {1..64})"
 RUNNER_ENV="/etc/restnest/content-runner-prod.env"
+# Supabase session bridge: the host the Worker verifies SPA sessions against,
+# and the public admin bundle whose embedded anon JWT seeds the Worker secret.
+SUPABASE_HOST="supabase.restnest.ca"
+ADMIN_BUNDLE_DIR="/var/www/restnest-prod-admin/assets"
 FAILED=0
 
 probe_body="$(mktemp "${TMPDIR:-/tmp}/restnest-prod-probe-body.XXXXXX")"
@@ -125,6 +129,52 @@ else
   echo '==> SKIP_DEPLOY set: secret step skipped'
 fi
 
+# --- 3b. bridge secret (Supabase anon key) ----------------------------------
+# The anon key is public (it ships in the SPA bundle served to every browser),
+# but it is a JWT-shaped string, so it lives as a Worker secret instead of a
+# git-tracked toml var. It is extracted from the public bundle - no env file is
+# ever read - and only accepted when it decodes to an anon role whose iss is the
+# self-hosted default `supabase` or carries the configured host. A missing or ambiguous bundle leaves the bridge answering 503.
+if [[ -z "${SKIP_DEPLOY:-}" ]]; then
+  echo '==> bridge secret'
+  cd "$WORKER_DIR"
+  if npx wrangler secret list -c wrangler.prod.toml 2>/dev/null | grep -q '^SUPABASE_ANON_KEY'; then
+    echo '  SUPABASE_ANON_KEY is already set on the Worker'
+  else
+    ANON_KEY="$(python3 - "$ADMIN_BUNDLE_DIR" "$SUPABASE_HOST" <<'PYEOF'
+import base64, glob, json, os, re, sys
+asset_dir, expected_host = sys.argv[1], sys.argv[2]
+candidates = []
+for path in glob.glob(os.path.join(asset_dir, "*.js")):
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        blob = f.read()
+    for match in re.finditer(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}", blob):
+        token = match.group(0)
+        try:
+            payload = token.split(".")[1]
+            payload += "=" * (-len(payload) % 4)
+            data = json.loads(base64.urlsafe_b64decode(payload))
+        except Exception:
+            continue
+        if data.get("role") == "anon" and str(data.get("iss", "")) in ("supabase", expected_host):
+            candidates.append(token)
+seen = sorted(set(candidates))
+if len(seen) != 1:
+    sys.exit("expected exactly one anon JWT in the bundle, found %d" % len(seen))
+print(seen[0])
+PYEOF
+)"
+    if [[ -n "$ANON_KEY" ]]; then
+      printf '%s' "$ANON_KEY" | npx wrangler secret put SUPABASE_ANON_KEY -c wrangler.prod.toml >/dev/null
+      echo "  pushed SUPABASE_ANON_KEY from the public admin bundle (${#ANON_KEY} characters)"
+    else
+      echo '  [warn] no Supabase anon key in the admin bundle; /auth/bridge stays closed (503)'
+    fi
+  fi
+else
+  echo '==> SKIP_DEPLOY set: bridge secret step skipped'
+fi
+
 # --- 4. deploy --------------------------------------------------------------
 if [[ -z "${SKIP_DEPLOY:-}" ]]; then
   echo '==> deploy'
@@ -173,6 +223,8 @@ probe 'content topics without session'  401 "$WORKER_ORIGIN/admin/content/topics
 probe 'generate without session'        401 -X POST -H 'Content-Type: application/json' -d '{}' "$WORKER_ORIGIN/admin/content/generate"
 probe 'transition without session'      401 -X POST -H 'Content-Type: application/json' -d '{"action":"approve"}' \
   "$WORKER_ORIGIN/admin/content/articles/00000000-0000-0000-0000-000000000000/transition"
+probe 'bridge without token'           400 -X POST -H 'Content-Type: application/json' -d '{}' "$WORKER_ORIGIN/auth/bridge"
+probe 'bridge with a garbage token'    403 -X POST -H 'Content-Type: application/json' -d '{"supabaseToken":"garbage"}' "$WORKER_ORIGIN/auth/bridge"
 probe 'job claim as an anonymous runner' '503|401' -X POST -H 'Content-Type: application/json' -d '{}' \
   "$WORKER_ORIGIN/admin/content/jobs/claim"
 probe 'publication claim as an anonymous runner' '503|401' -X POST -H 'Content-Type: application/json' -d '{}' \

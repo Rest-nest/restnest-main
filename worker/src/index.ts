@@ -72,6 +72,7 @@ import {
   verifyPassword,
 } from './auth'
 import { cookieSitePolicy, csrfViolation, parseAllowedOrigins } from './request-security.mjs'
+import { fetchSupabaseUser, hasPanelClaim } from './supabase-bridge.mjs'
 import { parseJsonColumns, parseJsonRows } from './row-codec.mjs'
 import {
   PUBLIC_PROPERTY_PREDICATE,
@@ -319,6 +320,75 @@ async function isAdmin(db: ReturnType<typeof createD1Adapter>, userId: unknown):
     [userId],
   )
   return Boolean(row)
+}
+
+// The Supabase session bridge (D-023): the admin SPA sends its Supabase access
+// token here; the Worker verifies the session server-side against Supabase Auth
+// (anon key only - no service key, D-020 holds) and checks the owner-set
+// app_metadata claim. On success it mirrors the verified user into the local
+// users table with the admin role and mints the normal session cookie, so every
+// downstream panel route keeps its existing session gate. No claim (or no
+// configured Supabase host) answers 403/503 - fail-closed. The seeded password
+// login stays as the hidden break-glass (D-023).
+async function handleBridge(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const supabaseUrl = String(context.env.SUPABASE_URL ?? '')
+  const anonKey = String(context.env.SUPABASE_ANON_KEY ?? '')
+  if (!supabaseUrl || !anonKey) return json({ error: 'bridge_unconfigured' }, 503, headers)
+
+  const ip = context.request.headers.get('CF-Connecting-IP') || context.request.headers.get('X-Forwarded-For') || 'unknown'
+  const ipHash = await sha256Hex(ip)
+  const allowed = await checkRateLimit(context.db, `bridge:ip:${ipHash}`, 20, 15 * 60)
+  if (!allowed) return json({ error: 'rate_limited' }, 429, headers)
+
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const token = typeof body.supabaseToken === 'string' ? body.supabaseToken : ''
+  if (!token) return json({ error: 'token_required' }, 400, headers)
+
+  const remote = await fetchSupabaseUser(fetch, supabaseUrl, anonKey, token)
+  if (!remote || !hasPanelClaim(remote)) return json({ error: 'panel_denied' }, 403, headers)
+
+  const remoteId = typeof remote.id === 'string' && remote.id ? remote.id : ''
+  const remoteEmail = typeof remote.email === 'string' ? remote.email.trim().toLowerCase() : ''
+  if (!remoteId || !remoteEmail) return json({ error: 'panel_denied' }, 403, headers)
+
+  const metaData = JSON.stringify(remote.app_metadata ?? null)
+  const userData = JSON.stringify(remote.user_metadata ?? null)
+  await context.db.run(
+    `INSERT INTO users (id, email, role, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, last_sign_in_at)
+     VALUES (?, ?, 'admin', ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET email = excluded.email, last_sign_in_at = excluded.last_sign_in_at`,
+    [remoteId, remoteEmail, metaData, userData, nowIso(), nowIso(), nowIso()],
+  )
+  await context.db.run(
+    `INSERT INTO admin_user_roles (user_id, email, role, updated_at)
+     VALUES (?, ?, 'super_admin', ?)
+     ON CONFLICT(user_id) DO UPDATE SET email = excluded.email`,
+    [remoteId, remoteEmail, nowIso()],
+  )
+
+  const user = await context.db.first<Record<string, unknown>>(
+    'SELECT id, email, role, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, last_sign_in_at FROM users WHERE id = ? LIMIT 1',
+    [remoteId],
+  )
+  if (!user) return json({ error: 'bridge_failed' }, 500, headers)
+
+  const sessionToken = createSessionToken()
+  const tokenHash = await sha256Hex(sessionToken)
+  await context.db.run(
+    `INSERT INTO auth_sessions (id, user_id, token_hash, created_at, expires_at, last_seen_at, ip_hash, user_agent)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [crypto.randomUUID(), remoteId, tokenHash, nowIso(), sessionExpiryIso(), nowIso(), ipHash, context.request.headers.get('User-Agent')],
+  )
+
+  const response = json({ user: safeUser(user) }, 200, headers)
+  response.headers.append('Set-Cookie', sessionCookie(sessionToken, sessionTtlSeconds(), cookieSitePolicy(context.request)))
+  return response
 }
 
 async function handleLogin(context: RouteContext): Promise<Response> {
@@ -3811,6 +3881,7 @@ export default {
       if (url.pathname === '/auth/me' && request.method === 'GET') return await handleMe(context)
       if (url.pathname === '/auth/request-reset' && request.method === 'POST') return await handleRequestReset(context)
       if (url.pathname === '/auth/reset-password' && request.method === 'POST') return await handleResetPassword(context)
+      if (url.pathname === '/auth/bridge' && request.method === 'POST') return await handleBridge(context)
 
       if (url.pathname === '/guest/request-code' && request.method === 'POST') return await handleGuestRequestCode(context)
       if (url.pathname === '/guest/verify' && request.method === 'POST') return await handleGuestVerify(context)

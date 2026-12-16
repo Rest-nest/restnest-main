@@ -11,6 +11,12 @@ ENVIRONMENT = "production"
 # the one surface that talks to this Worker, with its own Worker login.
 ALLOWED_ORIGINS = "https://admin.restnest.ca"
 PUBLIC_ADMIN_ORIGIN = "https://admin.restnest.ca"
+# Supabase session bridge (D-023): the Worker verifies the admin SPA's
+# Supabase session against this host with the public anon key. The anon key
+# itself is pushed as the SUPABASE_ANON_KEY Worker secret by
+# scripts/deploy-worker-prod.sh, sourced from the public SPA bundle so no env
+# file is ever read. Absent vars leave /auth/bridge answering 503 - fail-closed.
+SUPABASE_URL = "https://supabase.restnest.ca"
 # 9b (executed 2026-12-16): the cookieless host answers (9a's gate is live), so
 # emitted media URLs move to it. Rollback: restore the workers.dev base and
 # redeploy — stored URLs are rewritten at read time, nothing persisted.
