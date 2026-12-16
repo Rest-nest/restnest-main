@@ -1,6 +1,6 @@
 # Phase 7 — Blog automation on production (mini-plan)
 
-Status: **draft for owner GO** · 2026-12-16 · reads as a standalone mini-plan under `PRODUCTION_CUTOVER_TO_VPS_PLAN.md` phase 7 (D-020). Nothing here is executed; every section ends at a GO/NO-GO gate.
+Status: **owner decisions settled 2026-12-16, recorded as D-022** — build authorized; nothing executes until each gate GO.
 
 ## Goal
 
@@ -45,7 +45,7 @@ The live blog gains the automated content pipeline: the runner drafts articles t
 - 7.2 runner — GO after the owner fills the prod runner env file.
 - 7.3 UI port — GO after the patch builds clean and the admin panel loads with the new section.
 - 7.5 first publish — GO on the article itself (ADR-004).
-- **Sequencing:** start after G6b closes the 48 h post-flip window, unless the owner directs otherwise.
+**Sequencing (settled 2026-12-16):** build now — the two DNS records are created only after G6b closes the 48 h post-flip window.
 
 ## Risks and rollback
 
@@ -53,9 +53,11 @@ The live blog gains the automated content pipeline: the runner drafts articles t
 - D1 quota: staging taught us the usage lesson (task #108); the prod plan carries a usage watch from day one.
 - Rollback for the UI port is the reverse patch; for the runner it is `systemctl disable --now`; for the Worker/D1/R2 it is deleting the prod resources (staging untouched).
 
-## Open decisions for the owner
+## Owner decisions (settled 2026-12-16, recorded as D-022)
 
-1. Cloudflare credentials for wrangler (extend the existing token's scopes or a second token).
-2. Hostnames: `content.restnest.ca` and `media.restnest.ca` as proposed.
-3. Draft cadence (how many per day).
-4. Panel visibility: `super_admin` only, or all admin roles.
+1. Cloudflare: extend the existing token with Workers + D1 + R2 scopes — no second token.
+2. Hostnames: `content.restnest.ca` and `media.restnest.ca` as proposed; their DNS records are created only after G6b closes the 48 h post-flip window.
+3. Cadence: weekly batch — 3-5 topics per tick.
+4. Panel: the Content Automation section is visible to `super_admin` only.
+
+Implementation note: the production admin SPA authenticates against Supabase while the panel endpoints live on the prod Worker, so the ported panel carries its own Worker login (a seeded admin user in prod D1). This keeps production Supabase credentials in exactly one place (D-020) — the Worker never holds them.
