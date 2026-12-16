@@ -1,4 +1,12 @@
 # Changelog
+## 2026-12-16 02:04 CET — phase 6 executed: restnest.ca now serves from the VPS
+
+The DNS flip ran with the scoped Cloudflare token (GO given). The zone was exported to /root/scratch/rn-zone-preflip.json (36 records, mode 600, the rollback source), the grey admin record got TTL 60, and the three names moved to 77.216.136.111 with proxy on via scripts/flip-restnest-dns.py: the apex A flipped in place, the admin A flipped in place, and the grey www CNAME to restnest.ca was replaced by a direct proxied A (the CNAME routed www to the Cloudflare edge without a proxied www hostname). Mail is untouched: mail.restnest.ca, every MX and all TXT/SPF/DKIM/DMARC records match the export exactly.
+
+Post-flip verification, all over real DNS: home, www, management, admin, sitemap, contact, faq, blog, robots and a property page all 200; home carries the production title, management the rebuilt h1, admin the RestNest title plus the x-robots-tag noindex, sitemap 162 URLs, staging 200. The API status read confirms the three names proxied to the VPS and the mail records byte-identical.
+
+Rollback is one command: python3 scripts/flip-restnest-dns.py rollback (restores the export with TTL 60, including the www CNAME). The 48 h verification window is open; G6b = the owner closes it. Plesk keeps running as mail fallback and warm rollback origin.
+
 ## 2026-12-16 01:30 CET — G4 parity gate PASS and the G5 dress rehearsal clean
 
 The three deltas the rehearsals had flagged as unexplained are now adjudicated and encoded as known-delta classes in compare-prod-parity.sh; the G5 rehearsal script mirrors the same tables:
