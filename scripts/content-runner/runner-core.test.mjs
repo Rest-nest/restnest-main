@@ -176,11 +176,29 @@ test('numeric settings are clamped rather than trusted', () => {
   assert.equal(config({ RUNNER_HERMES_TIMEOUT_MS: String(10 ** 12) }).timeoutMs, 1_800_000)
 })
 
+test('autopilot pacing and topic generation read their env keys', () => {
+  // PUBLISH_PER_DAY defaults to 1 and clamps into 1..10.
+  assert.equal(config().publishPerDay, 1)
+  assert.equal(config({ PUBLISH_PER_DAY: '2' }).publishPerDay, 2)
+  assert.equal(config({ PUBLISH_PER_DAY: '0' }).publishPerDay, 1)
+  assert.equal(config({ PUBLISH_PER_DAY: '50' }).publishPerDay, 10)
+
+  // Topic generation is on by default with a 5/week target; only an explicit
+  // '0' disables it, and the target clamps into 1..10.
+  assert.equal(config().topicGen.enabled, true)
+  assert.equal(config().topicGen.weeklyTarget, 5)
+  assert.equal(config({ TOPIC_GEN_ENABLED: '0' }).topicGen.enabled, false)
+  assert.equal(config({ TOPIC_GEN_ENABLED: '' }).topicGen.enabled, true)
+  assert.equal(config({ TOPIC_GEN_WEEKLY_TARGET: '8' }).topicGen.weeklyTarget, 8)
+  assert.equal(config({ TOPIC_GEN_WEEKLY_TARGET: '99' }).topicGen.weeklyTarget, 10)
+})
+
 test('arguments are narrow and --max-jobs is bounded', () => {
-  assert.deepEqual(parseArgs(['--once']), { once: true, selfTest: false, help: false, maxJobs: null })
+  assert.deepEqual(parseArgs(['--once']), { once: true, selfTest: false, topicGenOnce: false, help: false, maxJobs: null })
   assert.equal(parseArgs(['--max-jobs', '3']).maxJobs, 3)
   assert.equal(parseArgs(['--max-jobs=2']).maxJobs, 2)
   assert.equal(parseArgs(['--self-test']).selfTest, true)
+  assert.equal(parseArgs(['--topic-gen-once']).topicGenOnce, true)
   assert.throws(() => parseArgs(['--max-jobs', '9']), /between 1 and 5/)
   assert.throws(() => parseArgs(['--max-jobs', 'abc']), /between 1 and 5/)
   assert.throws(() => parseArgs(['--force']), /Unknown argument/)

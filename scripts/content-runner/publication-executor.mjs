@@ -124,3 +124,41 @@ export async function publishBlogPost({ url, key, timeoutMs = 30_000, blogPost, 
     clearTimeout(timer)
   }
 }
+
+/**
+ * How many posts already went live on a calendar day -- the PUBLISH_PER_DAY
+ * pacing query. Counts rows whose publish_date equals the day and whose
+ * status is Published, so the runner holds the queue when the day's limit is
+ * reached. Like publishBlogPost it never throws; a count it could not prove
+ * is a hold, because a publish must never go out when the limit is unknown.
+ */
+export async function countPublishedOn({ url, key, date, timeoutMs = 30_000, fetchImpl = fetch }) {
+  const day = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : ''
+  if (!day) return { ok: false, error: 'no date to count against' }
+  const countUrl = supabaseRestUrl(url, 'blog_posts', `?select=id&publish_date=eq.${encodeURIComponent(day)}&status=eq.Published`)
+  if (!countUrl) return { ok: false, error: 'SUPABASE_URL is not an https url' }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const describe = (error) => (error.name === 'AbortError'
+    ? `supabase did not answer within ${Math.round(timeoutMs / 1000)}s`
+    : `supabase request failed: ${error.message}`)
+  try {
+    let response
+    try {
+      response = await fetchImpl(countUrl, { headers: supabaseHeaders(key), signal: controller.signal })
+    } catch (error) {
+      return { ok: false, error: describe(error) }
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      const detail = JSON.stringify(body).slice(0, 160)
+      return { ok: false, error: `supabase count returned ${response.status}${detail ? `: ${detail}` : ''}` }
+    }
+    const rows = await response.json().catch(() => null)
+    if (!Array.isArray(rows)) return { ok: false, error: 'the count answer was not a row list' }
+    return { ok: true, count: rows.length, date: day }
+  } finally {
+    clearTimeout(timer)
+  }
+}

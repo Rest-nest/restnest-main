@@ -150,3 +150,39 @@ Owner handoff: in the Supabase dashboard (Authentication → Users), set on each
 `app_metadata = {"restnest_panel": "super_admin"}`, then open Content Studio while logged into the
 admin panel — no card, the panel loads straight from the derived session. Users without the claim see
 the denied card.
+
+## Execution record — #159–#162 blog autopilot, brand gate, live proof (executed 2026-12-16)
+
+Worker (#159): brand-gate auto-approval (`autoApproveDecision` — production, setting on, validation
+passed, no blocking warning; the only tolerated warning is the config-class approved-source-domains
+one), runner-gated `POST /admin/content/topics/ingest` (≤25 topics, title/dedupe/destination/
+related-property validation, IDEA rows), `GET /admin/content/properties/brief` for the topic prompt,
+migration `0011_auto_publish.sql` (`content_settings.auto_publish_enabled`,
+`content_articles.auto_approved`). Runner (#160): `weekly-topics.mjs` (destinations Kelowna /
+Whistler / Sunshine Coast, Monday gate, ISO-week done-marker, bracket-scan JSON parse),
+`--topic-gen-once` mode, publish pacing via `countPublishedOn` (15-min cache, default-deny on an
+unprovable Supabase count) and `PUBLISH_PER_DAY` (default 1, clamp 1–10). Tests: worker 74, runner 57.
+
+Deploy (#161, owner GO "Full deploy + live proof"): migration 0011 applied to prod D1; prod Worker
+deployed three times (ingest-enqueue fix, then the INSERT-param fix below), every deploy's probe set
+green; `generation_enabled=1` and `auto_publish_enabled=1` written in prod D1; the runner unit was
+updated by copying the code files into the install dir and restarting — the interactive installer
+was deliberately not re-run because it rewrites the env file from a fixed template. Live
+`--topic-gen-once` proof: 5 topics generated and ingested → 5 generation jobs → 5 drafts through the
+gate: **3 APPROVED** (review rows with NULL reviewer, publication jobs queued), **1 READY_FOR_REVIEW**
+(blocking warning: "The draft links no RestNest property"), **1 FAILED_VALIDATION** (0 `## ` headings
+in a 702-word body). Both holds are the gate working as designed and stay for the owner's review.
+
+Bug caught by the live proof: the #159 article INSERT swapped two bound params, so
+`auto_approved` held job UUIDs and `generated_by_job_id` held the boolean. Fixed in `worker/src/index.ts`
+(now `autoApprove ? 1 : 0, id` in the columns' order), pinned by a source-regex regression test in
+`content-automation.test.mjs`, redeployed, and the 5 affected prod rows repaired with one audited
+UPDATE and read back to confirm. Staging was brought onto the same source for consistency (migration
+0011 + worker deploy, probes green). SPA (#162): Content Studio now shows an "Auto-approved" badge
+for `auto_approved` articles and labels the reviewer line "Approved by the brand gate" instead of
+mislabeling it "Human approved"; prod admin rebuilt and pruned into `/var/www/restnest-prod-admin`.
+
+Remaining owner items: the runner still reports `publication=no image=no` until the owner self-fills
+the SUPABASE and IMAGE_API env lines (key-name count verification only), so the three queued
+publication jobs wait on that; the two gate-held drafts need a human decision (edit or re-queue).
+

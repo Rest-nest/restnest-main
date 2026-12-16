@@ -40,10 +40,26 @@ import {
   transportField,
   usageFromReport,
 } from './runner-core.mjs'
-import { publishBlogPost, supabaseHeaders, supabaseRestUrl } from './publication-executor.mjs'
+import { countPublishedOn, publishBlogPost, supabaseHeaders, supabaseRestUrl } from './publication-executor.mjs'
+import {
+  TOPIC_GEN_DESTINATIONS,
+  buildTopicPrompt,
+  isoWeekKey,
+  parseTopics,
+  shouldRunTopicGen,
+  topicMarkerPath,
+} from './weekly-topics.mjs'
 import { workerTransportRequest } from './worker-transport.mjs'
 
 const secrets = []
+
+// The publish pacing gate (PUBLISH_PER_DAY). A publication claim costs a queue
+// slot only when the day's limit allows it, so the weekly batch drains one
+// post a day instead of bursting on Monday. The local counter is merged with
+// the Supabase day count, which also sees manual publishes.
+const PACING_CHECK_MS = 15 * 60 * 1000
+const TOPIC_GEN_RETRY_MS = 60 * 60 * 1000
+const pacing = { checkedAt: 0, publishedToday: 0, day: '', lastReason: null }
 
 function log(level, event, fields = {}) {
   const line = redact(formatLine(level, event, fields), secrets)
@@ -427,6 +443,154 @@ async function runHermesHttp(config, { prompt, jobId, attempt }) {
   }
 }
 
+// --- weekly topic generation ------------------------------------------------
+
+/**
+ * The properties brief the topic prompt grounds itself in. One GET, no side
+ * effects. A brief the runner could not fetch is a failed topic run: a prompt
+ * built without the real property list would produce topics whose backlink ids
+ * the Worker's ingest then rejects one by one. An ok brief with zero rows is
+ * legitimate (destination-guide topics that link nothing), so the caller
+ * distinguishes the two.
+ */
+async function fetchPropertiesBrief(config) {
+  try {
+    const result = await workerRequest(config, '/admin/content/properties/brief', null, { timeoutMs: config.claimTimeoutMs })
+    if (result.status === 503) {
+      log('warn', 'topic_gen_brief_refused', { reason: 'the Worker has no HUDS_RUNNER_TOKEN' })
+      return { ok: false, properties: [] }
+    }
+    if (result.status === 401) {
+      log('warn', 'topic_gen_brief_refused', { reason: 'the Worker rejected the runner token' })
+      return { ok: false, properties: [] }
+    }
+    if (!result.ok || !Array.isArray(result.payload?.properties)) {
+      log('warn', 'topic_gen_brief_failed', { status: result.status, ms: result.ms })
+      return { ok: false, properties: [] }
+    }
+    return { ok: true, properties: result.payload.properties }
+  } catch (error) {
+    log('warn', 'topic_gen_brief_transport', {
+      error: redact(error instanceof Error ? error.message : String(error), secrets),
+      ms: error?.elapsedMs,
+      ...transportFields(error),
+    })
+    return { ok: false, properties: [] }
+  }
+}
+
+/**
+ * One weekly topic-generation run: brief, prompt, Hermes, parse, ingest,
+ * marker. The marker file is written only after the Worker acknowledged the
+ * ingest, so a crash at any earlier point simply re-runs next hour. `force`
+ * (--topic-gen-once) skips the Monday gate but the marker still makes the run
+ * idempotent: the caller decides when, the marker decides whether.
+ */
+async function runTopicGeneration(config, { weekKey, marker, force = false }) {
+  const brief = await fetchPropertiesBrief(config)
+  if (!brief.ok) {
+    log('warn', 'topic_gen_skipped', { week: weekKey, reason: 'the properties brief could not be fetched' })
+    return false
+  }
+  const payload = buildTopicPrompt({
+    properties: brief.properties,
+    weeklyTarget: config.topicGen.weeklyTarget,
+    destinations: TOPIC_GEN_DESTINATIONS,
+  })
+  let text
+  try {
+    const result = config.mode === 'http'
+      ? await runHermesHttp({ ...config, promptPayload: { messages: payload.messages } }, { prompt: 'topic-gen', jobId: `topic-gen-${weekKey}`, attempt: 1 })
+      : await runHermesCli(config, { prompt: flattenMessages(payload.messages), jobId: `topic-gen-${weekKey}`, attempt: 1 })
+    text = result.text
+  } catch (error) {
+    log('warn', 'topic_gen_hermes_failed', {
+      week: weekKey,
+      error: redact(error instanceof Error ? error.message : String(error), [...secrets, config.http.key]).slice(0, 300),
+    })
+    return false
+  }
+  const parsed = parseTopics(text)
+  if (!parsed.ok) {
+    log('warn', 'topic_gen_parse_failed', { week: weekKey, error: parsed.error, answer_chars: text.length })
+    return false
+  }
+  const ingested = await report(config, '/admin/content/topics/ingest', { topics: parsed.topics }, 'topic_ingest')
+  if (!ingested) return false
+  mkdirSync(dirname(marker), { recursive: true })
+  writeFileSync(marker, `${weekKey}
+`, { mode: 0o600 })
+  log('info', 'topic_gen_done', {
+    week: weekKey,
+    topics_generated: parsed.topics.length,
+    topics_ingested: Number(ingested?.ingested ?? parsed.topics.length),
+    skipped: Number(ingested?.skipped ?? 0),
+    marker,
+  })
+  return true
+}
+
+/**
+ * The once-per-week gate inside the poll loop. Monday with no marker runs the
+ * generation; a failure re-tries at most once per hour until the marker is
+ * written. A runner that starts mid-week does nothing until next Monday --
+ * --topic-gen-once covers the manual catch-up.
+ */
+async function maybeRunTopicGen(config, state) {
+  if (!config.topicGen.enabled) return
+  const now = new Date()
+  const weekKey = isoWeekKey(now)
+  const marker = topicMarkerPath(config.workDir, weekKey)
+  const gate = shouldRunTopicGen({ now, hasMarker: existsSync(marker) })
+  if (!gate.run) return
+  if (Date.now() - state.lastAttemptAt < TOPIC_GEN_RETRY_MS) return
+  state.lastAttemptAt = Date.now()
+  const done = await runTopicGeneration(config, { weekKey, marker, force: false })
+  if (!done) log('warn', 'topic_gen_failed', { week: weekKey, note: 'retried at most once per hour until this ISO week has a marker' })
+}
+
+// --- publish pacing ---------------------------------------------------------
+
+/**
+ * The PUBLISH_PER_DAY gate. The day's count comes from Supabase itself (the
+ * source of truth, which also sees manual publishes), merged with this
+ * process's own successful publishes, and cached for fifteen minutes so the
+ * gate does not add a Supabase round trip to every poll. A count that cannot
+ * be proven is a hold: posts may already be live, and the point of the gate is
+ * that the limit is never guessed past.
+ */
+async function pacingAllows(config) {
+  const today = new Date().toISOString().slice(0, 10)
+  if (pacing.day !== today) {
+    pacing.day = today
+    pacing.publishedToday = 0
+    pacing.checkedAt = 0
+  }
+  if (pacing.publishedToday >= config.publishPerDay) {
+    return { allow: false, reason: `the day already has ${pacing.publishedToday} published posts (limit ${config.publishPerDay})` }
+  }
+  if (Date.now() - pacing.checkedAt < PACING_CHECK_MS) {
+    return { allow: true, reason: 'within the pacing cache window' }
+  }
+  const counted = await countPublishedOn({
+    url: config.publication.supabaseUrl,
+    key: config.publication.serviceRoleKey,
+    date: today,
+    timeoutMs: config.publication.timeoutMs,
+  })
+  pacing.checkedAt = Date.now()
+  if (!counted.ok) {
+    const reason = `the Supabase day count is unknown (${counted.error.slice(0, 140)}); holding the queue`
+    pacing.lastReason = reason
+    return { allow: false, reason }
+  }
+  pacing.publishedToday = Math.max(pacing.publishedToday, counted.count)
+  if (pacing.publishedToday >= config.publishPerDay) {
+    return { allow: false, reason: `the day already has ${pacing.publishedToday} published posts (limit ${config.publishPerDay})` }
+  }
+  return { allow: true, reason: `supabase counts ${pacing.publishedToday} published today` }
+}
+
 // --- one queue cycle -------------------------------------------------------
 
 async function processJob(config, claim) {
@@ -595,6 +759,10 @@ async function processPublication(config, claim) {
   }
 
   const reported = await report(config, `/admin/content/publications/${job.id}/complete`, {}, 'publication_complete')
+  // Only a reported publish counts toward the day: a lost report re-queues the
+  // job and the retry publishes the same slug, which must not spend the day's
+  // slot twice.
+  if (reported) pacing.publishedToday += 1
   log(reported ? 'info' : 'error', 'published', {
     job: job.id,
     slug: blogPost.slug,
@@ -618,6 +786,18 @@ async function tick(config) {
   // Generation is idle: one publication claim per cycle. The publication queue
   // is a separate, tiny queue, so it gets one attempt per tick rather than a
   // loop of its own, and it never delays the next generation poll.
+  // The pacing gate runs first: a claimed job would sit 'running' until the
+  // stale reaper, while an unclaimed one just waits in the queue.
+  const pace = await pacingAllows(config)
+  if (!pace.allow) {
+    // Say why the queue is holding once per reason, not once per poll.
+    if (pace.reason !== pacing.lastReason) {
+      log('info', 'publication_paced', { reason: pace.reason })
+      pacing.lastReason = pace.reason
+    }
+    return claim
+  }
+  pacing.lastReason = null
   const publication = await claimPublication(config)
   if (publication.job) {
     await processPublication(config, publication)
@@ -954,11 +1134,23 @@ async function main() {
     publication: config.publication.enabled ? 'yes' : 'no',
     supabase: config.publication.enabled ? config.publication.supabaseUrl : undefined,
     publication_ceiling_ms: config.publication.enabled ? config.publication.timeoutMs : undefined,
+    publish_per_day: config.publication.enabled ? config.publishPerDay : undefined,
+    topic_gen: config.topicGen.enabled ? `yes, ${config.topicGen.weeklyTarget}/week on Mondays` : 'no',
   })
 
   if (args.selfTest) {
     const passed = await selfTest(config)
     process.exit(passed ? 0 : 1)
+    return
+  }
+
+  if (args.topicGenOnce) {
+    const weekKey = isoWeekKey(new Date())
+    const marker = topicMarkerPath(config.workDir, weekKey)
+    log('info', 'topic_gen_once_start', { week: weekKey, marker, target: config.topicGen.weeklyTarget })
+    const done = await runTopicGeneration(config, { weekKey, marker, force: true })
+    log(done ? 'info' : 'error', 'topic_gen_once_end', { week: weekKey, result: done ? 'topics ingested' : 'run failed' })
+    process.exit(done ? 0 : 1)
     return
   }
 
@@ -975,7 +1167,9 @@ async function main() {
   // Last idle state the loop wrote about, so a queue that stays empty says so once every
   // five minutes instead of once every twenty seconds.
   const idle = { reason: null, at: 0 }
+  const topicGenState = { lastAttemptAt: 0 }
   while (!stopping) {
+    await maybeRunTopicGen(config, topicGenState)
     const perTick = args.maxJobs ?? config.maxJobs
     let processed = 0
     for (let index = 0; index < perTick && !stopping; index += 1) {

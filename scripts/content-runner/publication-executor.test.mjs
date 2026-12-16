@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  countPublishedOn,
   isSupabaseRetryable,
   publishBlogPost,
   supabaseHeaders,
@@ -194,4 +195,43 @@ test('the retry after a lost report re-applies the same write and confirms the s
   assert.equal(first.ok, true)
   assert.equal(second.ok, true)
   assert.equal(runCount, 2)
+})
+
+// --- the pacing count -------------------------------------------------------
+
+test('countPublishedOn counts the published rows of one calendar day', async () => {
+  const { fetchImpl, calls } = fakeFetch((n, url, init) => {
+    assert.equal(url, 'https://supabase.restnest.ca/rest/v1/blog_posts?select=id&publish_date=eq.2026-12-16&status=eq.Published')
+    assert.equal(init.headers.apikey, 'service-key')
+    assert.equal(init.method, undefined, 'the count is a GET')
+    return jsonResponse(200, [{ id: 'a' }, { id: 'b' }])
+  })
+  const result = await countPublishedOn({ url: 'https://supabase.restnest.ca', key: 'service-key', date: '2026-12-16', fetchImpl })
+  assert.deepEqual(result, { ok: true, count: 2, date: '2026-12-16' })
+  assert.equal(calls.length, 1)
+})
+
+test('the pacing count refuses a malformed or missing date before any request', async () => {
+  const { fetchImpl, calls } = fakeFetch(() => { throw new Error('must not be called') })
+  const bad = await countPublishedOn({ url: 'https://supabase.restnest.ca', key: 'k', date: '2026/12/16', fetchImpl })
+  assert.equal(bad.ok, false)
+  const missing = await countPublishedOn({ url: 'https://supabase.restnest.ca', key: 'k', fetchImpl })
+  assert.equal(missing.ok, false)
+  assert.equal(calls.length, 0)
+})
+
+test('a count the database could not prove is a hold, never a guess', async () => {
+  const down = await countPublishedOn({
+    url: 'https://supabase.restnest.ca', key: 'k', date: '2026-12-16',
+    fetchImpl: async () => jsonResponse(503, { error: 'busy' }),
+  })
+  assert.equal(down.ok, false)
+  assert.match(down.error, /returned 503/)
+
+  const dead = await countPublishedOn({
+    url: 'https://supabase.restnest.ca', key: 'k', date: '2026-12-16',
+    fetchImpl: async () => { throw new Error('connect ECONNREFUSED') },
+  })
+  assert.equal(dead.ok, false)
+  assert.match(dead.error, /request failed/)
 })

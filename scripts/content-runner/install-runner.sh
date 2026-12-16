@@ -45,7 +45,7 @@ UNIT_TEMPLATE="${UNIT_TEMPLATE:-restnest-content-runner.service}"
 # possible moment to discover it. That is not hypothetical -- worker-transport.mjs was added
 # to run-drafts.mjs without touching this list, and the runner would have died on its next
 # restart with the queue left unclaimed.
-RUNNER_CODE_FILES=(runner-core.mjs worker-transport.mjs publication-executor.mjs run-drafts.mjs)
+RUNNER_CODE_FILES=(runner-core.mjs worker-transport.mjs publication-executor.mjs weekly-topics.mjs run-drafts.mjs)
 RUNNER_FILES=("${RUNNER_CODE_FILES[@]}" "$UNIT_TEMPLATE")
 # Overridable so the script can be exercised against a scratch directory (the harness
 # in scripts/content-runner/) without touching a real systemd path.

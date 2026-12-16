@@ -19,6 +19,7 @@ import {
   jobIdempotencyKey,
   jobRow,
   jsonList,
+  jsonObject,
   markdownToHtml,
   oldestQueuedJob,
   oldestQueuedPublicationJob,
@@ -39,6 +40,8 @@ import {
   toJsonText,
   tokenMatches,
   bearerToken,
+  autoApproveDecision,
+  topicIngestValues,
   topicRow,
   uniqueSlug,
   validateDraft,
@@ -2640,7 +2643,17 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
     }
 
     const articleId = crypto.randomUUID()
-    const finalStatus = validation.passed ? 'READY_FOR_REVIEW' : 'FAILED_VALIDATION'
+    // The brand gate (ADR-004 amendment): production only, with
+    // auto_publish_enabled switched on, validation passed and zero blocking
+    // warnings. The config-class "no approved source domains" note is
+    // tolerated; every other warning still sends the draft to a human.
+    const autoApprove = autoApproveDecision({
+      passed: validation.passed,
+      warnings: validation.warnings,
+      autoPublishEnabled: settings?.auto_publish_enabled === true,
+      production: context.env.ENVIRONMENT === 'production',
+    })
+    const finalStatus = autoApprove ? 'APPROVED' : validation.passed ? 'READY_FOR_REVIEW' : 'FAILED_VALIDATION'
     // Every generated article gets a cover. The default is a real photograph of a
     // real home rather than a synthetic scene: the brand forbids stock imagery, and
     // an invented villa is a claim about a property nobody owns. When the runner has
@@ -2675,10 +2688,10 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
     await context.db.run(
       `INSERT INTO "content_articles" ("id", "topic_id", "title", "slug", "excerpt", "body", "category",
          "target_keyword", "supporting_keywords", "meta_title", "meta_description", "featured_image_url",
-         "status", "source_type",
+         "status", "source_type", "auto_approved",
          "generated_by_job_id", "language", "brand_voice", "image_license", "validation_report",
          "created_at", "updated_at")
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'GENERATING', 'automation', ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'GENERATING', 'automation', ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         articleId,
         job.topic_id ?? null,
@@ -2692,6 +2705,7 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
         parsed.draft.meta_title,
         parsed.draft.meta_description,
         cover?.url ?? null,
+        autoApprove ? 1 : 0,
         id,
         language,
         settings?.brand_voice ?? null,
@@ -2717,10 +2731,16 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
     // Record the path the article is allowed to have taken rather than jumping
     // it: GENERATING -> DRAFT -> VALIDATING -> final, each hop asserted in the
     // module. One UPDATE writes the outcome the assertions justify.
-    const status = await context.db.run(
-      `UPDATE "content_articles" SET "status" = ?, "updated_at" = ? WHERE "id" = ? AND "status" = 'GENERATING'`,
-      [finalStatus, now, articleId],
-    )
+    const status = autoApprove
+      ? await context.db.run(
+          `UPDATE "content_articles" SET "status" = ?, "approved_by" = ?, "approved_at" = ?, "updated_at" = ?
+            WHERE "id" = ? AND "status" = 'GENERATING'`,
+          [finalStatus, 'auto:brand-gate', now, now, articleId],
+        )
+      : await context.db.run(
+          `UPDATE "content_articles" SET "status" = ?, "updated_at" = ? WHERE "id" = ? AND "status" = 'GENERATING'`,
+          [finalStatus, now, articleId],
+        )
 
     await context.db.run(
       `INSERT INTO "content_article_revisions" ("id", "article_id", "revision_number", "title", "body",
@@ -2766,6 +2786,31 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
     )
     await context.db.run(`UPDATE "content_articles" SET "blog_post_id" = ? WHERE "id" = ?`, [blogPostId, articleId])
 
+    // The gate's approved path writes the same artefacts a human approval
+    // writes -- a review row and an enqueued publication -- so the audit trail
+    // and the runner-facing queue are identical whichever actor approved.
+    let publication: { jobId: string; status: string } | null = null
+    if (autoApprove) {
+      await context.db.run(
+        `INSERT INTO "content_reviews" ("id", "article_id", "reviewer_id", "status", "comments", "quality_report", "reviewed_at")
+         VALUES (?, ?, NULL, 'approved', ?, '{}', ?)`,
+        [
+          crypto.randomUUID(),
+          articleId,
+          'Auto-approved by the brand gate: validation passed with zero blocking warnings (auto_publish_enabled).',
+          now,
+        ],
+      )
+      const publicationId = crypto.randomUUID()
+      await context.db.run(
+        `INSERT INTO "content_publication_jobs" ("id", "article_id", "scheduled_at", "status", "attempts",
+           "published_at", "last_error", "idempotency_key", "created_at", "updated_at")
+         VALUES (?, ?, ?, 'queued', 0, NULL, NULL, ?, ?, ?)`,
+        [publicationId, articleId, now, `publish-${articleId}-${now}`, now, now],
+      )
+      publication = { jobId: publicationId, status: 'queued' }
+    }
+
     // attempt_count counts generations that actually ran, and a reported success is one
     // of them -- otherwise the panel shows 0 for a job that produced an article now
     // that the claim no longer counts. `status = 'running'` makes the write atomic
@@ -2797,6 +2842,8 @@ async function handleContentJobComplete(context: RouteContext, id: string): Prom
       slug,
       blogPostId,
       status: finalStatus,
+      autoApproved: autoApprove,
+      publication,
       status_write_applied: status,
       cover: cover?.url ?? null,
       cover_source: cover?.source ?? null,
@@ -3140,6 +3187,7 @@ async function handleContentSettingsPut(context: RouteContext): Promise<Response
     if (typeof body.weekly_target === 'number') updates.weekly_target = Math.min(50, Math.max(0, Math.floor(body.weekly_target)))
     if (typeof body.preferred_word_count === 'number') updates.preferred_word_count = Math.min(5000, Math.max(300, Math.floor(body.preferred_word_count)))
     if (typeof body.generation_enabled === 'boolean') updates.generation_enabled = body.generation_enabled ? 1 : 0
+    if (typeof body.auto_publish_enabled === 'boolean') updates.auto_publish_enabled = body.auto_publish_enabled ? 1 : 0
     if (typeof body.cost_limit === 'number') updates.cost_limit = Math.max(0, body.cost_limit)
     if (typeof body.default_language === 'string') updates.default_language = body.default_language.slice(0, 20)
     if (typeof body.brand_voice === 'string') updates.brand_voice = body.brand_voice.slice(0, CONTENT_LIMITS.brandVoice)
@@ -3164,6 +3212,114 @@ async function handleContentSettingsPut(context: RouteContext): Promise<Response
     return json({ settings: settingsRow(await contentSettings(context.db)) }, 200, headers)
   } catch (error) {
     return contentError(context, error, headers, 'settings_update_failed')
+  }
+}
+
+/**
+ * The weekly topic-gen step posts its candidates here. Runner-gated like the
+ * job routes: this is the machine's write path into the topic queue, and the
+ * panel's POST /topics stays the human path. Dedupe is by trimmed lowercase
+ * title across the whole queue, and every related property must be a real,
+ * published, non-hidden property -- an invented backlink dies here, before
+ * any draft is generated.
+ */
+async function handleContentTopicIngest(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const denied = await requireContentRunner(context, headers)
+  if (denied) return denied
+
+  const body = await readContentBody(context, headers)
+  if (body instanceof Response) return body
+  const topics = Array.isArray(body.topics) ? body.topics.slice(0, 25) : []
+  if (topics.length === 0) return json({ error: 'topics_required' }, 400, headers)
+
+  const now = nowIso()
+  try {
+    // The panel's master switch also governs the autopilot: with generation
+    // disabled the topics still land as ideas (the operator can batch-generate
+    // them later), but the runner's weekly batch does not start jobs by itself.
+    const settings = settingsRow(await contentSettings(context.db))
+    const generationEnabled = settings?.generation_enabled === true
+    const existingRows = await context.db.all<{ title: string }>(`SELECT "title" FROM "content_topics"`)
+    const existingKeys = new Set(
+      existingRows.map((row) => String(row.title ?? '').trim().toLowerCase()).filter(Boolean),
+    )
+    const propertyQuery = contentPropertyRowsQuery()
+    const propertyRows = await context.db.all<Record<string, unknown>>(propertyQuery.sql, propertyQuery.params)
+    const knownPropertyIds = new Set(propertyRows.map((row) => String(row.id)).filter(Boolean))
+    const ingested: string[] = []
+    const skipped: { title: string; reason: string }[] = []
+    let enqueued = 0
+    for (const candidate of topics) {
+      const topic = (candidate && typeof candidate === 'object' ? candidate : {}) as Record<string, unknown>
+      const parsed = topicIngestValues({ topic, existingKeys, knownPropertyIds })
+      if (!parsed.ok) {
+        skipped.push({ title: String(topic?.title ?? '(untitled)').slice(0, CONTENT_LIMITS.title), reason: parsed.error })
+        continue
+      }
+      const topicId = crypto.randomUUID()
+      await context.db.run(
+        `INSERT INTO "content_topics" ("id", "title", "description", "target_keyword", "supporting_keywords",
+           "search_intent", "destination", "related_property_ids", "status", "created_at", "updated_at")
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'IDEA', ?, ?)`,
+        [
+          topicId,
+          parsed.values.title,
+          parsed.values.description,
+          parsed.values.target_keyword,
+          toJsonText(parsed.values.supporting_keywords),
+          parsed.values.search_intent,
+          parsed.values.destination,
+          toJsonText(parsed.values.related_property_ids),
+          now,
+          now,
+        ],
+      )
+      existingKeys.add(parsed.key)
+      ingested.push(topicId)
+      if (generationEnabled) {
+        // The same primitive the panel's generate routes use: the idempotency
+        // key makes a re-ingest of the same title reuse the pending job, and
+        // the topic flips IDEA -> PLANNED inside, so a claimed job can never
+        // be enqueued twice.
+        const queued = await queueGenerationJob(context.db, { id: topicId, status: 'IDEA' }, now)
+        enqueued += queued.jobId ? 1 : 0
+      }
+    }
+    return json({ ingested: ingested.length, topicIds: ingested, skipped, enqueued }, 201, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'topic_ingest_failed')
+  }
+}
+
+/**
+ * The weekly topic-gen step's facts about the homes: enough for the model to
+ * write topics grounded in real properties (the slugs become the backlink
+ * targets) without handing the runner owner-only columns. Runner-gated,
+ * read-only.
+ */
+async function handleContentPropertiesBrief(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const denied = await requireContentRunner(context, headers)
+  if (denied) return denied
+  try {
+    const query = contentPropertyRowsQuery()
+    const rows = await context.db.all<Record<string, unknown>>(query.sql, query.params)
+    return json({
+      properties: rows.map((row) => ({
+        id: String(row.id ?? ''),
+        slug: String(row.slug ?? ''),
+        title: String(row.title ?? ''),
+        city: String(row.city ?? ''),
+        location: jsonObject(row.location),
+        bedrooms: Number(row.bedrooms ?? 0),
+        max_guests: Number(row.max_guests ?? 0),
+        featured_image_url: String(row.featured_image_url ?? ''),
+        is_featured: booleanFlag(row.is_featured),
+      })),
+    }, 200, headers)
+  } catch (error) {
+    return contentError(context, error, headers, 'properties_brief_failed')
   }
 }
 
@@ -3924,9 +4080,11 @@ export default {
       // be matched before the /jobs/:id prefixes.
       if (url.pathname === '/admin/content/topics' && request.method === 'GET') return await handleContentTopics(context)
       if (url.pathname === '/admin/content/topics' && request.method === 'POST') return await handleCreateTopic(context)
+      if (url.pathname === '/admin/content/topics/ingest' && request.method === 'POST') return await handleContentTopicIngest(context)
       if (url.pathname === '/admin/content/articles' && request.method === 'GET') return await handleContentArticles(context)
       if (url.pathname === '/admin/content/settings' && request.method === 'GET') return await handleContentSettingsGet(context)
       if (url.pathname === '/admin/content/settings' && request.method === 'PUT') return await handleContentSettingsPut(context)
+      if (url.pathname === '/admin/content/properties/brief' && request.method === 'GET') return await handleContentPropertiesBrief(context)
       if (url.pathname === '/admin/content/generate' && request.method === 'POST') return await handleContentGenerate(context)
       if (url.pathname === '/admin/content/generate-weekly' && request.method === 'POST') return await handleContentGenerateWeekly(context)
       if (url.pathname === '/admin/content/jobs' && request.method === 'GET') return await handleContentJobs(context)

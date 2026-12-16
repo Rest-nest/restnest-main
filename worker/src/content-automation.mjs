@@ -255,6 +255,7 @@ export function settingsRow(row) {
     target_destinations: jsonList(row.target_destinations),
     preferred_word_count: Number(row.preferred_word_count ?? 1200),
     generation_enabled: booleanFlag(row.generation_enabled),
+    auto_publish_enabled: booleanFlag(row.auto_publish_enabled),
     cost_limit: Number(row.cost_limit ?? 0),
     default_language: row.default_language || 'en',
     brand_voice: row.brand_voice ?? null,
@@ -262,6 +263,69 @@ export function settingsRow(row) {
     image_license: row.image_license ?? null,
     updated_at: row.updated_at ?? null,
     updated_by: row.updated_by ?? null,
+  }
+}
+
+/**
+ * The one warning class the auto-publish gate tolerates. It is configuration
+ * status -- no citable domains have been approved yet -- rather than a defect
+ * in the draft, and with the production approved_source_domains empty it would
+ * otherwise block auto-publish forever.
+ */
+export const AUTO_PUBLISH_CONFIG_WARNING_PREFIX = 'No approved source domains are configured'
+
+export function blockingWarnings(warnings = []) {
+  const list = Array.isArray(warnings) ? warnings : []
+  return list.filter((warning) => !String(warning).startsWith(AUTO_PUBLISH_CONFIG_WARNING_PREFIX))
+}
+
+/**
+ * The brand gate. Auto-publish needs every condition: production only, the
+ * setting switched on, validation passed, and zero blocking warnings. A draft
+ * that failed validation or carries a real warning still waits for a human.
+ */
+export function autoApproveDecision({ passed, warnings, autoPublishEnabled, production }) {
+  return Boolean(production && autoPublishEnabled && passed && blockingWarnings(warnings).length === 0)
+}
+
+/**
+ * Validate one topic-gen candidate before it enters the queue. The dedupe key
+ * is the trimmed lowercase title; the destination must be a real palette key
+ * (never the 'default' fallback), and every related property must be a known
+ * property id -- an invented backlink dies here, before any draft runs.
+ */
+export function topicIngestValues({ topic = {}, existingKeys = new Set(), knownPropertyIds = new Set() } = {}) {
+  const title = text(topic?.title, LIMITS.title)
+  if (!title || title.length < 8) return { ok: false, error: 'title_too_short' }
+  const key = title.toLowerCase()
+  if (existingKeys.has(key)) return { ok: false, error: 'duplicate_title', key }
+  const destination = normalizePlace(topic?.destination)
+  if (destination && (!DESTINATION_DIRECTIONS[destination] || destination === 'default')) {
+    return { ok: false, error: 'unknown_destination', key, destination }
+  }
+  const related = (Array.isArray(topic?.related_property_ids) ? topic.related_property_ids : [])
+    .filter((item) => typeof item === 'string' && item.trim() !== '')
+    .slice(0, 8)
+  for (const propertyId of related) {
+    if (!knownPropertyIds.has(propertyId)) return { ok: false, error: 'unknown_property', key, propertyId }
+  }
+  const keywords = (Array.isArray(topic?.supporting_keywords) ? topic.supporting_keywords : [])
+    .filter((item) => typeof item === 'string')
+    .map((item) => item.trim().slice(0, 80))
+    .filter(Boolean)
+    .slice(0, LIMITS.keywords)
+  return {
+    ok: true,
+    key,
+    values: {
+      title,
+      description: text(topic?.description, 2000),
+      target_keyword: text(topic?.target_keyword, 200) || null,
+      supporting_keywords: keywords,
+      search_intent: text(topic?.search_intent, 200) || null,
+      destination: destination || null,
+      related_property_ids: related,
+    },
   }
 }
 
@@ -293,6 +357,7 @@ export function articleRow(row) {
     excerpt: row.excerpt ?? '',
     status: row.status,
     source_type: row.source_type,
+    auto_approved: booleanFlag(row.auto_approved),
     language: row.language,
     category: row.category ?? null,
     target_keyword: row.target_keyword ?? null,

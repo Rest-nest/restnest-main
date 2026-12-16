@@ -54,6 +54,8 @@ export interface SettingsRow {
   target_destinations: string[]
   preferred_word_count: number
   generation_enabled: boolean
+  /** The brand gate (ADR-004 amendment): auto-approve at job completion. Production only. */
+  auto_publish_enabled: boolean
   cost_limit: number
   default_language: string
   brand_voice: string | null
@@ -86,6 +88,8 @@ export interface ArticleRow {
   excerpt: string
   status: string
   source_type: string
+  /** True when the brand gate approved this article; a human approval leaves it false. */
+  auto_approved: boolean
   language: string
   category: string | null
   target_keyword: string | null
@@ -274,6 +278,24 @@ export function isApprovedUrl(url: unknown, domains?: readonly string[]): boolea
 export function safeUrl(value: unknown): string | null
 
 export function settingsRow(row: RawRow | null | undefined): SettingsRow | null
+
+/** The one warning class the auto-publish gate tolerates (configuration status, not a defect). */
+export const AUTO_PUBLISH_CONFIG_WARNING_PREFIX: string
+export function blockingWarnings(warnings?: unknown): string[]
+export function autoApproveDecision(options: {
+  passed?: boolean
+  warnings?: unknown
+  autoPublishEnabled?: boolean
+  production?: boolean
+}): boolean
+export function topicIngestValues(options?: {
+  topic?: Record<string, any>
+  existingKeys?: Set<string>
+  knownPropertyIds?: Set<string>
+}):
+  | { ok: true; key: string; values: Record<string, any> }
+  | { ok: false; error: string; key?: string; destination?: string; propertyId?: string }
+
 export function topicRow(row: RawRow | null | undefined): TopicRow | null
 export function articleRow(row: RawRow | null | undefined): ArticleRow | null
 export function jobRow(row: RawRow | null | undefined): JobRow | null

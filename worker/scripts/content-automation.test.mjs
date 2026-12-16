@@ -8,6 +8,9 @@ import {
   acceptedCoverUrl,
   actorForAction,
   articleRow,
+  autoApproveDecision,
+  AUTO_PUBLISH_CONFIG_WARNING_PREFIX,
+  blockingWarnings,
   booleanFlag,
   BRAND_BANNED_PHRASES,
   buildCoverBrief,
@@ -31,6 +34,7 @@ import {
   settingsRow,
   slugify,
   terminaliseExhaustedJobQuery,
+  topicIngestValues,
   topicRow,
   tokenMatches,
   bearerToken,
@@ -1150,4 +1154,96 @@ test('validateDraft surfaces banned phrases and exclamation marks as brand voice
     properties: [],
   })
   assert.ok(!clean.warnings.some((warning) => warning.startsWith('brand voice')), clean.warnings.join(' | '))
+})
+
+
+// --- auto-publish brand gate (ADR-004 amendment) ---
+
+test('settingsRow surfaces auto_publish_enabled and articleRow surfaces auto_approved', () => {
+  const settings = automation.settingsRow({ weekly_target: 5, generation_enabled: 1, auto_publish_enabled: 1 })
+  assert.equal(settings.auto_publish_enabled, true)
+  assert.equal(automation.settingsRow({}).auto_publish_enabled, false)
+
+  const base = { id: 'a1', title: 'T', slug: 't', status: 'APPROVED', source_type: 'automation', language: 'en' }
+  assert.equal(automation.articleRow({ ...base, auto_approved: 1 }).auto_approved, true)
+  assert.equal(automation.articleRow(base).auto_approved, false)
+})
+
+test('blockingWarnings filters only the config-class warning', () => {
+  const config = 'No approved source domains are configured, so the draft carries no citable sources.'
+  const real = 'brand voice: 1 exclamation mark(s)'
+  assert.deepEqual(automation.blockingWarnings([config, real]), [real])
+  assert.deepEqual(automation.blockingWarnings([config]), [])
+  assert.deepEqual(automation.blockingWarnings(undefined), [])
+  assert.deepEqual(automation.blockingWarnings('not an array'), [])
+})
+
+test('autoApproveDecision requires production, the setting, a pass and zero blocking warnings', () => {
+  const config = 'No approved source domains are configured, so the draft carries no citable sources.'
+  const real = 'The draft links no RestNest property page.'
+  // Only the config-class warning rides along: still green.
+  assert.equal(automation.autoApproveDecision({ passed: true, warnings: [config], autoPublishEnabled: true, production: true }), true)
+  assert.equal(automation.autoApproveDecision({ passed: true, warnings: [], autoPublishEnabled: true, production: true }), true)
+  // Every other condition blocks.
+  assert.equal(automation.autoApproveDecision({ passed: true, warnings: [real], autoPublishEnabled: true, production: true }), false)
+  assert.equal(automation.autoApproveDecision({ passed: true, warnings: [], autoPublishEnabled: false, production: true }), false)
+  assert.equal(automation.autoApproveDecision({ passed: true, warnings: [], autoPublishEnabled: true, production: false }), false)
+  assert.equal(automation.autoApproveDecision({ passed: false, warnings: [], autoPublishEnabled: true, production: true }), false)
+  // Staging never gates, whatever the setting says.
+  assert.equal(automation.autoApproveDecision({ passed: true, warnings: [], autoPublishEnabled: true, production: false }), false)
+})
+
+test('topicIngestValues accepts grounded topics and rejects invented ones', () => {
+  const known = new Set(['prop-1', 'prop-2'])
+  const taken = new Set(['already in the queue'])
+  const ok = automation.topicIngestValues({
+    topic: {
+      title: 'A winter weekend on the Sunshine Coast',
+      description: 'Where to stay and what to do',
+      target_keyword: 'sunshine coast winter stays',
+      supporting_keywords: ['sechelt', 'inlet'],
+      search_intent: 'informational',
+      destination: 'Sunshine Coast',
+      related_property_ids: ['prop-1', 'prop-2'],
+    },
+    existingKeys: taken,
+    knownPropertyIds: known,
+  })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.key, 'a winter weekend on the sunshine coast')
+  assert.equal(ok.values.destination, 'sunshine coast')
+  assert.deepEqual(ok.values.related_property_ids, ['prop-1', 'prop-2'])
+  assert.deepEqual(ok.values.supporting_keywords, ['sechelt', 'inlet'])
+  assert.equal(ok.values.target_keyword, 'sunshine coast winter stays')
+
+  // Duplicate title against the queue.
+  assert.equal(automation.topicIngestValues({ topic: { title: 'Already in the queue' }, existingKeys: taken, knownPropertyIds: known }).error, 'duplicate_title')
+  // Too short.
+  assert.equal(automation.topicIngestValues({ topic: { title: 'Short' }, existingKeys: new Set(), knownPropertyIds: known }).error, 'title_too_short')
+  // A destination the brand has no palette for, and the 'default' fallback is not a destination.
+  assert.equal(automation.topicIngestValues({ topic: { title: 'A long enough topic title', destination: 'Tofino' }, existingKeys: new Set(), knownPropertyIds: known }).error, 'unknown_destination')
+  assert.equal(automation.topicIngestValues({ topic: { title: 'A long enough topic title', destination: 'default' }, existingKeys: new Set(), knownPropertyIds: known }).error, 'unknown_destination')
+  // An invented backlink dies at the gate.
+  assert.equal(automation.topicIngestValues({ topic: { title: 'A long enough topic title', related_property_ids: ['prop-9'] }, existingKeys: new Set(), knownPropertyIds: known }).error, 'unknown_property')
+  // Keywords are capped at the shared limit.
+  const capped = automation.topicIngestValues({
+    topic: { title: 'A long enough topic title', supporting_keywords: Array.from({ length: 30 }, (_, index) => `kw-${index}`) },
+    existingKeys: new Set(),
+    knownPropertyIds: known,
+  })
+  assert.equal(capped.ok, true)
+  assert.ok(capped.values.supporting_keywords.length <= 20, capped.values.supporting_keywords.length)
+})
+
+test('the complete INSERT binds auto_approved to the boolean and the job id to its own column', () => {
+  // The columns list reads "auto_approved", "generated_by_job_id" -- and the
+  // params must bind in that same order. The first production run proved the
+  // other order really happens: auto_approved held job UUIDs while the job
+  // column held 0/1. This pins the binding sequence so the swap cannot return.
+  const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
+  assert.match(
+    source,
+    /cover\?\.url \?\? null,\n\s+autoApprove \? 1 : 0,\n\s+id,\n\s+language,/,
+    'the article INSERT must bind autoApprove before the job id',
+  )
 })

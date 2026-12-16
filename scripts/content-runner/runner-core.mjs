@@ -74,6 +74,7 @@ export const USAGE = `restnest content runner
   --once       claim at most one job cycle, then exit (useful under a timer)
   --max-jobs   jobs to process per tick (1-5, default 1)
   --self-test  validate config, Hermes and Worker reachability without claiming
+  --topic-gen-once  run the weekly topic-generation step now (any day), then exit
   --help       print this text
 
 Environment (see install-runner.sh, which prompts for the secrets):
@@ -88,6 +89,9 @@ Environment (see install-runner.sh, which prompts for the secrets):
   RUNNER_CLAIM_TIMEOUT_MS        ceiling for a claim round trip (default 10000)
   RUNNER_TRANSPORT_CONNECT_TIMEOUT_MS  socket phase of a Worker round trip (default 4000)
   RUNNER_ALLOW_PRODUCTION_ORIGIN must be '1' to point at restnest.ca
+  PUBLISH_PER_DAY                at most this many posts go live per day (default 1)
+  TOPIC_GEN_ENABLED              '0' turns the Monday topic generation off (default on)
+  TOPIC_GEN_WEEKLY_TARGET        topics to generate per week (default 5, max 10)
 
 Publication (optional; the publication step is disabled until both SUPABASE
 variables are set, and both must be set together):
@@ -108,12 +112,13 @@ Cover images (optional; the cover step is disabled until IMAGE_API_URL is set):
 `
 
 export function parseArgs(argv = []) {
-  const out = { once: false, selfTest: false, help: false, maxJobs: null }
+  const out = { once: false, selfTest: false, topicGenOnce: false, help: false, maxJobs: null }
   let index = 0
   while (index < argv.length) {
     const arg = argv[index]
     if (arg === '--once') out.once = true
     else if (arg === '--self-test') out.selfTest = true
+    else if (arg === '--topic-gen-once') out.topicGenOnce = true
     else if (arg === '--help' || arg === '-h') out.help = true
     else if (arg === '--max-jobs') {
       out.maxJobs = Number(argv[index + 1])
@@ -249,6 +254,21 @@ export function readConfig(env = process.env) {
     supabaseUrl,
     serviceRoleKey: supabaseKey,
     timeoutMs: clampNumber(env.RUNNER_PUBLICATION_TIMEOUT_MS, 30_000, 5_000, 120_000),
+  }
+
+  // Autopilot pacing: at most PUBLISH_PER_DAY posts go live per calendar day,
+  // whatever the queue holds. A weekly batch of five therefore drains one a
+  // day -- steady, human-looking publication instead of a Monday burst. The
+  // runner checks the day's Supabase count before every publication claim and
+  // holds the queue when the limit is reached.
+  config.publishPerDay = clampNumber(env.PUBLISH_PER_DAY, 1, 1, 10)
+
+  // The Monday topic generation (weekly-topics.mjs). On by default: the
+  // per-ISO-week marker file makes it idempotent, and the Worker's ingest
+  // dedupes on title, so a repeat can only ever skip.
+  config.topicGen = {
+    enabled: String(env.TOPIC_GEN_ENABLED ?? '').trim() !== '0',
+    weeklyTarget: clampNumber(env.TOPIC_GEN_WEEKLY_TARGET, 5, 1, 10),
   }
 
   if (mode === 'http' && !config.http.key) {
