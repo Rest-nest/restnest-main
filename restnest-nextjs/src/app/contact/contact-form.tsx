@@ -232,7 +232,6 @@ export default function ContactForm() {
                     <option value="" disabled>Select a subject</option>
                     <option value="booking">Property Booking</option>
                     <option value="property-management">Property Management</option>
-                    <option value="collective-rentals">Collective Rentals</option>
                     <option value="general">General Inquiry</option>
                   </select>
                 </div>

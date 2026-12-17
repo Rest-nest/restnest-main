@@ -138,15 +138,6 @@ test('the call sites read from the module instead of re-declaring hosts', () => 
   assert.ok((layout.match(/rel="dns-prefetch"/g) || []).length >= 3, 'dns-prefetch mapping vanished')
 })
 
-test('the journey page serves its own bundled photos, not a storage origin', () => {
-  const page = read(join(srcRoot, 'app/journey/page.tsx'))
-  const client = read(join(srcRoot, 'app/journey/JourneyPageClient.tsx'))
-  assert.match(page, /image:\s*'\/assets\/journey-hero\.jpg'/)
-  assert.match(client, /src="\/assets\/journey-hero\.jpg"/)
-  assert.match(client, /src="\/assets\/journey-cta\.jpg"/)
-  assert.equal(client.includes('getSupabaseTransformedImageUrl'), false, 'journey still asks the legacy transform helper')
-  for (const asset of ['journey-hero.jpg', 'journey-cta.jpg']) {
-    const size = readFileSync(join(appRoot, 'public/assets', asset)).length
-    assert.ok(size > 10_000 && size < 1_000_000, `public/assets/${asset} is ${size} bytes`)
-  }
-})
+// The 'the journey page serves its own bundled photos' test was removed 2026-12-17 along with
+// /journey itself (the route and its public/assets/journey* files). It read those files by
+// path, so leaving it in place would have made this suite fail on a deliberate deletion.

@@ -48,11 +48,6 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <Link prefetch={pathname === '/guest' ? false : undefined} href="/collective-rentals" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/collective-rentals')}>
-                  Collective Rentals
-                </Link>
-              </li>
-              <li>
                 <Link prefetch={pathname === '/guest' ? false : undefined} href="/privacy-policy" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/privacy-policy')}>
                   Privacy Policy
                 </Link>
@@ -75,7 +70,7 @@ export default function Footer() {
               </li>
               <li>
                 <Link prefetch={pathname === '/guest' ? false : undefined} href="/management" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/management')}>
-                  Management
+                  Rental Services
                 </Link>
               </li>
               {/* <li>
@@ -86,11 +81,6 @@ export default function Footer() {
               <li>
                 <Link prefetch={pathname === '/guest' ? false : undefined} href="/experiences" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/experiences')}>
                   Experiences
-                </Link>
-              </li>
-              <li>
-                <Link prefetch={pathname === '/guest' ? false : undefined} href="/journey" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/journey')}>
-                  Journey
                 </Link>
               </li>
               <li>
@@ -230,10 +220,10 @@ export default function Footer() {
           <div className="border-t border-dark/10 absolute top-0 left-1/2 transform -translate-x-1/2 w-3/4"></div>
           <div className="flex flex-col md:flex-row md:justify-between items-center">
             <p className="text-dark/40 text-sm mb-2 md:mb-0">
-              © 2025 RestNest Luxury Rentals. All rights reserved.
+              © 2026 RestNest Hospitality Corp. All rights reserved. 1708 Dolphin Ave #510, Kelowna, BC V1Y 9S4
             </p>
             <p className="text-dark/40 text-sm" style={{ marginRight: '6rem' }}>
-              PL294983398
+              BC Short-Term Rental Platform Registration No. PL294983398
             </p>
           </div>
 

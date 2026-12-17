@@ -32,7 +32,8 @@ export function SEOManager() {
     { id: 'blog', name: 'Blog Index', url: '/blog', type: 'page' },
     { id: 'experiences', name: 'Experiences', url: '/experiences', type: 'page' },
     { id: 'contact', name: 'Contact', url: '/contact', type: 'page' },
-    { id: 'collective-rentals', name: 'Collective Rentals', url: '/collective-rentals', type: 'page' },
+    // 'collective-rentals' removed 2026-12-17 with the page itself. Any seo_settings row
+    // already stored under that path is untouched and simply stops being reachable here.
     { id: 'management', name: 'Management', url: '/management', type: 'page' },
     { id: 'faq', name: 'FAQ', url: '/faq', type: 'page' },
     { id: 'booking-policy', name: 'Booking Policy', url: '/booking-policy', type: 'page' },

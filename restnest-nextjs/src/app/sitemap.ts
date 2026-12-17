@@ -47,18 +47,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: 'monthly',
       priority: 0.5,
     },
-    {
-      url: `${baseUrl}/journey`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/collective-rentals`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
+    // /journey and /collective-rentals were retired 2026-12-17: the routes are gone and
+    // answer 301 (see next.config.js), so they must not be published as live URLs here.
     {
       url: `${baseUrl}/management`,
       lastModified: new Date(),

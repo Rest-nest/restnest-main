@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-17 23:06 CET — /journey and /collective-rentals retired, footer relabelled and legal block updated
+
+The owner asked for both pages to be removed completely, for the `Management` footer link to read `Rental Services`, and for the footer legal block to carry the corporate name, the Kelowna address and the STRR registration number.
+
+**What was actually linked where matters here.** Neither `Header.tsx` nor `MobileMenu.tsx` ever pointed at these two routes — the desktop nav is `/`, `/properties`, `/experiences`, `/blog`, `/contact` and the mobile drawer adds only `/guest`. Both links lived in the footer's two columns, so "remove the header links" is satisfied by the footer edit; nothing in the nav changed.
+
+Deleted: `src/app/journey/` (2 files), `src/app/collective-rentals/` (2 files), `public/assets/journey-hero.jpg`, `public/assets/journey-cta.jpg` and `public/assets/journey/` (17 logo files). Removed the two `staticRoutes` entries from `src/app/sitemap.ts`, the `href="/collective-rentals"` and `href="/journey"` list items from `Footer.tsx`, the `collective-rentals` `<option>` from `contact/contact-form.tsx`, and the `collective-rentals` row from the admin `SEOManager.tsx` page list.
+
+**One deletion was load-bearing and had to be handled deliberately:** `src/lib/media-hosts.test.mjs` carried a structural test asserting that `app/journey/page.tsx` and `JourneyPageClient.tsx` serve their own bundled photos and that the two JPEGs sit between 10 KB and 1 MB. It reads those paths with `readFileSync`, so removing the route without removing the test turns a green CI gate red — `npm test` is a hard gate in the `Next.js public app` job. The test block is gone, replaced by a comment naming why.
+
+**Retirement, not a dead end.** `next.config.js` gains `redirects()`: `/journey` → `/about`, `/collective-rentals` → `/contact`, both `permanent: true`. Note the emitted status is **308, not 301** — Next's declarative redirects use 307/308 rather than 301/302, and 308 is the permanent-redirect equivalent Google consolidates the same way. A literal 301 would have to come from the `restnest-prod` nginx vhost instead; not done, because it would put the rule for a retired page in two places.
+
+Verified on a local `next build` + `next start` (Node 26, placeholder Supabase env): `npm test` 54/54 pass; the build route table lists neither retired path; `/journey` answers 308 to `/about` and `/collective-rentals` 308 to `/contact`, both targets 200; the built homepage carries 0 occurrences of either `href`; `sitemap.xml` carries 158 `<loc>` entries and 0 mentions of the retired paths (the count is from this placeholder-data build, not the live 162, which adds real property and experience rows); the rendered footer DOM reads `About / Rental Services / Experiences / Owner Login` with `Rental Services -> /management`, and the legal block renders as the two requested lines without breaking the four-column layout at 820 px.
+
+**Not touched:** the legacy `restnest-react` copies (`src/pages/Journey.tsx`, `src/pages/CollectiveRentals.tsx`, `public/assets/journey/`) stay. That app is no longer an origin for `restnest.ca` since the phase-6 DNS flip, and the `legacy` CI job still builds it, so removing its pages would be a separate decision. Any `seo_settings` row already stored for `/collective-rentals` also survives — dropping the admin list entry makes it unreachable in the panel, it is not a database delete.
+
+**Production is not moved by this commit.** CI only checks; `restnest.ca` serves `/root/restnest-prod/restnest-nextjs`, and applying this there is the gated rebuild-and-restart sequence (`git apply`/checkout, `next build`, the three post-build copies, `systemctl restart restnest-prod`) recorded for the analytics recorder on 2026-12-16.
+
+
 ## 2026-12-16 04:55 CET — the analytics recorder is live on production: every visitor session now writes page_views
 
 The owner ran the gated apply on the production tree. The patch rn-analytics-recorder (410 lines, 5 files, 368 insertions) adds the route POST /api/analytics/pageview, the AnalyticsBeacon client component in the root layout, and the shared lib src/lib/analytics-track.ts. The rebuild was green (214/214 pages, the new route listed dynamic), the three post-build copies ran (.next/static and public into standalone, sharp libvips into the standalone package), restnest-prod restarted active, and home answers 200.

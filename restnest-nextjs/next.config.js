@@ -3,6 +3,17 @@ const { MEDIA_HOSTS } = require('./src/lib/media-hosts')
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  // /journey and /collective-rentals were retired 2026-12-17: the route folders are deleted,
+  // so without these the two URLs would answer 404 and any backlink, saved link or indexed
+  // entry would dead-end. 301 (permanent) hands their authority to the nearest live page.
+  // Relative destinations only, so staging and production each redirect within their own
+  // origin — see src/lib/site-url.js for why absolute URLs are never written into routes.
+  async redirects() {
+    return [
+      { source: '/journey', destination: '/about', permanent: true },
+      { source: '/collective-rentals', destination: '/contact', permanent: true },
+    ]
+  },
   experimental: {
     // Keep static generation from saturating the shared staging server.
     cpus: 4,
