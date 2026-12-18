@@ -16,9 +16,19 @@ try: print(list(json.loads(s[s.find('['):])[0]['results'][0].values())[0])
 except Exception: pass"
 }
 
+# A failed read and an empty result must not look the same. The old version printed
+# nothing when wrangler refused, which read as "no QA identities left" and uninstalled
+# its own cron entry while a row was still in the table — that row (75947e3b) then sat
+# there from 2026-12-03 until it was cleared by hand on 2026-12-18.
 LIST=$(wrangler d1 execute restnest-staging --remote --json --command \
   "SELECT id FROM users WHERE email LIKE 'qa-%@restnest.local' AND email <> 'qa-admin@restnest.local'" 2>/dev/null \
-  | python3 -c "import sys,json;print(' '.join(r['id'] for r in json.load(sys.stdin)[0]['results']))" 2>/dev/null || true)
+  | python3 -c "import sys,json
+try: print(' '.join(r['id'] for r in json.load(sys.stdin)[0]['results']))
+except Exception: print('__unreadable__')" 2>/dev/null)
+if [ "$LIST" = "__unreadable__" ]; then
+  echo "$(STAMP) purge-qa: the identity list could not be read, keeping the schedule" >> "$LOG"
+  exit 0
+fi
 
 for id in $LIST; do
   wrangler d1 execute restnest-staging --remote --command \

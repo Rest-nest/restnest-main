@@ -4,12 +4,12 @@
 # Run it ON the staging VPS, from the repo root:
 #   bash scripts/qa-crm-check.sh
 #
-# It prompts, with hidden input that is never echoed and never leaves the box:
-#   1. the Cloudflare API token (D1 read/write on restnest-staging only)
-#   2. the seed-agent password that worker/scripts/seed-crm-staging.mjs used
-# The gate's own admin identity is created here with a random password it never
-# prints, so no human credential is ever typed into a command line. Production is
-# not addressed by any line in this file.
+# It prompts, with hidden input that is never echoed and never leaves the box, for one
+# thing only: the Cloudflare API token (D1 read/write on restnest-staging only).
+# Both identities it signs in with are minted here and never typed: the admin is
+# created with a random password it does not print, and the seeded agent's stored
+# credential is snapshotted, replaced with a generated one, and restored on exit.
+# Production is not addressed by any line in this file.
 #
 # What it proves, in order:
 #   A  every /crm and /admin/crm route refuses an anonymous caller, and a session
@@ -34,9 +34,10 @@
 #
 # Everything it writes is deleted on exit, including after a crash (step G):
 # the qa-crm-*@restnest.local identities and their sessions, the clients and
-# activities it created, and the one owners row it linked. The seeded agents and
-# their 30 clients stay — the seed owns those, and scripts/purge-qa-identities.sh
-# already sweeps leftover qa-* identities on a cron.
+# activities it created, and the one owners row it linked. The seeded agent's
+# credential hash is restored and read back before the temp directory goes away.
+# The seeded agents and their 30 clients otherwise stay — the seed owns those, and
+# scripts/purge-qa-identities.sh sweeps leftover qa-* identities on a cron.
 set -uo pipefail
 
 WORKER="${WORKER_ORIGIN:-https://restnest-staging-api.restnest.workers.dev}"
@@ -48,6 +49,13 @@ SAME_ORIGIN="https://staging.restnest.ca"
 DATABASE="${STAGING_D1:-restnest-staging}"
 RUN_ID="$(date +%s)"
 FAILED=0
+# A prerequisite that cannot be met makes every probe after it meaningless, not
+# wrong: with SKIP_REASON set, req/api/check print [skip] instead of [FAIL], so one
+# broken login reads as one cause rather than sixty symptoms. Cleared again where a
+# later section stands on its own.
+SKIPPED=0
+SKIP_REASON=''
+SKIP_WAS=''
 
 if [[ ! -d worker || ! -f worker/wrangler.toml ]]; then
   echo "run this from the repo root — worker/wrangler.toml is not visible from $(pwd)" >&2
@@ -61,10 +69,11 @@ if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
   read -rsp 'Cloudflare API token (D1 read/write on restnest-staging, input hidden): ' CLOUDFLARE_API_TOKEN
   echo
 fi
-if [[ -z "${CRM_SEED_PASSWORD:-}" ]]; then
-  read -rsp 'Seed-agent password the CRM seed used (input hidden): ' CRM_SEED_PASSWORD
-  echo
-fi
+# No seed password is asked for. Section C takes the seeded agent's credential in
+# hand directly — snapshot the stored PBKDF2 hash, write a throwaway one generated on
+# this box, restore the snapshot on exit. The first live run of this gate failed 60
+# probes because one remembered password was one character off; a gate whose whole
+# second half depends on a secret nobody can read back is not a gate.
 export CLOUDFLARE_API_TOKEN
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/restnest-qa-crm.XXXXXX")"
@@ -105,6 +114,22 @@ cleanup() {
   ( cd worker && npx wrangler d1 execute "$DATABASE" --remote --command \
     "UPDATE crm_agent_cities SET is_first_call = 1 WHERE agent_id = 'seed-agent-whistler' AND city = 'Whistler'" ) \
     >/dev/null 2>&1 || echo '  [warn] could not restore the Whistler first-call row'
+  # The seeded agent's own credential goes back before $TMP does, and the restore is
+  # read back rather than trusted: a silent failure here would leave the seed login
+  # dead with a green run above it.
+  if [[ -s "$TMP/agent-hash.bak" ]]; then
+    AGENT_BACKUP="$(cat "$TMP/agent-hash.bak")"
+    ( cd worker && npx wrangler d1 execute "$DATABASE" --remote --command \
+      "UPDATE user_credentials SET password_hash='$AGENT_BACKUP', failed_attempts=0, locked_until=NULL, updated_at='${NOW_ISO:-$(date -u +%FT%T).000Z}' WHERE user_id='${AGENT_USER_ID:-seed-user-vancouver}'" ) \
+      >/dev/null 2>&1
+    if [[ "$(scalar "SELECT password_hash FROM user_credentials WHERE user_id='${AGENT_USER_ID:-seed-user-vancouver}'")" == "$AGENT_BACKUP" ]]; then
+      echo '  the seeded agent credential is back exactly as the seed wrote it'
+    else
+      echo '  [warn] the seeded agent credential was NOT restored — reset it: bash scripts/set-user-password.sh'
+    fi
+    unset AGENT_BACKUP
+    rm -f "$TMP/agent-hash.bak"
+  fi
   rm -f "$TMP"/*.json
   rm -rf "$TMP"
   return $rc
@@ -161,12 +186,14 @@ except Exception:
     print("unreadable")' 2>/dev/null; }
 
 check() { # <label> <expected> <actual>
+  if [[ -n "$SKIP_REASON" ]]; then printf '  [skip] %-44s %s\n' "$1" "$SKIP_REASON"; SKIPPED=$((SKIPPED + 1)); return; fi
   if [[ "$2" == "$3" ]]; then printf '  [ok  ] %-44s %s\n' "$1" "$3"
   else printf '  [FAIL] %-44s got %s want %s\n' "$1" "$3" "$2"; FAILED=$((FAILED + 1)); fi
 }
 
 req() { # <label> <expected-codes-regex> <curl args...> -> status in $CODE, body in $BODY
   local label="$1" expected="$2"; shift 2
+  if [[ -n "$SKIP_REASON" ]]; then printf '  [skip] %-44s %s\n' "$label" "$SKIP_REASON"; SKIPPED=$((SKIPPED + 1)); CODE=000; return; fi
   CODE=$(curl -s -m 25 -o "$BODY" -w '%{http_code}' "$@") || CODE=000
   [[ "$CODE" =~ ^[0-9]{3}$ ]] || CODE=000
   if [[ "$CODE" =~ ^($expected)$ ]]; then
@@ -307,7 +334,9 @@ QA_ADMIN_EMAIL="qa-crm-admin-$RUN_ID@restnest.local"
 QA_ADMIN_PASS="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
 NOW_ISO="$(date -u +%FT%T).000Z"
 ADMIN_HASH="$(QA_ADMIN_PASS="$QA_ADMIN_PASS" node -e 'const{pbkdf2Sync,randomBytes}=require("crypto");const s=randomBytes(16);process.stdout.write("pbkdf2-sha256$100000$"+s.toString("base64")+"$"+pbkdf2Sync(process.env.QA_ADMIN_PASS,s,100000,32,"sha256").toString("base64"))')"
-printf 'DELETE FROM auth_sessions WHERE user_id=%s; DELETE FROM admin_user_roles WHERE user_id=%s; DELETE FROM user_credentials WHERE user_id=%s; DELETE FROM users WHERE id=%s; ' "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" >> "$DELETE_SQL"
+# Queued at the very end of the file, not here: section E flushes its own delete
+# batch mid-run, and an identity teardown sitting in that queue signs the admin out
+# before F runs — which is how the first live run lost section F to a 401.
 if ( cd worker && npx wrangler d1 execute "$DATABASE" --remote --command \
   "INSERT INTO users (id, aud, role, email, email_confirmed_at, is_super_admin, is_sso_user, is_anonymous, created_at, updated_at) VALUES ('$QA_ADMIN_ID','authenticated','authenticated','$QA_ADMIN_EMAIL','$NOW_ISO',0,0,0,'$NOW_ISO','$NOW_ISO'); INSERT INTO user_credentials (user_id, password_hash, password_updated_at) VALUES ('$QA_ADMIN_ID','$ADMIN_HASH','$NOW_ISO'); INSERT INTO admin_user_roles (user_id, email, role, updated_at) VALUES ('$QA_ADMIN_ID','$QA_ADMIN_EMAIL','super_admin','$NOW_ISO');" ) >/dev/null 2>&1; then
   echo '  qa admin identity created (random password, never printed)'
@@ -350,10 +379,45 @@ check 'Whistler has exactly one first-call agent again' 1 \
   "$(scalar "SELECT count(*) FROM crm_agent_cities WHERE city='Whistler' AND is_first_call=1")"
 
 echo "==> C. the seeded Vancouver agent"
-printf '{"email":"agent.vancouver@restnest-seed.local","password":"%s"}' "$CRM_SEED_PASSWORD" > "$TMP/login-agent.json"
-req 'agent login' 200 -c "$AGENT_JAR" -H 'Content-Type: application/json' -H "Origin: $SAME_ORIGIN" \
-  -X POST --data "@$TMP/login-agent.json" "$WORKER/auth/login"
-rm -f "$TMP/login-agent.json"
+# The credential is taken in hand rather than remembered: the stored hash is
+# snapshotted to a 0600 file inside $TMP (a hash, never a plaintext, and it never
+# leaves this box), replaced with one this run generated, and put back by cleanup.
+AGENT_USER_ID='seed-user-vancouver'
+AGENT_EMAIL='agent.vancouver@restnest-seed.local'
+AGENT_HASH="$(scalar "SELECT password_hash FROM user_credentials WHERE user_id='$AGENT_USER_ID'")"
+if [[ -z "$AGENT_HASH" ]]; then
+  echo '  [FAIL] seed-user-vancouver has no readable credential row — the seed did not run, or D1 refused the read'
+  FAILED=$((FAILED + 1))
+  SKIP_REASON='no agent credential'
+  SKIP_WAS='no agent credential'
+else
+  printf '%s' "$AGENT_HASH" > "$TMP/agent-hash.bak"
+  chmod 600 "$TMP/agent-hash.bak"
+  AGENT_PASS="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
+  AGENT_MINT="$(QA_AGENT_PASS="$AGENT_PASS" node -e 'const{pbkdf2Sync,randomBytes}=require("crypto");const s=randomBytes(16);process.stdout.write("pbkdf2-sha256$100000$"+s.toString("base64")+"$"+pbkdf2Sync(process.env.QA_AGENT_PASS,s,100000,32,"sha256").toString("base64"))')"
+  ( cd worker && npx wrangler d1 execute "$DATABASE" --remote --command \
+    "UPDATE user_credentials SET password_hash='$AGENT_MINT', failed_attempts=0, locked_until=NULL, updated_at='$NOW_ISO' WHERE user_id='$AGENT_USER_ID'" ) >/dev/null 2>&1
+  if [[ "$(scalar "SELECT password_hash FROM user_credentials WHERE user_id='$AGENT_USER_ID'")" == "$AGENT_MINT" ]]; then
+    echo '  agent credential replaced for this run (random, never printed, restored on exit)'
+  else
+    echo '  [FAIL] the agent credential could not be written — the signed-in agent checks cannot run'
+    FAILED=$((FAILED + 1))
+    SKIP_REASON='no agent session'
+    SKIP_WAS='no agent session'
+  fi
+  unset AGENT_MINT
+  if [[ -z "$SKIP_REASON" ]]; then
+    printf '{"email":"%s","password":"%s"}' "$AGENT_EMAIL" "$AGENT_PASS" > "$TMP/login-agent.json"
+    req 'agent login' 200 -c "$AGENT_JAR" -H 'Content-Type: application/json' -H "Origin: $SAME_ORIGIN" \
+      -X POST --data "@$TMP/login-agent.json" "$WORKER/auth/login"
+    rm -f "$TMP/login-agent.json"
+    if [[ "$CODE" != 200 ]]; then
+      SKIP_REASON='no agent session'
+      SKIP_WAS='no agent session'
+    fi
+  fi
+  unset AGENT_PASS
+fi
 JAR="$AGENT_JAR"
 api 'GET /auth/me as the agent' 200 GET /auth/me
 check 'the agent is not an admin' False "$(jv user.is_admin)"
@@ -364,7 +428,7 @@ LEAKY="$(python3 -c 'import json,sys
 rows = json.load(sys.stdin)["rows"]
 print(len([r for r in rows if r.get("city") != "Vancouver" and r.get("agent_id") != "seed-agent-vancouver"]))' < "$BODY" 2>/dev/null)"
 check 'no other city leaked into the list' 0 "${LEAKY:-unreadable}"
-printf '  the agent sees %s of the admin%s %s\n' "$(python3 -c 'import json,sys; print(len(json.load(sys.stdin)["rows"]))' < "$BODY" 2>/dev/null)" "'" "${ADMIN_TOTAL:-?}"
+printf "  the agent sees %s of the admin's %s\n" "$(python3 -c 'import json,sys; print(len(json.load(sys.stdin)["rows"]))' < "$BODY" 2>/dev/null)" "${ADMIN_TOTAL:-?}"
 KELOWNA_ID="$(scalar "SELECT id FROM crm_clients WHERE city='Kelowna' AND (agent_id IS NULL OR agent_id<>'seed-agent-vancouver') LIMIT 1")"
 req 'a Kelowna client is refused to the agent' 403 -b "$AGENT_JAR" -H "Origin: $SAME_ORIGIN" -X GET "$WORKER/crm/clients/$KELOWNA_ID"
 check 'and says forbidden' forbidden "$(jv error)"
@@ -473,6 +537,9 @@ check 'error is client_closed' client_closed "$(jv error)"
 apply_deletes || echo '  [warn] an early cleanup batch was refused; retrying on exit'
 
 # ---- F: signing creates exactly one owners row --------------------------------
+# F runs on the admin session against a client it creates itself, so a missing agent
+# login does not invalidate it: the skip ends here.
+SKIP_REASON=''
 echo "==> F. won -> owners"
 WON_EMAIL="qa-crm-won-$RUN_ID@restnest.local"
 api 'an admin creates a client with an email' 201 POST /crm/clients \
@@ -498,12 +565,21 @@ check 'still exactly one owners row' 1 \
 check 'the owners row carries the client email' "$WON_EMAIL" \
   "$(scalar "SELECT lower(email) FROM owners WHERE id='$OWNER_ID'")"
 
+# Last, so no mid-run flush can sign the admin out before the sections that need it.
+printf 'DELETE FROM auth_sessions WHERE user_id=%s; DELETE FROM admin_user_roles WHERE user_id=%s; DELETE FROM user_credentials WHERE user_id=%s; DELETE FROM users WHERE id=%s; ' "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" >> "$DELETE_SQL"
+
 # ---- summary ------------------------------------------------------------------
 echo
-if [[ "$FAILED" == 0 ]]; then
+if [[ "$FAILED" == 0 && "$SKIPPED" == 0 ]]; then
   echo "Owner CRM Phase 1 passed every staging probe."
   echo "UI walk next: $SITE (admin SPA, signed in as an owner admin or a seeded agent)"
   exit 0
 fi
-echo "$FAILED staging probe(s) failed."
+[[ "$FAILED" == 0 ]] || echo "$FAILED staging probe(s) failed."
+if [[ "$SKIPPED" != 0 ]]; then
+  # Skips are never a pass. A run that could not establish a session proved less than
+  # it looks like, and the exit code has to say so.
+  echo "$SKIPPED staging probe(s) skipped ($SKIP_WAS) — the run is incomplete, not green."
+  [[ "$FAILED" == 0 ]] && exit 1
+fi
 exit "$FAILED"
