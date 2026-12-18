@@ -459,7 +459,12 @@ printf "  the agent sees %s of the admin's %s\n" "$(python3 -c 'import json,sys;
 KELOWNA_ID="$(scalar "SELECT id FROM crm_clients WHERE city='Kelowna' AND (agent_id IS NULL OR agent_id<>'seed-agent-vancouver') LIMIT 1")"
 req 'a Kelowna client is refused to the agent' 403 -b "$AGENT_JAR" -H "Origin: $SAME_ORIGIN" -X GET "$WORKER/crm/clients/$KELOWNA_ID"
 check 'and says forbidden' forbidden "$(jv error)"
+# Switch the jar for the admin read and switch it back: JAR holds the agent's cookie
+# here, so the first live run scored this probe 403 — the server was right, the gate
+# was asking as the wrong identity while labelling the probe "the admin".
+JAR="$ADMIN_JAR"
 api 'the same client is readable by the admin' 200 GET "/crm/clients/$KELOWNA_ID"
+JAR="$AGENT_JAR"
 api 'the admin agent list is closed to the agent' 403 GET /admin/crm/agents
 api 'the admin routing queue is closed to the agent' 403 GET /admin/crm/routing
 
