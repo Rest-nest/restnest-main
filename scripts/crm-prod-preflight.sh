@@ -23,6 +23,9 @@
 # key NAME only. The single exception is RESTNEST_API_ORIGIN, whose value is a
 # public Worker hostname and is the whole point of that check — a production
 # site pointing at the staging Worker would send real enquiries to staging.
+# It is read from the four Next env files, from the unit's inline Environment=
+# line, and from any file named by EnvironmentFile=, because those two outvote
+# every Next file at runtime.
 # Nothing that looks like a key, token or password is read or echoed.
 set -uo pipefail
 
@@ -215,7 +218,7 @@ say 'prod site unit listening on 3002' \
 say 'systemd unit state' "$(systemctl is-active restnest-prod.service 2>/dev/null)"
 
 # ---- 6. env files by key name only -----------------------------------------
-head_line '==> 6. production env, key names only (values are never printed)'
+head_line '==> 6. production env: key names, plus the one value this gate exists to read'
 # Next loads four env files and the higher-priority ones win. The first version of
 # this section probed three key names copied out of the staging scripts and reported
 # all three missing against a file holding 38 filled keys — the names were simply
@@ -257,26 +260,75 @@ for candidate in .env .env.production .env.local .env.production.local; do
   origin_source="$candidate"
   origin_value="$(printf '%s' "${line#*=}" | tr -d "\"'")"
 done
-# A real process environment variable beats every file, same rule. The unit file is
-# searched for the key NAME only; no value from it is read or printed.
-unit_override=''
-for unit in ${PROD_UNITS:-/etc/systemd/system/restnest-prod.service /lib/systemd/system/restnest-prod.service}; do
-  [[ -f "$unit" ]] || continue
-  if grep -q 'RESTNEST_API_ORIGIN' "$unit" 2>/dev/null; then
-    unit_override="$unit"
-    break
-  fi
-done
 say 'RESTNEST_API_ORIGIN defined in' "$origin_source"
-if [[ -n "$unit_override" ]]; then
-  say 'unit sets RESTNEST_API_ORIGIN' "$unit_override — this wins over every env file; read its value before trusting the line above"
-fi
 if [[ -z "$origin_value" ]]; then
-  note 'RESTNEST_API_ORIGIN' 'unset or empty in the files — the site falls back to the staging Worker host baked into restnest-nextjs/src/lib/restnest-api.ts, so a real enquiry is written to the STAGING database'
+  note 'RESTNEST_API_ORIGIN in the Next files' 'unset or empty — the site falls back to the staging Worker host baked into restnest-nextjs/src/lib/restnest-api.ts, so a real enquiry is written to the STAGING database'
 elif printf '%s' "$origin_value" | grep -q staging; then
   note 'RESTNEST_API_ORIGIN' "$origin_value — POINTS AT STAGING: real enquiries would land in the staging database"
 else
   say 'RESTNEST_API_ORIGIN' "$origin_value"
+fi
+
+# The file walk above is only the build-time answer. A real process environment
+# variable beats every file — @next/env assigns a key only while it is still
+# undefined, and the standalone server inherits whatever systemd handed it.
+# restnest-prod.service carries EnvironmentFile=/root/restnest-prod/.env.production,
+# a DIFFERENT file from the Next app's own .env.production, so the winning runtime
+# definition may live outside the directory just walked. Unit lines are scanned for the
+# key NAME; only the RESTNEST_API_ORIGIN value is printed, and only when it is plainly a
+# URL, because that hostname is the hazard and everything else stays unread.
+origin_process=''
+origin_process_source=''
+origin_process_value=''
+for unit in ${PROD_UNITS:-/etc/systemd/system/restnest-prod.service /lib/systemd/system/restnest-prod.service}; do
+  [[ -f "$unit" ]] || continue
+  direct="$(grep -m1 'Environment=.*RESTNEST_API_ORIGIN=' "$unit" 2>/dev/null)"
+  if [[ -n "$direct" ]]; then
+    origin_process="yes"
+    origin_process_source="$unit Environment="
+    origin_process_value="$(printf '%s' "$direct" | sed -n 's/.*RESTNEST_API_ORIGIN=\([^ "]*\).*/\1/p' | tr -d "\"'")"
+    say 'unit sets the key inline' "$unit — this outvotes every Next env file"
+    if printf '%s' "$origin_process_value" | grep -qE '^https?://[A-Za-z0-9.:/_-]+$'; then
+      say 'unit value' "$origin_process_value"
+    else
+      say 'unit value' 'not a URL-shaped string — not printed'
+    fi
+  fi
+  ef_lines="$(sed -n 's/^EnvironmentFile=//p' "$unit" 2>/dev/null)"
+  if [[ -z "$ef_lines" ]]; then
+    say 'unit EnvironmentFile' "$unit declares none — the process environment comes from inline Environment= lines only"
+  fi
+  for ef in $ef_lines; do
+    # systemd's optional-prefix syntax is EnvironmentFile=-/path: the dash means
+    # "ignore if missing", not part of the filename. Stripping it here is what made
+    # the rehearsal's fixture (a dashless EnvironmentFile=) invisible to the first
+    # version of this block, which matched '-|/path' and printed nothing at all.
+    ef="${ef#-}"
+    if [[ ! -f "$ef" ]]; then say "EnvironmentFile $ef" 'absent'; continue; fi
+    ecount="$(grep -c '^[A-Za-z_][A-Za-z0-9_]*=' "$ef" 2>/dev/null)"; ecount="${ecount:-0}"
+    has="$(grep -c '^RESTNEST_API_ORIGIN=' "$ef" 2>/dev/null)"; has="${has:-0}"
+    if [[ "$has" == "0" ]]; then
+      say "EnvironmentFile $ef" "$ecount key(s), RESTNEST_API_ORIGIN not defined there"
+      continue
+    fi
+    origin_process="yes"
+    origin_process_source="$ef (unit EnvironmentFile)"
+    evalue="$(grep -m1 '^RESTNEST_API_ORIGIN=' "$ef" 2>/dev/null)"
+    origin_process_value="$(printf '%s' "${evalue#*=}" | tr -d "\"'")"
+    if [[ -z "$origin_process_value" ]]; then
+      say "EnvironmentFile $ef" "defines RESTNEST_API_ORIGIN as empty — a process variable set to empty still shadows the Next files"
+    elif printf '%s' "$origin_process_value" | grep -qE '^https?://[A-Za-z0-9.:/_-]+$'; then
+      say "EnvironmentFile $ef" "RESTNEST_API_ORIGIN=$origin_process_value, $ecount key(s) total"
+    else
+      say "EnvironmentFile $ef" "defines the key with a value that is not URL-shaped — not printed, $ecount key(s) total"
+    fi
+  done
+done
+if [[ -n "$origin_process" ]]; then
+  note 'RESTNEST_API_ORIGIN process environment' "defined by $origin_process_source — it wins over every Next env file, so the file answer above is not the runtime answer"
+  if printf '%s' "$origin_process_value" | grep -q staging; then
+    note 'runtime RESTNEST_API_ORIGIN' "$origin_process_value — POINTS AT STAGING: the unit outvotes the Next files, so real enquiries land in the staging database even with a correct .env.production"
+  fi
 fi
 
 echo
