@@ -265,6 +265,7 @@ Back-filled on 2026-12-11 from the repository's own records (`CHANGELOG.md`, `KN
 | Core integrations | Not started | Hostaway/Twilio/Mailgun/Resend references found | Credentials and runtime verification |
 | Analytics | Code complete, staging pending | Consent-gated collector, migrations, adapters and admin panel; 45/45 tests pass | No live DB or provider credentials; retention policy unconfirmed |
 | AI Content Engine | Code complete, staging pending | Content migrations, provider abstraction, approval state machine, admin review queue | Editorial inputs are placeholders; generation disabled |
+| Owner CRM (Phase 1) | Code complete, staging deploy pending | `29affee` (35 files, +8,484/−44): D1 migration 0012, Worker CRM API (259 tests), SPA UI (7 components + hooks), Next.js `/owners` form + `/api/owner-enquiries`, seed script. Root tsc/build/test/lint green; Worker tests + dry-run green; Next.js build/test/lint green. D-023. | Staging deploy + E2E verification pending (needs CF token + VPS); Supabase migration written not applied (owner-approval gate); Phase 2 deferred (Team UI, Sales overview, photographer directory, launch stages 7–10, RLS hardening) |
 | Testing and hardening | Partial | 53 Next.js node:test cases pass (`npm test`, measured on the VPS 2026-12-13 18:47 CET, rc=0, 53 pass / 0 fail — the "37" recorded here earlier was stale); builds pass | No E2E, authorization or accessibility review yet |
 | Production readiness | Approval-gated | Production must remain untouched | Explicit user approval |
 

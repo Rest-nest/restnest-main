@@ -173,3 +173,13 @@
 - Do not retire old infrastructure until the user approves and the new production is proven stable.
 
 **Exit:** Production release accepted by user.
+
+## Phase 13 — Owner CRM (new feature module, staging-first)
+
+**Added 2026-12-18.** A sales-journey pipeline for acquiring vacation-rental owners, built from the approved demo MVP analysis. D-023 records the scope decisions. **Phase 1 ships staging only** (D1 `restnest-staging`); the Supabase migration is written but not applied — production stays Supabase per D-018 and needs owner approval.
+
+**Phase 1 (built, commit `29affee`):** Stages 1–6 (new → contact → review → visit → proposal → signed), gated stage checklists with debounced autosave, Today + Clients + Client-detail views, agent roles + city routing (first-call assignment), a public `/owners` enquiry form with honeypot + rate-limit + city routing, optimistic concurrency via `revision`, and owners-linking on `won` (idempotent, dedupe by email). Worker CRM API (`worker/src/crm.mjs`) with session-gated `/crm/*` and admin-only `/admin/crm/*` routes; SPA dual-mode data layer; Next.js `/owners` page + `/api/owner-enquiries` route. Seed script (`worker/scripts/seed-crm-staging.mjs`) for 30 test clients + 4 first-call agents.
+
+**Phase 2 (deferred):** Sales overview dashboard, Team management UI, photographer directory, preparer handoff link, launch stages 7–10 (photography → website → Hostaway/OTAs → live), Supabase RLS hardening for CRM tables, production migration.
+
+**Exit:** Staging E2E verified (enquiry submit → client row → agent advance → won → owners link); UI checked at 1440/768/390; production migration approved by owner.
