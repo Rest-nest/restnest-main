@@ -1,0 +1,509 @@
+#!/usr/bin/env bash
+# Owner CRM Phase 1 — the staging end-to-end gate.
+#
+# Run it ON the staging VPS, from the repo root:
+#   bash scripts/qa-crm-check.sh
+#
+# It prompts, with hidden input that is never echoed and never leaves the box:
+#   1. the Cloudflare API token (D1 read/write on restnest-staging only)
+#   2. the seed-agent password that worker/scripts/seed-crm-staging.mjs used
+# The gate's own admin identity is created here with a random password it never
+# prints, so no human credential is ever typed into a command line. Production is
+# not addressed by any line in this file.
+#
+# What it proves, in order:
+#   A  every /crm and /admin/crm route refuses an anonymous caller, and a session
+#      write from a foreign Origin is blocked
+#   B  the public enquiry endpoint: routing to the city's first-call agent, UTM
+#      persistence, the crm_enquiry_received activity, enum rejection, the
+#      honeypot answering 200 with no row, the Next.js proxy on :8443, and the
+#      10-per-10-minutes IP limit
+#   C  an agent session sees only its own cities; an admin sees everything and
+#      owns the routing queue
+#   D  the checklist gate: an incomplete stage refuses the move and names the
+#      missing items, an answer confirmed without a value does not count, and
+#      completing the stage lets the move through
+#   E  revision concurrency (409), notes and the activity trail, and the status
+#      moves including closed-reason enforcement
+#   F  a 'won' client creates exactly one owners row, links it, and stays
+#      idempotent when won twice
+#
+# Section B is first on purpose: the rate limiter counts every POST before it
+# parses the body, so the burst that proves the limit burns this IP's window for
+# ten minutes. Nothing after B touches that endpoint.
+#
+# Everything it writes is deleted on exit, including after a crash (step G):
+# the qa-crm-*@restnest.local identities and their sessions, the clients and
+# activities it created, and the one owners row it linked. The seeded agents and
+# their 30 clients stay — the seed owns those, and scripts/purge-qa-identities.sh
+# already sweeps leftover qa-* identities on a cron.
+set -uo pipefail
+
+WORKER="${WORKER_ORIGIN:-https://restnest-staging-api.restnest.workers.dev}"
+SITE="${STAGING_BASE:-https://staging.restnest.ca}"
+PREVIEW="${PREVIEW_BASE:-https://staging.restnest.ca:8443}"
+# The Origin ALLOWED_ORIGINS lists. A session write without it is a CSRF probe
+# rather than a test, so every authenticated call below carries it.
+SAME_ORIGIN="https://staging.restnest.ca"
+DATABASE="${STAGING_D1:-restnest-staging}"
+RUN_ID="$(date +%s)"
+FAILED=0
+
+if [[ ! -d worker || ! -f worker/wrangler.toml ]]; then
+  echo "run this from the repo root — worker/wrangler.toml is not visible from $(pwd)" >&2
+  exit 1
+fi
+if [[ "${DATABASE,,}" == *prod* || "${DATABASE,,}" == *"restnest-ca"* ]]; then
+  echo "refusing to run against $DATABASE: this gate is staging-only" >&2
+  exit 1
+fi
+if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+  read -rsp 'Cloudflare API token (D1 read/write on restnest-staging, input hidden): ' CLOUDFLARE_API_TOKEN
+  echo
+fi
+if [[ -z "${CRM_SEED_PASSWORD:-}" ]]; then
+  read -rsp 'Seed-agent password the CRM seed used (input hidden): ' CRM_SEED_PASSWORD
+  echo
+fi
+export CLOUDFLARE_API_TOKEN
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/restnest-qa-crm.XXXXXX")"
+ADMIN_JAR="$TMP/admin.cookie"
+AGENT_JAR="$TMP/agent.cookie"
+BODY="$TMP/body"
+DELETE_SQL="$TMP/delete.sql"
+DONE_SQL="$TMP/done.sql"
+: > "$DELETE_SQL"
+: > "$DONE_SQL"
+CLEANED=0
+
+# Each group is applied the moment it is complete, rather than once at the end: a
+# run that dies in section D still leaves the earlier rows behind if the deletes
+# only live in an EXIT trap.
+apply_deletes() {
+  local script
+  [[ -s "$DELETE_SQL" ]] || return 0
+  script="$(tr '\n' ' ' < "$DELETE_SQL")"
+  [[ -n "${script// /}" ]] || return 0
+  if ( cd worker && npx wrangler d1 execute "$DATABASE" --remote --command "$script" ) >/dev/null 2>&1; then
+    printf '%s\n' "$script" >> "$DONE_SQL"
+    : > "$DELETE_SQL"
+    return 0
+  fi
+  return 1
+}
+
+cleanup() {
+  local rc=$?
+  [[ "$CLEANED" == 1 ]] && return
+  CLEANED=1
+  echo "==> G. cleanup"
+  apply_deletes || echo '  [warn] the cleanup batch was refused — re-run: bash scripts/purge-qa-identities.sh'
+  # Whistler's first-call row is flipped and restored in section C. If the run died
+  # in between, put it back: crm_agent_cities has exactly one row per seeded city,
+  # so re-marking it cannot collide with the partial unique index.
+  ( cd worker && npx wrangler d1 execute "$DATABASE" --remote --command \
+    "UPDATE crm_agent_cities SET is_first_call = 1 WHERE agent_id = 'seed-agent-whistler' AND city = 'Whistler'" ) \
+    >/dev/null 2>&1 || echo '  [warn] could not restore the Whistler first-call row'
+  rm -f "$TMP"/*.json
+  rm -rf "$TMP"
+  return $rc
+}
+trap cleanup EXIT
+
+# ---- helpers -----------------------------------------------------------------
+d1() { # <sql> -> "col|col" rows; prints nothing when wrangler refuses the query
+  ( cd worker && npx wrangler d1 execute "$DATABASE" --remote --json --command "$1" 2>/dev/null ) \
+    | python3 -c 'import json, sys
+s = sys.stdin.read()
+try:
+    payload = json.loads(s[s.find("["):])
+except Exception:
+    sys.exit(0)
+if not payload or not payload[0].get("success", True):
+    sys.exit(0)
+for row in payload[0].get("results", []) or []:
+    print("|".join("" if v is None else str(v) for v in row.values()))'
+}
+
+scalar() { # <sql> -> the first column of the first row, or empty
+  local out
+  out="$(d1 "$1" | head -1)"
+  printf '%s' "${out%%|*}"
+}
+
+JV_PROG='
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("")
+    raise SystemExit
+for k in sys.argv[1].split("."):
+    if isinstance(d, list):
+        try:
+            d = d[int(k)]
+        except Exception:
+            print("")
+            raise SystemExit
+        continue
+    if not isinstance(d, dict) or k not in d:
+        print("")
+        raise SystemExit
+    d = d[k]
+print("" if d is None else (json.dumps(d, separators=(",", ":")) if isinstance(d, (dict, list)) else d))
+'
+jv() { python3 -c "$JV_PROG" "$1" < "$BODY" 2>/dev/null; }
+jlen() { python3 -c "$JV_PROG" "$1" < "$BODY" 2>/dev/null | python3 -c 'import json,sys
+try:
+    print(len(json.load(sys.stdin)))
+except Exception:
+    print("unreadable")' 2>/dev/null; }
+
+check() { # <label> <expected> <actual>
+  if [[ "$2" == "$3" ]]; then printf '  [ok  ] %-44s %s\n' "$1" "$3"
+  else printf '  [FAIL] %-44s got %s want %s\n' "$1" "$3" "$2"; FAILED=$((FAILED + 1)); fi
+}
+
+req() { # <label> <expected-codes-regex> <curl args...> -> status in $CODE, body in $BODY
+  local label="$1" expected="$2"; shift 2
+  CODE=$(curl -s -m 25 -o "$BODY" -w '%{http_code}' "$@") || CODE=000
+  [[ "$CODE" =~ ^[0-9]{3}$ ]] || CODE=000
+  if [[ "$CODE" =~ ^($expected)$ ]]; then
+    printf '  [ok  ] %-44s %s\n' "$label" "$CODE"
+  else
+    printf '  [FAIL] %-44s %s (want %s) %.90s\n' "$label" "$CODE" "$expected" "$(head -c 512 "$BODY" | LC_ALL=C tr -cd ' -~')"
+    FAILED=$((FAILED + 1))
+  fi
+}
+
+api() { # <label> <expected> <method> <path> [json] — one $JAR per identity, set by the caller
+  local label="$1" expected="$2" method="$3" path="$4" data="${5:-}"
+  if [[ "$method" == 'GET' ]]; then
+    req "$label" "$expected" -b "$JAR" -H "Origin: $SAME_ORIGIN" -X GET "$WORKER$path"
+  else
+    req "$label" "$expected" -b "$JAR" -H "Origin: $SAME_ORIGIN" -H 'Content-Type: application/json' \
+      -X "$method" --data "$data" "$WORKER$path"
+  fi
+}
+
+# A public enquiry body. $1 = city, $2 = email, $3 = extra json (may be empty).
+enquiry_json() {
+  printf '{"name":"QA Owner","email":"%s","city":"%s","main_goal":"Maximize net rental income","timing":"Within 1–3 months","property_type":"Detached home / estate","bedrooms":4,"bathrooms":3.5,"current_situation":"Personal use / not currently rented","comments":"QA probe — safe to delete"%s}' "$2" "$1" "${3:-}"
+}
+
+# Complete the required items of one stage, from the pipeline the deployed Worker
+# itself serves at /crm/steps — the same canonical file the panel renders, not a
+# copy written into this script. Reads $BODY from the preceding GET.
+WF_PROG='
+import json, sys
+stage_id = sys.argv[1]
+pipeline = json.load(sys.stdin)["pipeline"]
+stage = [s for s in pipeline["stages"] if s["id"] == stage_id][0]
+wf = {"stages": {stage_id: {"answers": {}, "tasks": {}}}}
+for t in stage["tasks"]:
+    if t.get("required"):
+        wf["stages"][stage_id]["tasks"][t["id"]] = {"done": True}
+for a in stage["answers"]:
+    if a.get("required"):
+        wf["stages"][stage_id]["answers"][a["id"]] = {"value": "qa answer", "confirmed": True}
+print(json.dumps(wf, ensure_ascii=False))
+'
+build_wf() { python3 -c "$WF_PROG" "$1" < "$BODY" 2>/dev/null; }
+
+forget_client() { # <client-id> — queue its rows for deletion
+  printf "DELETE FROM activities WHERE entity_type='crm_client' AND entity_id='%s'; DELETE FROM crm_clients WHERE id='%s'; " "$1" "$1" >> "$DELETE_SQL"
+}
+
+echo "Owner CRM staging gate — worker $WORKER, preview $PREVIEW, run $RUN_ID"
+
+# ---- A: the routes are closed before anything else ----------------------------
+echo "==> A. anonymous callers"
+for path in /crm/steps /crm/clients /crm/clients/seed-client-001 /crm/clients/seed-client-001/activities /admin/crm/agents /admin/crm/routing; do
+  req "GET $path" 401 -H "Origin: $SAME_ORIGIN" -X GET "$WORKER$path"
+done
+req 'POST /crm/clients' 401 -H 'Content-Type: application/json' -H "Origin: $SAME_ORIGIN" \
+  -X POST --data '{"first_name":"QA","city":"Vancouver"}' "$WORKER/crm/clients"
+req 'POST /crm/clients/:id/stage' 401 -H 'Content-Type: application/json' -H "Origin: $SAME_ORIGIN" \
+  -X POST --data '{"stage":"contact"}' "$WORKER/crm/clients/seed-client-001/stage"
+req 'a session write from a foreign Origin is blocked' 403 \
+  -H "Origin: https://attacker.example" -H 'Content-Type: application/json' \
+  -b 'restnest_session=0000000000000000000000000000000000000000000000000000000000000000' \
+  -X POST --data '{"stage":"contact"}' "$WORKER/crm/clients/seed-client-001/stage"
+
+# ---- B: the public enquiry endpoint -------------------------------------------
+echo "==> B. the public enquiry"
+QA_EMAIL="qa-crm-$RUN_ID@restnest.local"
+req 'a valid enquiry with UTM is accepted' 200 -H 'Content-Type: application/json' -X POST \
+  --data "$(enquiry_json Whistler "$QA_EMAIL" ',"utm_source":"google","utm_medium":"cpc","utm_campaign":"owners-whistler"')" \
+  "$WORKER/api/owner-enquiries"
+QA_CLIENT_ID="$(jv clientId)"
+check 'it returned a client id' 1 "$([[ -n "$QA_CLIENT_ID" ]] && echo 1 || echo 0)"
+check 'the response leaks no agent identity' 0 "$(grep -ci 'agent' "$BODY" || true)"
+forget_client "$QA_CLIENT_ID"
+
+echo "==> B. what that enquiry wrote"
+check 'routing_status is city_assigned' city_assigned \
+  "$(scalar "SELECT routing_status FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
+check 'it claimed Whistler first-call agent' seed-agent-whistler \
+  "$(scalar "SELECT agent_id FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
+check 'source is website' website "$(scalar "SELECT source FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
+check 'stage opens at new' new "$(scalar "SELECT stage FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
+check 'status opens active' active "$(scalar "SELECT status FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
+check 'first_name came from the split name' QA "$(scalar "SELECT first_name FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
+check 'last_name came from the split name' Owner "$(scalar "SELECT last_name FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
+check 'utm_source persisted' google "$(scalar "SELECT utm_source FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
+check 'utm_campaign persisted' owners-whistler "$(scalar "SELECT utm_campaign FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
+check 'the enquiry logged an activity' 1 \
+  "$(scalar "SELECT count(*) FROM activities WHERE entity_type='crm_client' AND entity_id='$QA_CLIENT_ID' AND activity_type='crm_enquiry_received'")"
+
+req 'an unknown city is refused' 400 -H 'Content-Type: application/json' -X POST \
+  --data "$(enquiry_json 'Victoria' "qa-crm-$RUN_ID-bad@restnest.local")" "$WORKER/api/owner-enquiries"
+check 'and names the field' city "$(jv field)"
+check 'it stored nothing' 0 \
+  "$(scalar "SELECT count(*) FROM crm_clients WHERE email='qa-crm-$RUN_ID-bad@restnest.local'")"
+req 'a missing name is refused' 400 -H 'Content-Type: application/json' -X POST \
+  --data "{\"email\":\"qa-crm-$RUN_ID-noname@restnest.local\",\"city\":\"Vancouver\",\"main_goal\":\"Explore the potential\",\"timing\":\"Exploring / not sure\"}" \
+  "$WORKER/api/owner-enquiries"
+check 'and names that field too' name "$(jv field)"
+
+req 'the honeypot answers success' 200 -H 'Content-Type: application/json' -X POST \
+  --data "$(enquiry_json Vancouver "qa-crm-$RUN_ID-bot@restnest.local" ',"company_website":"http://spam.example"')" \
+  "$WORKER/api/owner-enquiries"
+check 'with no client id' '' "$(jv clientId)"
+check 'and stores no row' 0 \
+  "$(scalar "SELECT count(*) FROM crm_clients WHERE email='qa-crm-$RUN_ID-bot@restnest.local'")"
+
+req 'the Next.js proxy on the preview origin' 200 -H 'Content-Type: application/json' -X POST \
+  --data "$(enquiry_json Kelowna "qa-crm-$RUN_ID-proxy@restnest.local")" "$PREVIEW/api/owner-enquiries"
+PROXY_ID="$(jv clientId)"
+check 'the proxy returned a client id' 1 "$([[ -n "$PROXY_ID" ]] && echo 1 || echo 0)"
+forget_client "$PROXY_ID"
+
+echo "==> B. the rate limiter (this burns the IP window for 10 minutes)"
+BURST_FILE="$TMP/burst.txt"
+: > "$BURST_FILE"
+for i in $(seq 1 8); do
+  code=$(curl -s -m 25 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -X POST \
+    --data "$(enquiry_json Other "qa-crm-$RUN_ID-burst$i@restnest.local")" "$WORKER/api/owner-enquiries")
+  printf '%s\n' "$code" >> "$BURST_FILE"
+done
+printf '  burst codes: %s\n' "$(tr '\n' ' ' < "$BURST_FILE")"
+check 'the burst was cut off with 429' 1 "$([[ "$(grep -c '^429$' "$BURST_FILE")" -ge 1 ]] && echo 1 || echo 0)"
+check 'and the limit is gradual, not immediate' 1 "$([[ "$(grep -c '^200$' "$BURST_FILE")" -ge 1 ]] && echo 1 || echo 0)"
+req 'the 429 body says rate_limited' 429 -H 'Content-Type: application/json' -X POST \
+  --data "$(enquiry_json Other "qa-crm-$RUN_ID-late@restnest.local")" "$WORKER/api/owner-enquiries"
+check 'and the error is named' rate_limited "$(jv error)"
+for cid in $(d1 "SELECT id FROM crm_clients WHERE email LIKE 'qa-crm-$RUN_ID-burst%'"); do
+  forget_client "$cid"
+done
+check 'no rate-limited enquiry was stored' 0 \
+  "$(scalar "SELECT count(*) FROM crm_clients WHERE email='qa-crm-$RUN_ID-late@restnest.local'")"
+
+# ---- C: identities, and what each one can see ---------------------------------
+echo "==> C. the admin identity"
+QA_ADMIN_ID="qa-crm-admin-$RUN_ID"
+QA_ADMIN_EMAIL="qa-crm-admin-$RUN_ID@restnest.local"
+QA_ADMIN_PASS="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
+NOW_ISO="$(date -u +%FT%T).000Z"
+ADMIN_HASH="$(QA_ADMIN_PASS="$QA_ADMIN_PASS" node -e 'const{pbkdf2Sync,randomBytes}=require("crypto");const s=randomBytes(16);process.stdout.write("pbkdf2-sha256$100000$"+s.toString("base64")+"$"+pbkdf2Sync(process.env.QA_ADMIN_PASS,s,100000,32,"sha256").toString("base64"))')"
+printf 'DELETE FROM auth_sessions WHERE user_id=%s; DELETE FROM admin_user_roles WHERE user_id=%s; DELETE FROM user_credentials WHERE user_id=%s; DELETE FROM users WHERE id=%s; ' "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" >> "$DELETE_SQL"
+if ( cd worker && npx wrangler d1 execute "$DATABASE" --remote --command \
+  "INSERT INTO users (id, aud, role, email, email_confirmed_at, is_super_admin, is_sso_user, is_anonymous, created_at, updated_at) VALUES ('$QA_ADMIN_ID','authenticated','authenticated','$QA_ADMIN_EMAIL','$NOW_ISO',0,0,0,'$NOW_ISO','$NOW_ISO'); INSERT INTO user_credentials (user_id, password_hash, password_updated_at) VALUES ('$QA_ADMIN_ID','$ADMIN_HASH','$NOW_ISO'); INSERT INTO admin_user_roles (user_id, email, role, updated_at) VALUES ('$QA_ADMIN_ID','$QA_ADMIN_EMAIL','super_admin','$NOW_ISO');" ) >/dev/null 2>&1; then
+  echo '  qa admin identity created (random password, never printed)'
+else
+  echo '  [FAIL] the qa admin identity could not be created — the signed-in checks below cannot run'
+  FAILED=$((FAILED + 1))
+fi
+printf '{"email":"%s","password":"%s"}' "$QA_ADMIN_EMAIL" "$QA_ADMIN_PASS" > "$TMP/login-admin.json"
+req 'admin login' 200 -c "$ADMIN_JAR" -H 'Content-Type: application/json' -H "Origin: $SAME_ORIGIN" \
+  -X POST --data "@$TMP/login-admin.json" "$WORKER/auth/login"
+rm -f "$TMP/login-admin.json"
+unset QA_ADMIN_PASS ADMIN_HASH
+
+JAR="$ADMIN_JAR"
+api 'GET /auth/me as the admin' 200 GET /auth/me
+check 'the session is an admin' True "$(jv user.is_admin)"
+check 'and holds no agent identity' '' "$(jv crm.agentId)"
+api 'GET /crm/steps as the admin' 200 GET /crm/steps
+check 'the canonical pipeline carries 10 stages' 10 "$(jlen pipeline.stages)"
+api 'GET /crm/clients as the admin' 200 GET '/crm/clients?limit=200'
+ADMIN_TOTAL="$(jv total)"
+printf '  the admin sees %s client(s)\n' "${ADMIN_TOTAL:-?}"
+check 'the 30 seeded clients are visible' 1 "$([[ "${ADMIN_TOTAL:-0}" -ge 30 ]] && echo 1 || echo 0)"
+api 'GET /admin/crm/agents as the admin' 200 GET /admin/crm/agents
+check 'all four seeded agents list' 4 "$(jlen agents)"
+api 'GET /admin/crm/routing as the admin' 200 GET /admin/crm/routing
+check 'every city has a routing entry' 5 "$(jlen cities)"
+printf '  the routing queue holds %s client(s) needing an owner\n' "$(jlen needs_assignment)"
+
+echo "==> C. routing is writable only by an admin, and only to a covering agent"
+api 'an unknown city is refused' 400 PUT /admin/crm/routing/Revelstoke '{"agent_id":"seed-agent-vancouver"}'
+check 'error is invalid_city' invalid_city "$(jv error)"
+api 'an agent that does not cover the city is refused' 400 PUT /admin/crm/routing/Vancouver '{"agent_id":"seed-agent-kelowna"}'
+check 'error is agent_city_mismatch' agent_city_mismatch "$(jv error)"
+api 'an unknown agent is refused' 404 PUT /admin/crm/routing/Vancouver '{"agent_id":"no-such-agent"}'
+check 'error is agent_not_found' agent_not_found "$(jv error)"
+api 'the first-call row can be cleared' 200 PUT /admin/crm/routing/Whistler '{}'
+api 'and set back to the seeded agent' 200 PUT /admin/crm/routing/Whistler '{"agent_id":"seed-agent-whistler"}'
+check 'Whistler has exactly one first-call agent again' 1 \
+  "$(scalar "SELECT count(*) FROM crm_agent_cities WHERE city='Whistler' AND is_first_call=1")"
+
+echo "==> C. the seeded Vancouver agent"
+printf '{"email":"agent.vancouver@restnest-seed.local","password":"%s"}' "$CRM_SEED_PASSWORD" > "$TMP/login-agent.json"
+req 'agent login' 200 -c "$AGENT_JAR" -H 'Content-Type: application/json' -H "Origin: $SAME_ORIGIN" \
+  -X POST --data "@$TMP/login-agent.json" "$WORKER/auth/login"
+rm -f "$TMP/login-agent.json"
+JAR="$AGENT_JAR"
+api 'GET /auth/me as the agent' 200 GET /auth/me
+check 'the agent is not an admin' False "$(jv user.is_admin)"
+check 'the agent has its crm identity' seed-agent-vancouver "$(jv crm.agentId)"
+check 'and covers exactly one city' '["Vancouver"]' "$(jv crm.cities)"
+api 'GET /crm/clients as the agent' 200 GET '/crm/clients?limit=200'
+LEAKY="$(python3 -c 'import json,sys
+rows = json.load(sys.stdin)["rows"]
+print(len([r for r in rows if r.get("city") != "Vancouver" and r.get("agent_id") != "seed-agent-vancouver"]))' < "$BODY" 2>/dev/null)"
+check 'no other city leaked into the list' 0 "${LEAKY:-unreadable}"
+printf '  the agent sees %s of the admin%s %s\n' "$(python3 -c 'import json,sys; print(len(json.load(sys.stdin)["rows"]))' < "$BODY" 2>/dev/null)" "'" "${ADMIN_TOTAL:-?}"
+KELOWNA_ID="$(scalar "SELECT id FROM crm_clients WHERE city='Kelowna' AND (agent_id IS NULL OR agent_id<>'seed-agent-vancouver') LIMIT 1")"
+req 'a Kelowna client is refused to the agent' 403 -b "$AGENT_JAR" -H "Origin: $SAME_ORIGIN" -X GET "$WORKER/crm/clients/$KELOWNA_ID"
+check 'and says forbidden' forbidden "$(jv error)"
+api 'the same client is readable by the admin' 200 GET "/crm/clients/$KELOWNA_ID"
+api 'the admin agent list is closed to the agent' 403 GET /admin/crm/agents
+api 'the admin routing queue is closed to the agent' 403 GET /admin/crm/routing
+
+# ---- D: the checklist gate ----------------------------------------------------
+echo "==> D. the checklist gate"
+JAR="$AGENT_JAR"
+GATE_EMAIL="qa-crm-gate-$RUN_ID@restnest.local"
+api 'the agent creates a client' 201 POST /crm/clients \
+  "{\"first_name\":\"Gate\",\"last_name\":\"Probe\",\"city\":\"Vancouver\",\"email\":\"$GATE_EMAIL\",\"main_goal\":\"Explore the potential\"}"
+GATE_ID="$(jv client.id)"
+GATE_REVISION="$(jv client.revision)"
+forget_client "$GATE_ID"
+printf '  client %s at stage %s revision %s\n' "$GATE_ID" "$(jv client.stage)" "$GATE_REVISION"
+check 'a new client opens at stage new' new "$(jv client.stage)"
+check 'and self-assigns to its creator' seed-agent-vancouver "$(jv client.agent_id)"
+check 'routing says it is assigned' city_assigned "$(jv client.routing_status)"
+api 'an incomplete stage refuses the move' 422 POST "/crm/clients/$GATE_ID/stage" '{"stage":"contact"}'
+check 'naming the task that is missing' review_inquiry "$(jv missing.tasks.0)"
+api 'a move to an unknown stage is refused' 400 POST "/crm/clients/$GATE_ID/stage" '{"stage":"not_a_stage"}'
+check 'error is unknown_stage' unknown_stage "$(jv error)"
+api 'a workflow write needs a revision' 400 PUT "/crm/clients/$GATE_ID/workflow" '{"stages":{}}'
+check 'error is revision_required' revision_required "$(jv error)"
+api 'no stage was written by the refused calls' 200 GET "/crm/clients/$GATE_ID"
+check 'still at new' new "$(jv client.stage)"
+check 'revision untouched' "$GATE_REVISION" "$(jv client.revision)"
+
+api 'fetch the deployed pipeline for the payload' 200 GET /crm/steps
+NEW_WF="$(build_wf new)"
+CONTACT_WF="$(build_wf contact)"
+if [[ -z "$NEW_WF" || -z "$CONTACT_WF" ]]; then
+  echo '  [FAIL] the stage payloads could not be built from /crm/steps — the rest of D cannot run'
+  FAILED=$((FAILED + 1))
+else
+  printf '  new requires: %s\n' "$(printf '%s' "$NEW_WF" | head -c 160)"
+  api 'completing the new checklist lands' 200 PUT "/crm/clients/$GATE_ID/workflow" "{\"workflow\":$NEW_WF,\"revision\":$GATE_REVISION}"
+  GATE_REVISION="$(jv client.revision)"
+  check 'and bumps the revision' 2 "$GATE_REVISION"
+  check 'a workflow write does not move the stage itself' new "$(jv client.stage)"
+  api 'so the move to contact is allowed' 200 POST "/crm/clients/$GATE_ID/stage" '{"stage":"contact"}'
+  check 'the client is now in contact' contact "$(jv client.stage)"
+  api 're-read the client for its current revision' 200 GET "/crm/clients/$GATE_ID"
+  GATE_REVISION="$(jv client.revision)"
+  check 'the passed stage carries a completion stamp' 1 \
+    "$([[ -n "$(jv client.workflow.stages.new.completed_at)" ]] && echo 1 || echo 0)"
+  api 'a confirmed answer with no value does not count' 200 PUT "/crm/clients/$GATE_ID/workflow" \
+    "{\"workflow\":{\"stages\":{\"contact\":{\"tasks\":{},\"answers\":{\"goal\":{\"confirmed\":true}}}}},\"revision\":$GATE_REVISION}"
+  GATE_REVISION="$(jv client.revision)"
+  api 'so the move to review is still refused' 422 POST "/crm/clients/$GATE_ID/stage" '{"stage":"review"}'
+  printf '  refused with: %.200s\n' "$(jv missing | LC_ALL=C tr -cd ' -~')"
+  check 'all five required contact answers are missing' 5 "$(jlen missing.answers)"
+  check 'all three required contact tasks are missing' 3 "$(jlen missing.tasks)"
+  api 'the full contact checklist lands' 200 PUT "/crm/clients/$GATE_ID/workflow" "{\"workflow\":$CONTACT_WF,\"revision\":$GATE_REVISION}"
+  GATE_REVISION="$(jv client.revision)"
+  api 'and the move to review goes through' 200 POST "/crm/clients/$GATE_ID/stage" '{"stage":"review"}'
+  check 'the client reached review' review "$(jv client.stage)"
+fi
+
+# ---- E: concurrency, notes, statuses ------------------------------------------
+echo "==> E. concurrency, notes and statuses"
+JAR="$ADMIN_JAR"
+api 'a stale revision is refused' 409 PATCH "/crm/clients/$GATE_ID" '{"comments":"written by the second writer","revision":1}'
+check 'error is revision_conflict' revision_conflict "$(jv error)"
+api 'and the row was not touched by it' 200 GET "/crm/clients/$GATE_ID"
+check 'comments are still empty' '' "$(jv client.comments)"
+api 'the current revision writes' 200 PATCH "/crm/clients/$GATE_ID" "{\"comments\":\"written by the first writer\",\"revision\":$GATE_REVISION}"
+GATE_REVISION="$(jv client.revision)"
+check 'and the value lands' 'written by the first writer' "$(jv client.comments)"
+api 'a note with no content is refused' 400 POST "/crm/clients/$GATE_ID/notes" '{"type":"call"}'
+check 'error is missing_content' missing_content "$(jv error)"
+api 'an unknown note type is refused' 400 POST "/crm/clients/$GATE_ID/notes" '{"type":"sms","subject":"QA"}'
+check 'error is invalid_type' invalid_type "$(jv error)"
+DUE="$(date -u -d '+3 days' +%F 2>/dev/null || date -u -v+3d +%F)"
+api 'a call note with a follow-up is accepted' 201 POST "/crm/clients/$GATE_ID/notes" \
+  "{\"type\":\"call\",\"subject\":\"QA follow-up call\",\"notes\":\"typed by the gate\",\"follow_up_required\":true,\"follow_up_date\":\"$DUE\",\"direction\":\"outbound\",\"duration_minutes\":12}"
+api 'the activity trail is readable' 200 GET "/crm/clients/$GATE_ID/activities"
+printf '  logged types: %s\n' "$(jv activities | python3 -c 'import json,sys
+try:
+    print(",".join(sorted({r["activity_type"] for r in json.load(sys.stdin)})))
+except Exception:
+    print("")' 2>/dev/null)"
+check 'create, stage moves and the note are all logged' 1 "$(jv activities | python3 -c 'import json,sys
+try:
+    types = {r["activity_type"] for r in json.load(sys.stdin)}
+    print(1 if {"crm_client_created", "crm_stage_changed", "call"} <= types else 0)
+except Exception:
+    print(0)' 2>/dev/null)"
+check 'the note dated the client next action' "$DUE" \
+  "$(scalar "SELECT next_action_due FROM crm_clients WHERE id='$GATE_ID'")"
+api 'closing without a reason is refused' 422 POST "/crm/clients/$GATE_ID/status" '{"status":"closed"}'
+check 'error is closed_reason_required' closed_reason_required "$(jv error)"
+api 'an unknown status is refused' 400 POST "/crm/clients/$GATE_ID/status" '{"status":"archived"}'
+check 'error is unknown_status' unknown_status "$(jv error)"
+api 'later is allowed' 200 POST "/crm/clients/$GATE_ID/status" '{"status":"later"}'
+check 'status is later' later "$(jv client.status)"
+check 'and no reason was stored' '' "$(jv client.closed_reason)"
+api 'an inactive client comes back to active' 200 POST "/crm/clients/$GATE_ID/status" '{"status":"active"}'
+api 'closing with a reason works' 200 POST "/crm/clients/$GATE_ID/status" '{"status":"closed","closed_reason":"QA gate"}'
+check 'status is closed' closed "$(jv client.status)"
+check 'the reason persisted' 'QA gate' "$(jv client.closed_reason)"
+api 'a closed client cannot move stage' 422 POST "/crm/clients/$GATE_ID/stage" '{"stage":"proposal"}'
+check 'error is client_closed' client_closed "$(jv error)"
+apply_deletes || echo '  [warn] an early cleanup batch was refused; retrying on exit'
+
+# ---- F: signing creates exactly one owners row --------------------------------
+echo "==> F. won -> owners"
+WON_EMAIL="qa-crm-won-$RUN_ID@restnest.local"
+api 'an admin creates a client with an email' 201 POST /crm/clients \
+  "{\"first_name\":\"Signed\",\"last_name\":\"Probe\",\"city\":\"Whistler\",\"email\":\"$WON_EMAIL\",\"phone\":\"+16045550100\"}"
+WON_ID="$(jv client.id)"
+forget_client "$WON_ID"
+printf "DELETE FROM owners WHERE email='%s'; " "$WON_EMAIL" >> "$DELETE_SQL"
+check 'no owners row exists for that email yet' 0 \
+  "$(scalar "SELECT count(*) FROM owners WHERE lower(email)='$WON_EMAIL'")"
+api 'status won links an owner' 200 POST "/crm/clients/$WON_ID/status" '{"status":"won"}'
+OWNER_ID="$(jv client.owner_id)"
+printf '  linked owner_id %s\n' "$OWNER_ID"
+check 'the client carries an owner_id' 1 "$([[ -n "$OWNER_ID" ]] && echo 1 || echo 0)"
+check 'exactly one owners row was created' 1 \
+  "$(scalar "SELECT count(*) FROM owners WHERE lower(email)='$WON_EMAIL'")"
+check 'signed_at was stamped' 1 "$([[ -n "$(jv client.signed_at)" ]] && echo 1 || echo 0)"
+check 'the crm_signed activity exists' 1 \
+  "$(scalar "SELECT count(*) FROM activities WHERE entity_type='crm_client' AND entity_id='$WON_ID' AND activity_type='crm_signed'")"
+api 'won a second time is idempotent' 200 POST "/crm/clients/$WON_ID/status" '{"status":"won"}'
+check 'returning the same owner_id' "$OWNER_ID" "$(jv client.owner_id)"
+check 'still exactly one owners row' 1 \
+  "$(scalar "SELECT count(*) FROM owners WHERE lower(email)='$WON_EMAIL'")"
+check 'the owners row carries the client email' "$WON_EMAIL" \
+  "$(scalar "SELECT lower(email) FROM owners WHERE id='$OWNER_ID'")"
+
+# ---- summary ------------------------------------------------------------------
+echo
+if [[ "$FAILED" == 0 ]]; then
+  echo "Owner CRM Phase 1 passed every staging probe."
+  echo "UI walk next: $SITE (admin SPA, signed in as an owner admin or a seeded agent)"
+  exit 0
+fi
+echo "$FAILED staging probe(s) failed."
+exit "$FAILED"
