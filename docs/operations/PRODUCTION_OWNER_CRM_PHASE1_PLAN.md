@@ -25,7 +25,9 @@ Repo-verified today, before any production read:
 | The Next enquiry route only proxies to a Worker and defaults to the **staging** host when `RESTNEST_API_ORIGIN` is unset | `restnest-nextjs/src/app/api/owner-enquiries/route.ts`, `src/lib/restnest-api.ts:12` |
 | The Supabase CRM migration is **not applied and will not be applied by this program** — its RLS is `FOR ALL TO authenticated USING (true)` on the project the guest portal authenticates against | `supabase/migrations/20261219000000_create_owner_crm_tables.sql` |
 
-Awaiting P0 measurement, not assumed: the live table inventory, `d1_migrations` contents, whether `0011` is applied, the admin bundle's actual chunk set, the filled/empty key counts of `/root/restnest-prod/restnest-nextjs/.env.production`, and the value of `RESTNEST_API_ORIGIN`.
+P0 ran on the box at 22:24Z on 2026-12-18 (`/tmp/crm-prod-preflight-1797632654.log`, rc=0, 19 notes) and confirmed: the prod tree is `1f09ce7` with **46 uncommitted paths** and carries no `worker/` directory, no CRM path and no `supabase/migrations`; `restnest-prod-content` holds **58 tables with no `crm_*`**, while `activities`, `owners`, `users`, `admin_user_roles`, `rate_limits` and `d1_migrations` do exist; the live bundle answers every `/crm/*` route **404**, `/health` 200, CSRF 403 on a cross-origin cookie write, `allow-origin` only for `https://admin.restnest.ca`; `restnest.ca/owners` is 404, the served admin bundle contains no CRM chunk, `restnest-prod.service` is active and 3002 answers 200; `.env.production` has 38 filled / 10 empty keys and `RESTNEST_API_ORIGIN` is **not defined there**.
+
+Still measured, not assumed — the P0 **v2** run: which of the 46 uncommitted paths collide with a CRM destination directory, the row counts of the tables the CRM writes to (`owners`, `activities`, `users` — the #142 question), the recorded `d1_migrations` ids, whether `.env.local` or `.env.production.local` defines `RESTNEST_API_ORIGIN` (they outrank `.env.production`: `@next/env` builds the list `['.env.production.local', '.env.local', '.env.production', '.env']` and the **first** file that defines a key wins, an empty definition included), whether `restnest-prod.service` sets that key in its own environment (a unit variable beats every file), and whether the prod `restnest-nextjs/src/lib/restnest-api.ts` carries the staging hostname as its fallback.
 
 ## 3. Target topology
 
@@ -42,6 +44,8 @@ Awaiting P0 measurement, not assumed: the live table inventory, `d1_migrations` 
 
 ### P0 — read-only preflight (no GO needed, nothing is written)
 `bash scripts/crm-prod-preflight.sh`. It exports no secret, prints env by key name only (the single exception is the `RESTNEST_API_ORIGIN` hostname, which is the point of that check), and makes one refused POST so the enquiry route's presence is measured rather than assumed. Its only residue is one limiter window on the box's IP for 10 minutes.
+
+v1 ran and its notes became v2: v1 counted uncommitted paths without naming the collisions, reported "present" for D1 tables without row counts, probed three env key names copied from the staging scripts that do not exist in the production file (it reported all three missing against a file with 38 keys), and resolved `RESTNEST_API_ORIGIN` against the wrong precedence. v2 adds the colliding dirty paths, the port destination sizes, the D1 row counts and `d1_migrations` readout, the full key-name list, the unit-environment override check, and a staging-host count in the prod `restnest-api.ts`. Rehearsed against a fixture D1/HTTP/env tree: **35 assertions, 0 failures**, logs `/tmp/crm-preflight-fx/out-*-1797633263.log`.
 
 **Exit:** the note list is the work order for P1–P4. **Rollback:** none needed.
 
