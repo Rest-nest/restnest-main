@@ -13,6 +13,7 @@
 //                         agents are created without passwords — set them
 //                         later with scripts/set-user-password.sh.
 //   DRY_RUN=1             print the SQL and exit before touching the database.
+//   PURGE_ONLY=1          delete the seed rows and stop — this is the undo.
 //
 // Paste the `read` lines rather than typing a token into the command: an env
 // assignment written inline is echoed by the shell and lands in history, and a
@@ -267,6 +268,7 @@ const statements = []
 // 1. Purge previous seed data (order matters for FK constraints).
 statements.push(
   `DELETE FROM activities WHERE entity_type='crm_client' AND entity_id LIKE 'seed-client-%'`,
+  `DELETE FROM activities WHERE id LIKE 'seed-act-%'`,
   `DELETE FROM crm_clients WHERE source='seed'`,
   `DELETE FROM crm_agent_cities WHERE agent_id LIKE 'seed-agent-%'`,
   `DELETE FROM crm_agents WHERE id LIKE 'seed-agent-%'`,
@@ -328,14 +330,44 @@ for (const c of clients) {
 const splitAt = statements.findIndex((s) => !/^\s*DELETE\b/i.test(s))
 const purge = statements.slice(0, splitAt === -1 ? statements.length : splitAt)
 const writes = statements.slice(splitAt === -1 ? statements.length : splitAt)
+const PURGE_ONLY = !!process.env.PURGE_ONLY
 
-console.log(`==> ${DRY_RUN ? 'dry-run: ' : 'seeding '}${DATABASE}`)
+console.log(`==> ${DRY_RUN ? 'dry-run: ' : PURGE_ONLY ? 'purge only: ' : 'seeding '}${DATABASE}`)
 console.log(`  ${clients.length} clients, ${AGENTS.length} agents, ${statements.length} SQL statements`)
 console.log(`  ${purge.length} purge statement(s), ${writes.length} write statement(s)`)
 
 if (DRY_RUN) {
-  for (const sql of statements) console.log(sql)
-  console.log(`  (dry-run: ${statements.length} statements not executed)`)
+  for (const sql of PURGE_ONLY ? purge : statements) console.log(sql)
+  console.log(`  (dry-run: nothing executed)`)
+  process.exit(0)
+}
+
+function reportCounts() {
+  console.log('==> read back from the database')
+  for (const table of ['crm_agents', 'crm_agent_cities', 'crm_clients']) {
+    console.log(`  ${table.padEnd(26)} ${selectScalar(`SELECT count(*) AS n FROM ${table}`)} row(s)`)
+  }
+  console.log(`  activities (seed)${' '.repeat(13)} ${selectScalar("SELECT count(*) AS n FROM activities WHERE entity_type='crm_client' AND entity_id LIKE 'seed-client-%'")} row(s)`)
+  console.log(`  credentials (seed)${' '.repeat(12)} ${selectScalar("SELECT count(*) AS n FROM user_credentials WHERE user_id LIKE 'seed-user-%'")} row(s)`)
+}
+
+function fail(error) {
+  const detail = (error?.stderr ? error.stderr.toString() : error?.message || String(error))
+    .split('\n').filter((l) => l.trim()).join(' | ').slice(0, 400)
+  console.error(`  [FAIL] wrangler refused the batch: ${detail}`)
+  process.exit(1)
+}
+
+// PURGE_ONLY is the undo: the same DELETE group the seed runs first, applied alone,
+// so the staging CRM is empty again without a hand-written statement.
+if (PURGE_ONLY) {
+  try {
+    applyFile('purge', purge)
+  } catch (error) {
+    fail(error)
+  }
+  console.log(`  seed rows deleted (${purge.length} statements)`)
+  reportCounts()
   process.exit(0)
 }
 
@@ -345,20 +377,10 @@ try {
   applyFile('writes', writes)
   console.log(`  seed applied (${writes.length} statements)`)
 } catch (error) {
-  const detail = (error?.stderr ? error.stderr.toString() : error?.message || String(error))
-    .split('\n').filter((l) => l.trim()).join(' | ').slice(0, 400)
-  console.error(`  [FAIL] wrangler refused the batch: ${detail}`)
-  console.error('  the run is re-runnable: it purges seed rows first, so just run it again')
-  process.exit(1)
+  fail(error)
 }
 
-console.log('==> read back from the database')
-for (const table of ['crm_agents', 'crm_agent_cities', 'crm_clients']) {
-  console.log(`  ${table.padEnd(32)} ${selectScalar(`SELECT count(*) AS n FROM ${table}`)} row(s)`)
-}
-console.log(`  activities (seed)${' '.repeat(19)} ${selectScalar("SELECT count(*) AS n FROM activities WHERE entity_type='crm_client' AND entity_id LIKE 'seed-client-%'")} row(s)`)
-console.log(`  credentials (seed)${' '.repeat(17)} ${selectScalar("SELECT count(*) AS n FROM user_credentials WHERE user_id LIKE 'seed-user-%'")} row(s)`)
-
+reportCounts()
 console.log('done')
 console.log(`  agents: ${AGENTS.map((a) => a.email).join(', ')}`)
-console.log(`  purge: DELETE FROM crm_clients WHERE source='seed'`)
+console.log('  undo: PURGE_ONLY=1 node worker/scripts/seed-crm-staging.mjs')
