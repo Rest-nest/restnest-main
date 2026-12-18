@@ -114,6 +114,12 @@ printf '  index: %s\n' "${FIRST_CALL_SQL:0:150}"
 # so the verdict comes from the data rather than from wrangler's exit code, and the
 # valid write acts as the control that proves the read can see acceptance at all.
 echo "==> CHECK constraints on the real database"
+PROBE_IDS="'__crm_probe_valid__', '__crm_probe_status__', '__crm_probe_stage__'"
+# Clear first: a probe row left by an interrupted run would make the next insert
+# fail on the primary key, and the read would then report "0 rows landed" for the
+# control — a false pass for the two bogus probes.
+npx wrangler d1 execute "$DATABASE" --remote --command \
+  "DELETE FROM crm_clients WHERE id IN ($PROBE_IDS)" >/dev/null 2>&1 || true
 probe_write() { # <probe-id> <column> <value> -> prints rows that landed (0 or 1)
   npx wrangler d1 execute "$DATABASE" --remote --command \
     "INSERT INTO crm_clients (id, first_name, $2) VALUES ('$1', 'probe', '$3')" >/dev/null 2>&1 || true
@@ -130,7 +136,7 @@ check 'status = bogus refused (0 rows land)' 0 \
 check 'stage = bogus refused (0 rows land)' 0 \
   "$(probe_write '__crm_probe_stage__' stage 'bogus')"
 npx wrangler d1 execute "$DATABASE" --remote --command \
-  "DELETE FROM crm_clients WHERE id LIKE '__crm_probe_%'" >/dev/null 2>&1 || true
+  "DELETE FROM crm_clients WHERE id IN ($PROBE_IDS)" >/dev/null 2>&1 || true
 
 echo "==> row counts (seeding is a separate, explicitly run step)"
 for table in "${TABLES[@]}"; do
