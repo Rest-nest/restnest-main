@@ -244,6 +244,33 @@ forget_client() { # <client-id> — queue its rows for deletion
 
 echo "Owner CRM staging gate — worker $WORKER, preview $PREVIEW, run $RUN_ID"
 
+# ---- preflight: section B needs headroom in the enquiry limiter's window ---------
+# B proves the 10-per-10-minutes limit is gradual, which only means anything when the
+# window is not already closed. Re-running the gate inside ten minutes of the last run
+# used to turn every B probe red for a reason that had nothing to do with the code.
+# Read the limiter table instead of firing a probe: no write, and it names the wait.
+GATE_NOW="$(date -u +%FT%T).000Z"
+WINDOW_ROW="$(d1 "SELECT count(*) AS n FROM rate_limits WHERE key LIKE 'owner-enquiry:ip:%' AND expires_at > '$GATE_NOW'" | head -1)"
+WINDOW_N="${WINDOW_ROW%%|*}"
+if [[ "$WINDOW_N" =~ ^[0-9]+$ ]] && [[ "$WINDOW_N" != "0" ]]; then
+  CLOSES_AT="$(d1 "SELECT max(expires_at) AS t FROM rate_limits WHERE key LIKE 'owner-enquiry:ip:%' AND expires_at > '$GATE_NOW'" | head -1)"
+  # python3 rather than `date -d`: the expiry is an ISO-8601 string with milliseconds,
+  # and GNU date is the only reason that parse works at all. python3 is already a
+  # dependency of this script and parses it the same on any host.
+  LEFT="$(printf '%s' "$CLOSES_AT" | python3 -c 'import sys, datetime
+raw = sys.stdin.read().strip()
+try:
+    exp = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+except Exception:
+    exp = 0
+print(int(exp - datetime.datetime.now(datetime.timezone.utc).timestamp()))' 2>/dev/null)"
+  [[ "$LEFT" =~ ^-?[0-9]+$ ]] || LEFT=0
+  echo "==> preflight: $WINDOW_N owner-enquiry limiter window(s) still open on this IP, closing $CLOSES_AT"
+  echo "    re-run in about $(( LEFT > 0 ? LEFT + 5 : 60 ))s — B cannot prove a gradual limit against a closed window"
+  exit 1
+fi
+echo "  preflight: the enquiry limiter window is cold"
+
 # ---- A: the routes are closed before anything else ----------------------------
 echo "==> A. anonymous callers"
 for path in /crm/steps /crm/clients /crm/clients/seed-client-001 /crm/clients/seed-client-001/activities /admin/crm/agents /admin/crm/routing; do
