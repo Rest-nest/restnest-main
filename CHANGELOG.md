@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-18 10:35 CET — the retirement of /journey and /collective-rentals is live on production
+
+`e24866c` applied to `/root/restnest-prod` on `vmi3794435` and rebuilt. The public site now answers **308** for `/journey` → `/about` and `/collective-rentals` → `/contact`, and the footer carries the `Rental Services` label and the new legal block.
+
+**The production tree is dirty and that changed how the patch had to be applied.** `git status` there shows prod-local edits in `next.config.js`, `globals.css`, `layout.tsx`, both `management` files, `src/App.tsx` and several admin components, plus untracked env files and the analytics-recorder additions. The full commit patch therefore refused to apply, for two concrete reasons worth recording rather than working around silently:
+
+- `restnest-nextjs/src/app/journey/page.tsx` — `patch does not apply`, because prod's copy predates the port that main carries. Irrelevant in practice: the hunk is a whole-file delete, so the route was removed with `rm -rf` instead.
+- `restnest-nextjs/src/lib/media-hosts.test.mjs` and root `CHANGELOG.md` — **no such file or directory** in the prod tree. The structural journey test exists only on `main`, which means the CI gate it protects has no counterpart on the server, and the docs half of the commit is repo-only by construction.
+
+Applied with `--exclude` for those paths plus `public/assets/*`. `next.config.js` took the redirects hunk at offset -2 alongside prod's own `media.restnest.ca` remotePattern entry, and `Footer.tsx` applied without disturbing the untracked-by-main `website by SOFTYLUS` credit that exists only on the live footer — the reason a whole-file overwrite would have been the wrong tool here.
+
+Build rc=0 in **212** static pages, down from the 214 recorded on 2026-12-16, which is exactly the two retired routes. Route table greps 0 hits for either name. Post-build copies ran (`.next/static`, `public`, sharp `libvips`) with `rm -rf` on the standalone destinations first so `cp -r` could not nest them, and the retired journey assets deleted from `.next/standalone/public` as well — `cp -r public/.` only adds, so the old images would have kept being served from the assembled tree. `restnest-prod` restarted `active`.
+
+Verified at the origin over `Host: restnest.ca` on `127.0.0.1:3002`: home/management/properties/experiences/blog/contact/about/faq/robots/sitemap all 200, both retired paths 308 to their targets, served HTML contains `Rental Services`, `RestNest Hospitality Corp` and the registration line with 0 occurrences of either retired `href`. Verified again from outside through Cloudflare: `/journey` 308 → `/about` 200, `/collective-rentals` 308 → `/contact` 200, live footer DOM reads `About / Rental Services / Experiences / Owner Login` and the two legal lines. No Cloudflare purge was needed — HTML carries `cf-cache-status: DYNAMIC`, so the edge never cached these pages.
+
+Admin rebuilt (`tsc -b && vite build` rc=0, 9.36s) and published with `rsync -a --delete dist/ /var/www/restnest-prod-admin/`, so the SEO Manager list no longer offers the `collective-rentals` page. Confirmed 0 hits for `id: 'collective-rentals'` in the source.
+
+Rollback: `cd /root/restnest-prod && git checkout -- restnest-nextjs/src/app/journey restnest-nextjs/src/app/collective-rentals restnest-nextjs/public/assets/journey restnest-nextjs/public/assets/journey-hero.jpg restnest-nextjs/public/assets/journey-cta.jpg`, then `git apply -R --exclude='restnest-nextjs/public/assets/*' /root/scratch/rn-retire-pages-20261217.patch`, rebuild both apps, rerun the three post-build copies, restart `restnest-prod`, republish the admin dist. Pre-change state is captured in `/root/scratch/rn-prod-head-before-20261217.txt` and `/root/scratch/rn-prod-dirty-before-20261217.txt`; build logs are `/root/scratch/rn-prod-build-20261218T1030.log` and `/root/scratch/rn-prod-admin-build-20261218T1035.log`.
+
+
 ## 2026-12-17 23:06 CET — /journey and /collective-rentals retired, footer relabelled and legal block updated
 
 The owner asked for both pages to be removed completely, for the `Management` footer link to read `Rental Services`, and for the footer legal block to carry the corporate name, the Kelowna address and the STRR registration number.
