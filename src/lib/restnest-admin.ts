@@ -67,17 +67,27 @@ async function fetchAllPages<T>(path: string, pageSize = 100): Promise<T[]> {
   return rows;
 }
 
+export interface CrmIdentity {
+  agentId: string | null;
+  cities: string[];
+}
+
 export interface WorkerSessionUser {
   id: string;
   email?: string | null;
   role?: string | null;
   is_admin?: boolean;
+  /** Owner CRM identity from /auth/me's sibling `crm` field (Worker mode only). */
+  crm?: CrmIdentity;
 }
 
 export async function workerMe(): Promise<WorkerSessionUser | null> {
   try {
-    const data = await restnestFetch<{ user: WorkerSessionUser }>('/auth/me');
-    return data.user;
+    const data = await restnestFetch<{ user: WorkerSessionUser; crm?: CrmIdentity }>('/auth/me');
+    // /auth/me answers { user, crm } as siblings; fold crm onto the user so one
+    // object carries the whole session identity. A bundle deployed before the CRM
+    // leaves crm undefined, which reads as "no CRM access" everywhere downstream.
+    return data.user ? { ...data.user, crm: data.crm } : null;
   } catch (error) {
     if (error instanceof RestnestApiError && error.status === 401) return null;
     throw error;

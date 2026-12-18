@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { X, LayoutDashboard, Building, PenSquare, MapPin, Settings, ChartBar as BarChart3, MessageCircle, ChevronLeft, ChevronRight, Sparkles, TrendingUp, Users, Calendar, Target, Briefcase, Calculator, Shield, FileText } from 'lucide-react';
+import { X, LayoutDashboard, Building, PenSquare, MapPin, Settings, ChartBar as BarChart3, MessageCircle, ChevronLeft, ChevronRight, Sparkles, TrendingUp, Users, Calendar, Target, Briefcase, Calculator, Shield, FileText, CalendarCheck2, Handshake } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SmartImage } from '@/components/ui/SmartImage';
 import { cn } from '@/lib/utils';
+import type { AdminSessionRole } from '@/lib/admin-auth';
 import { useAdminCounts } from '@/hooks/useAdminCounts';
 
 interface SidebarProps {
@@ -10,7 +11,7 @@ interface SidebarProps {
   setActiveSection: (section: string) => void;
   isOpen: boolean;
   setIsOpen: (open: boolean) => void;
-  role?: 'super_admin' | 'admin';
+  role?: AdminSessionRole;
 }
 
 const navigation = [
@@ -34,11 +35,17 @@ const crmItems = [
   { name: 'Re-Engagement', id: 'reengagement', icon: Target },
 ];
 
+const ownerCrmItems = [
+  { name: 'Today', id: 'today', icon: CalendarCheck2 },
+  { name: 'Clients', id: 'clients', icon: Handshake },
+];
+
 export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, role = 'super_admin' }: SidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [crmExpanded, setCrmExpanded] = useState(false);
+  const isAgent = role === 'agent';
   const navItems = navigation.filter((item) => !item.adminOnly || role === 'super_admin');
-  const { counts } = useAdminCounts(!isCollapsed);
+  const { counts } = useAdminCounts(!isAgent && !isCollapsed);
 
   const quickStats = [
     { label: 'Properties', value: counts.properties.toString() },
@@ -106,32 +113,90 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
 
           {/* Navigation */}
           <div className="flex-1 px-4 py-6 space-y-4 overflow-y-auto light-scrollbar">
-            <nav className="space-y-2">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.name}
-                    onClick={() => {
-                      setActiveSection(item.id);
-                      if (window.innerWidth < 1024) setIsOpen(false);
-                    }}
-                    className={cn(
-                      "sidebar-item w-full",
-                      activeSection === item.id && "active",
-                      isCollapsed && "lg:justify-center lg:px-2"
-                    )}
-                    title={isCollapsed ? item.name : undefined}
-                  >
-                    <Icon className={cn("h-5 w-5 flex-shrink-0", !isCollapsed && "mr-3")} />
-                    {!isCollapsed && <span>{item.name}</span>}
-                  </button>
-                );
-              })}
-            </nav>
+            {/* Main navigation — hidden for agents */}
+            {!isAgent && (
+              <nav className="space-y-2">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.name}
+                      onClick={() => {
+                        setActiveSection(item.id);
+                        if (window.innerWidth < 1024) setIsOpen(false);
+                      }}
+                      className={cn(
+                        "sidebar-item w-full",
+                        activeSection === item.id && "active",
+                        isCollapsed && "lg:justify-center lg:px-2"
+                      )}
+                      title={isCollapsed ? item.name : undefined}
+                    >
+                      <Icon className={cn("h-5 w-5 flex-shrink-0", !isCollapsed && "mr-3")} />
+                      {!isCollapsed && <span>{item.name}</span>}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
 
-            {/* CRM Section */}
+            {/* Owner CRM — always visible; agents see only this group */}
             {!isCollapsed && (
+              <div className="space-y-1">
+                <div className="flex items-center px-3 py-2 text-sm font-medium text-gray-700">
+                  <CalendarCheck2 className="h-5 w-5 mr-2 text-restnest-gold" />
+                  <span>Owner CRM</span>
+                </div>
+                {ownerCrmItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setActiveSection(item.id);
+                        if (window.innerWidth < 1024) setIsOpen(false);
+                      }}
+                      className={cn(
+                        "sidebar-item w-full",
+                        activeSection === item.id && "active"
+                      )}
+                    >
+                      <Icon className="h-5 w-5 flex-shrink-0 mr-3" />
+                      <span>{item.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Collapsed Owner CRM icons */}
+            {isCollapsed && (
+              <nav className="space-y-2">
+                {ownerCrmItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setActiveSection(item.id);
+                        if (window.innerWidth < 1024) setIsOpen(false);
+                      }}
+                      className={cn(
+                        "sidebar-item w-full",
+                        activeSection === item.id && "active",
+                        "lg:justify-center lg:px-2"
+                      )}
+                      title={item.name}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
+
+            {/* CRM Section — hidden for agents */}
+            {!isAgent && !isCollapsed && (
               <div>
                 <button
                   onClick={() => setCrmExpanded(!crmExpanded)}
@@ -172,8 +237,8 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
               </div>
             )}
 
-            {/* Collapsed CRM Icon */}
-            {isCollapsed && (
+            {/* Collapsed CRM Icon — hidden for agents */}
+            {!isAgent && isCollapsed && (
               <nav className="space-y-2">
                 <div className="sidebar-item lg:justify-center lg:px-2" title="CRM">
                   <Briefcase className="h-5 w-5 text-restnest-gold" />
@@ -206,8 +271,8 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
             )}
           </div>
 
-          {/* Quick Stats */}
-          {!isCollapsed && (
+          {/* Quick Stats — hidden for agents */}
+          {!isAgent && !isCollapsed && (
             <div className="border-t border-gray-200 p-4">
               <div className="text-xs font-medium text-gray-500 uppercase tracking-wider mb-4">
                 Quick Stats

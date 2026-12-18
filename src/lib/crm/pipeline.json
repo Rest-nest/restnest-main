@@ -1,0 +1,567 @@
+{
+  "version": 1,
+  "cities": [
+    "Vancouver",
+    "Whistler",
+    "Kelowna",
+    "Sunshine Coast",
+    "Other"
+  ],
+  "propertyTypes": [
+    "Detached home / estate",
+    "Townhouse",
+    "Condo / apartment",
+    "Other"
+  ],
+  "situations": [
+    "Personal use / not currently rented",
+    "I manage the rentals myself",
+    "Another manager handles the rentals",
+    "Occupied under a longer-term tenancy",
+    "Purchasing or preparing the property",
+    "Other"
+  ],
+  "goals": [
+    "Balance income with personal use",
+    "Maximize net rental income",
+    "Cover ownership costs",
+    "Protect and maintain the home",
+    "Delegate the rental work",
+    "Explore the potential"
+  ],
+  "timings": [
+    "As soon as practical",
+    "Within 1–3 months",
+    "Within 3–6 months",
+    "More than 6 months away",
+    "Exploring / not sure"
+  ],
+  "stages": [
+    {
+      "id": "new",
+      "phase": 1,
+      "title": "New enquiry",
+      "short": "Review enquiry",
+      "goal": "Understand who the owner is and prepare for a personal call.",
+      "workTitle": "Review the enquiry",
+      "workHint": "Check the owner’s details and read what they have told us before calling.",
+      "actions": [
+        "Read the original enquiry and check the name, phone, email, property city, and address.",
+        "Check who is responsible for the client. Form enquiries are assigned by city;\n you can also add a prospect yourself.",
+        "Check “Review the enquiry and contact details.” Your progress saves automatically. Choose Continue to Owner call."
+      ],
+      "scriptLabel": "Before moving to the call",
+      "script": "Read the submitted answers, check the contact details, and note anything missing. Save the review checklist, then continue to Owner call to make and record the call.",
+      "done": "The enquiry has been reviewed and the first call is planned. Missing property details can be confirmed on the call.",
+      "nextAction": "Call the owner, record the conversation, and confirm their plans",
+      "faq": [
+        {
+          "q": "What if the phone or property details are missing?",
+          "a": "Use Edit contact to add contact information. Ask for missing property information on the first call and record it in the answers."
+        },
+        {
+          "q": "What if the enquiry belongs to another city?",
+          "a": "Ask the admin to review the property city and responsible agent. Your city permissions decide which client records you can access."
+        }
+      ],
+      "tasks": [
+        {
+          "id": "review_inquiry",
+          "label": "Review the enquiry and contact details",
+          "required": true
+        }
+      ],
+      "answers": [
+        {
+          "id": "address",
+          "label": "What is the full property address?",
+          "hint": "Confirm the unit, municipality, and postal code.",
+          "required": false
+        },
+        {
+          "id": "property",
+          "label": "What type of home is it, and how many bedrooms and bathrooms?",
+          "hint": "Record the layout described in the enquiry; verify it during the visit.",
+          "required": false
+        },
+        {
+          "id": "situation",
+          "label": "How is the property being used now?",
+          "hint": "Self-managed, with a manager, personal use, occupied, or being purchased.",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "phase": 1,
+      "title": "Owner call",
+      "short": "Call owner",
+      "goal": "Understand the owner’s priorities and confirm the information needed for a property review.",
+      "workTitle": "Call the owner and record the conversation",
+      "workHint": "Record the audio with your approved calling tool and save its secure link or file reference below. Use these questions during the call, then confirm each verified answer.",
+      "actions": [
+        "Call the owner and record the conversation using your approved calling tool. Let the owner know before starting the recording.",
+        "Write and confirm the owner’s goals, personal-use dates, preferred start, decision-makers, and known rental restrictions.",
+        "Add the secure call-recording link or file reference and request the supporting property information. Your answers and checklist save automatically;\n continue when complete."
+      ],
+      "scriptLabel": "Questions to open with",
+      "script": "What would you like this property to do for you? Which dates do you want to keep for yourself? What has worked, or been difficult, with the way it is managed now?",
+      "done": "The owner call is recorded, its link or file reference is saved and confirmed, the required answers are confirmed, and supporting information is requested.",
+      "nextAction": "Review the property information and rental feasibility",
+      "faq": [
+        {
+          "q": "Does the CRM record the call for me?",
+          "a": "Use your approved calling tool to record the audio. Save the secure recording link or file reference in the call answers, then check the call task. The CRM does not capture or store audio."
+        },
+        {
+          "q": "What if the owner does not answer?",
+          "a": "Choose Add update or follow-up, select “Call — no answer,” and save the next follow-up. Send a personal email separately. Keep this client at the owner-call step until you speak."
+        },
+        {
+          "q": "What if an answer is unknown?",
+          "a": "Write what is missing and what you will do to obtain it. Leave Confirmed unchecked until it is verified;\n use Add update or follow-up to set a follow-up."
+        }
+      ],
+      "tasks": [
+        {
+          "id": "first_call",
+          "label": "Call the owner and record the conversation",
+          "required": true
+        },
+        {
+          "id": "owner_spoken",
+          "label": "Confirm the owner’s goals and required answers",
+          "required": true
+        },
+        {
+          "id": "email_if_unanswered",
+          "label": "Send a personal email if the call was unanswered",
+          "required": false
+        },
+        {
+          "id": "request_evidence",
+          "label": "Request the property information and licensing evidence",
+          "required": true
+        }
+      ],
+      "answers": [
+        {
+          "id": "goal",
+          "label": "What is the owner’s main goal?",
+          "hint": "Explain what success means: income, covering costs, personal use, property care, or less work.",
+          "required": true
+        },
+        {
+          "id": "use",
+          "label": "Which dates do they want for personal use?",
+          "hint": "Ask about peak dates, family stays, and any dates they cannot release.",
+          "required": true
+        },
+        {
+          "id": "timing",
+          "label": "When do they want management to start?",
+          "hint": "Record their preferred start and any renovation or existing-manager constraints.",
+          "required": true
+        },
+        {
+          "id": "licence_reported",
+          "label": "What does the owner know about licensing and restrictions?",
+          "hint": "Owner-reported information only. Ask for existing licences, registrations, and known restrictions.",
+          "required": true
+        },
+        {
+          "id": "decision",
+          "label": "Who needs to approve the decision?",
+          "hint": "Record co-owners or other decision-makers, if applicable.",
+          "required": false
+        },
+        {
+          "id": "call_recording",
+          "label": "Where is the call recording saved?",
+          "hint": "Record the audio using your approved calling tool, then paste the secure recording link or file reference here. Let the owner know before recording. The CRM does not capture audio.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "phase": 1,
+      "title": "Property review",
+      "short": "Check property",
+      "goal": "Decide whether the intended rental use and RestNest’s services are a workable fit.",
+      "workTitle": "Record your property review",
+      "workHint": "Separate what the owner reported from what you have checked. Record sources and dates.",
+      "actions": [
+        "Review the intended use against the requirements for this exact address. Record evidence, sources, dates, and unresolved questions.",
+        "Assess market fit and practical coverage: cleaning, inspections, access, vendors, and guest support.",
+        "Discuss any blockers with the admin. When the key questions are resolved, agree the property-visit date and continue. Your answers and checklist save automatically."
+      ],
+      "scriptLabel": "Keep the recommendation grounded",
+      "script": "We are checking the property’s requirements and service arrangements before making a recommendation. We will confirm the opportunity after the review and walk-through.",
+      "done": "The required review answers are confirmed, operating coverage has been checked, and the visit appointment is recorded.",
+      "nextAction": "Visit the property and complete the assessment",
+      "faq": [
+        {
+          "q": "Can I promise the owner a licence or rental income?",
+          "a": "Record verified requirements and supporting evidence. Refer unresolved eligibility questions to the admin or relevant authority;\n the outside preparer supports the revenue proposal."
+        },
+        {
+          "q": "What if the property is not ready or not a fit?",
+          "a": "Use Add update or follow-up to explain the issue. Choose Follow up later if it can be resolved, or Not proceeding if the opportunity has ended."
+        }
+      ],
+      "tasks": [
+        {
+          "id": "eligibility_research",
+          "label": "Complete the address-specific feasibility review",
+          "required": true
+        },
+        {
+          "id": "market_review",
+          "label": "Review market fit and operating capacity",
+          "required": true
+        },
+        {
+          "id": "visit_scheduled",
+          "label": "Agree and record the property-visit appointment",
+          "required": true
+        }
+      ],
+      "answers": [
+        {
+          "id": "eligibility",
+          "label": "Can this address support the intended rental use?",
+          "hint": "Record the applicable jurisdiction, evidence, sources, date checked, unresolved questions, and conclusions.",
+          "required": true
+        },
+        {
+          "id": "market",
+          "label": "Does the property fit the market and the owner’s goals?",
+          "hint": "Record relevant property history, comparison evidence, seasonality, and realistic positioning.",
+          "required": true
+        },
+        {
+          "id": "capacity",
+          "label": "Can RestNest reliably service this property?",
+          "hint": "Confirm cleaning, inspections, access, vendor coverage, and guest support.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "visit",
+      "phase": 1,
+      "title": "House visit",
+      "short": "Visit home",
+      "goal": "Give the proposal preparer a clear, accurate picture of the home and the work it needs.",
+      "workTitle": "Complete the house assessment",
+      "workHint": "Record what you verified during the visit. Separate required work, recommendations, and optional improvements.",
+      "actions": [
+        "Walk through the home and verify layout, guest capacity, condition, amenities, access, and service arrangements.",
+        "List readiness work and ongoing care. Record cost allowances or quotes, who pays, owner rules, and spending approvals.",
+        "Confirm the full property address and the answers in the client record. Agree when the proposal is expected, complete the checklist, and continue. Changes save automatically."
+      ],
+      "scriptLabel": "Before you leave",
+      "script": "Here is the work we have identified, the assumptions still to confirm, and the information our proposal preparer will use. Let’s agree when you can expect the proposal.",
+      "done": "The visit and assessment are complete, costs and responsibilities are recorded, and a proposal delivery date is agreed.",
+      "nextAction": "Share the completed client brief with the proposal preparer",
+      "faq": [
+        {
+          "q": "What if a supplier quote is still outstanding?",
+          "a": "Label the amount as an allowance and state the basis and approval needed. Record who will obtain the quote and when;\n do not present an allowance as a confirmed price."
+        },
+        {
+          "q": "What must go into the brief?",
+          "a": "The CRM combines the owner answers and agent checklist. Confirm the address and save the visit findings, readiness work, costs, responsibilities, and any instructions for the preparer."
+        }
+      ],
+      "tasks": [
+        {
+          "id": "visit_completed",
+          "label": "Complete the property walk-through",
+          "required": true
+        },
+        {
+          "id": "assessment_completed",
+          "label": "Record the property assessment and required work",
+          "required": true
+        },
+        {
+          "id": "costs_confirmed",
+          "label": "Confirm cost allowances and who is responsible",
+          "required": true
+        },
+        {
+          "id": "proposal_date",
+          "label": "Agree the proposal delivery date",
+          "required": true
+        }
+      ],
+      "answers": [
+        {
+          "id": "strengths",
+          "label": "What are the property’s strengths and limitations?",
+          "hint": "Guest appeal, surroundings, layout, parking, privacy, noise, and any constraints.",
+          "required": true
+        },
+        {
+          "id": "layout",
+          "label": "What layout and guest capacity did you verify?",
+          "hint": "Bedrooms, beds, bathrooms, guest areas, locked spaces, and safe operating limits.",
+          "required": true
+        },
+        {
+          "id": "condition",
+          "label": "What must be repaired, replaced, or improved?",
+          "hint": "Separate work required before launch from recommended and optional improvements.",
+          "required": true
+        },
+        {
+          "id": "amenities",
+          "label": "What amenities and recurring care does the home need?",
+          "hint": "Equipment, outdoor areas, pool/hot tub where present, seasonal care, and existing vendors.",
+          "required": true
+        },
+        {
+          "id": "operations",
+          "label": "How will the home be accessed, cleaned, and serviced?",
+          "hint": "Entry, storage, supplies, turnover logistics, waste, deliveries, and inspection needs.",
+          "required": true
+        },
+        {
+          "id": "costs",
+          "label": "What are the setup and ongoing cost allowances?",
+          "hint": "Record quotes or assumptions, who pays, approvals needed, and outstanding estimates.",
+          "required": true
+        },
+        {
+          "id": "owner_rules",
+          "label": "What restrictions and approvals does the owner require?",
+          "hint": "Personal belongings, guest rules, owner stays, spending approvals, and communication preferences.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "proposal",
+      "phase": 1,
+      "title": "Proposal",
+      "short": "Proposal",
+      "goal": "Get the outside proposal prepared, review the returned PDF, and guide the owner to a decision.",
+      "workTitle": "Manage the proposal",
+      "workHint": "The preparer creates the proposal outside this CRM. Your job is to share the brief, review the PDF, and follow up.",
+      "actions": [
+        "Create the handoff link and forward it to your proposal preparer. It contains a saved copy of the answers and checklist.",
+        "When the PDF is returned, review the owner and property details, revenue evidence, recommendations, costs, services, reporting, and full agreement.",
+        "Send the reviewed PDF to the owner separately. Check your actions and use Record proposal sent to save the exact version, recipient, and date."
+      ],
+      "scriptLabel": "Send a clear next step",
+      "script": "Your proposal brings together the property’s potential, recommended work, costs, how management works, and the agreement. Let’s arrange a time to walk through it and answer your questions.",
+      "done": "To record delivery, the returned PDF and proposal checklist must be ready. To complete the sale, record the signed agreement reference and signing date.",
+      "nextAction": "Follow up with the owner on the proposal",
+      "faq": [
+        {
+          "q": "How does the outside preparer return the proposal?",
+          "a": "They open the handoff link and upload the complete PDF. It appears in this client record. You can also attach a PDF they sent to you."
+        },
+        {
+          "q": "What if a revision is needed?",
+          "a": "Open Request a revision, explain the changes, and create a fresh handoff. Keep the previous PDF versions so the sent copy can always be identified."
+        }
+      ],
+      "tasks": [
+        {
+          "id": "proposal_prepared",
+          "label": "Share the completed brief with the proposal preparer",
+          "required": true
+        },
+        {
+          "id": "proposal_reviewed",
+          "label": "Review the numbers, recommendations, fees, and full agreement",
+          "required": true
+        },
+        {
+          "id": "proposal_delivered",
+          "label": "Send the proposal and record the exact version and recipient",
+          "required": true
+        },
+        {
+          "id": "agreement_signed",
+          "label": "Record the signed management agreement",
+          "required": true
+        }
+      ],
+      "answers": [
+        {
+          "id": "recommendation",
+          "label": "What management approach do you recommend?",
+          "hint": "Add context for the outside preparer, if needed.",
+          "required": false
+        },
+        {
+          "id": "revenue",
+          "label": "What supports the revenue potential?",
+          "hint": "Add any existing revenue evidence for the outside preparer.",
+          "required": false
+        },
+        {
+          "id": "offer",
+          "label": "What services, fees, costs, and conditions are you offering?",
+          "hint": "Record any agreed commercial terms for the outside preparer.",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "signed",
+      "phase": 1,
+      "title": "Signed client",
+      "short": "Signed client",
+      "goal": "Confirm the signed agreement and begin the property launch.",
+      "workTitle": "The agreement is recorded",
+      "workHint": "The signed reference, proposal version, client history, and responsible agent stay with this record.",
+      "actions": [
+        "Receive the signed agreement through your normal signing process. The CRM records an existing signature.",
+        "Check the signing checklist and use Record signed agreement to enter the secure document reference and date.",
+        "Continue to Photography to choose a photographer and arrange the photo shoot."
+      ],
+      "scriptLabel": "Close the loop with the owner",
+      "script": "Thank you. We have recorded the signed agreement. We will confirm the start arrangements and the next steps for preparing and managing the property.",
+      "done": "The signed agreement is referenced and dated. Continue through photography, website listing, and Hostaway to launch the property.",
+      "nextAction": "Choose a photographer and arrange the photo shoot",
+      "faq": [
+        {
+          "q": "Does the CRM sign the contract?",
+          "a": "No. Complete signing outside the CRM, then record the signed document’s secure location or reference and the date here."
+        },
+        {
+          "q": "Who can see the signed client?",
+          "a": "The admin can see all cities. Agents with access to the property’s city can see the record, and the responsible agent remains recorded."
+        }
+      ],
+      "tasks": [],
+      "answers": []
+    },
+    {
+      "id": "photography",
+      "phase": 2,
+      "title": "Photography",
+      "short": "Photography",
+      "goal": "Arrange the shoot and receive approved photos for every listing.",
+      "workTitle": "Book the photo shoot",
+      "workHint": "Choose a photographer from the city list and record the agreed shoot and delivery dates.",
+      "actions": [
+        "Choose a photographer from the approved city list and contact them to confirm availability.",
+        "Agree the shoot date and time, owner access, home preparation, and expected photo delivery.",
+        "Receive the edited photos, review the set, and save the approved folder link before continuing."
+      ],
+      "scriptLabel": "Confirm the booking",
+      "script": "We would like to arrange photography for this property. Please confirm the shoot time, access arrangements, scope, and when we can expect the edited images.",
+      "done": "The shoot is confirmed, edited photos are received and reviewed, and the folder link is saved.",
+      "nextAction": "Upload and publish the website listing",
+      "faq": [
+        {
+          "q": "Who chooses the photographer?",
+          "a": "The agent chooses from the city list supplied by RestNest. The admin manages the photographer list on the Team page."
+        },
+        {
+          "q": "Does saving the date book the photographer?",
+          "a": "Contact the photographer and confirm the booking separately, then record the agreed details here."
+        }
+      ],
+      "tasks": [],
+      "answers": []
+    },
+    {
+      "id": "website",
+      "phase": 2,
+      "title": "Website listing",
+      "short": "Website",
+      "goal": "Publish a complete, checked property page on the RestNest website.",
+      "workTitle": "Publish the property page",
+      "workHint": "Use the approved photos and saved property information in the website backend.",
+      "actions": [
+        "Upload the approved photos to the website backend.",
+        "Add the description, rooms, amenities, property details, and agreed listing information.",
+        "Publish, review the public page on desktop and mobile, and save its URL in this record."
+      ],
+      "scriptLabel": "Check before publishing",
+      "script": "Make sure the published page matches the verified home, the approved photo set, and the owner’s agreement.",
+      "done": "The public website page is published, checked, and linked to this client.",
+      "nextAction": "Create the Hostaway listing and connect the OTAs",
+      "faq": [
+        {
+          "q": "Does the CRM publish the website listing?",
+          "a": "The agent publishes in the website backend. This workspace guides the work and keeps its checklist and public URL."
+        },
+        {
+          "q": "Which photos should I use?",
+          "a": "Use the approved folder recorded in Photography. The same set should support the Hostaway listing."
+        }
+      ],
+      "tasks": [],
+      "answers": []
+    },
+    {
+      "id": "hostaway",
+      "phase": 2,
+      "title": "Hostaway & OTAs",
+      "short": "Hostaway / OTAs",
+      "goal": "Create the Hostaway listing and verify the selected OTA listings are live.",
+      "workTitle": "Set up Hostaway and the channels",
+      "workHint": "Record the Hostaway listing ID, complete the setup checks, and track each intended OTA.",
+      "actions": [
+        "Create the property listing in Hostaway with approved photos, description, rooms, and amenities.",
+        "Check prices, fees, taxes, booking rules, owner stays, availability, and calendar sync.",
+        "Connect the intended OTAs and record each listing’s status. Complete this step once every selected channel is live."
+      ],
+      "scriptLabel": "Check the launch",
+      "script": "Verify the published property, pricing, availability, and booking rules on every selected channel before calling the launch complete.",
+      "done": "The Hostaway ID is saved, setup is checked, and every selected OTA is live.",
+      "nextAction": "Confirm the property launch is complete",
+      "faq": [
+        {
+          "q": "What if an OTA is waiting for approval?",
+          "a": "Save its status as Submitted / waiting for approval and keep the client in this step until it is live."
+        },
+        {
+          "q": "Does the CRM connect to Hostaway?",
+          "a": "The CRM records the work. Listing creation and channel publishing happen in Hostaway."
+        }
+      ],
+      "tasks": [],
+      "answers": []
+    },
+    {
+      "id": "live",
+      "phase": 2,
+      "title": "Live",
+      "short": "Live",
+      "goal": "Keep the completed launch and its listing references in one place.",
+      "workTitle": "Property launch complete",
+      "workHint": "The website and the selected OTA listings are live.",
+      "actions": [
+        "Confirm that photography, website publication, and Hostaway setup are complete.",
+        "Keep the approved photos, public website URL, Hostaway ID, and channel statuses with the client.",
+        "Hand the property to the normal management and property-care process."
+      ],
+      "scriptLabel": "Tell the owner",
+      "script": "Your property is now live on the agreed channels. We will continue with the reporting and management arrangements in your agreement.",
+      "done": "All launch stages are complete and the completion date is recorded.",
+      "nextAction": "",
+      "faq": [
+        {
+          "q": "Can I review the completed steps?",
+          "a": "Select any client step to read the saved photos, listing details, and checklist."
+        },
+        {
+          "q": "Where are ongoing guest and booking operations?",
+          "a": "Continue those in RestNest’s existing operational systems. This workspace covers winning the client and launching the listing."
+        }
+      ],
+      "tasks": [],
+      "answers": []
+    }
+  ]
+}

@@ -4,6 +4,7 @@ import {
   workerLogin,
   workerLogout,
   workerMe,
+  type CrmIdentity,
   type WorkerSessionUser,
 } from './restnest-admin';
 
@@ -12,7 +13,12 @@ export interface AdminSessionUser {
   email: string | null;
   role?: string | null;
   is_admin?: boolean;
+  /** Owner CRM identity (Worker mode only): agent id + covered cities. */
+  crm?: CrmIdentity;
 }
+
+/** Session roles: the two admin authorities plus the Owner CRM agent role. */
+export type AdminSessionRole = 'super_admin' | 'admin' | 'agent';
 
 export type AdminAuthMode = 'worker' | 'supabase';
 
@@ -28,6 +34,7 @@ function fromWorker(user: WorkerSessionUser): AdminSessionUser {
     email: user.email ?? null,
     role: user.role ?? null,
     is_admin: user.is_admin,
+    crm: user.crm,
   };
 }
 
@@ -49,7 +56,11 @@ export async function signInAdmin(email: string, password: string): Promise<void
   if (adminAuthMode() === 'worker') {
     await workerLogin(email, password);
     const user = await workerMe();
-    if (!user?.is_admin) {
+    // Any authenticated session with a way in: admins (is_admin) or Owner CRM
+    // agents (crm.agentId, no admin_user_roles row by design). A session with
+    // neither is still rejected and logged straight back out.
+    const hasAccess = Boolean(user?.is_admin) || Boolean(user?.crm?.agentId);
+    if (!user || !hasAccess) {
       await workerLogout().catch(() => undefined);
       throw new Error('forbidden');
     }
@@ -88,8 +99,17 @@ export function onAdminAuthChange(callback: (user: AdminSessionUser | null) => v
   return () => data.subscription.unsubscribe();
 }
 
-export async function getAdminRole(user: AdminSessionUser): Promise<'admin' | 'super_admin'> {
-  if (adminAuthMode() === 'worker') return user.is_admin ? 'super_admin' : 'admin';
+export async function getAdminRole(user: AdminSessionUser): Promise<AdminSessionRole> {
+  if (adminAuthMode() === 'worker') {
+    if (user.is_admin) return 'super_admin';
+    // Owner CRM agents log in with a plain session (no admin_user_roles row);
+    // /auth/me's crm.agentId is what marks them. Section gating in App.tsx
+    // decides what an agent can actually open.
+    if (user.crm?.agentId) return 'agent';
+    return 'admin';
+  }
+  // Supabase mode: agents are not resolvable here in Phase 1 (staging D1 only),
+  // so this branch keeps the admin_user_roles lookup unchanged.
   if (!supConfigured) return 'super_admin';
   const { data } = await supabase
     .from('admin_user_roles')

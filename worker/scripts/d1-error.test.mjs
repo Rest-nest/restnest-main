@@ -212,9 +212,13 @@ test('every public error site is guarded, and no new one can slip in unguarded',
 test('the admin sites ask for the detail and the public ones do not', () => {
   const detailTrue = (INDEX_TS.match(/databaseLimitResponse\(headers, error, \{ detail: true \}\)/g) || []).length
   const detailFalse = (INDEX_TS.match(/databaseLimitResponse\(headers, error, \{ detail: false \}\)/g) || []).length
-  // 3 admin `query_failed` fallbacks + contentError(); 7 public sites + the router catch-all.
+  // 3 admin `query_failed` fallbacks + contentError(); 7 public sites + the router
+  // catch-all + the 14 Owner CRM sites (the session-gated /crm/* and /admin/crm/*
+  // handlers and the public /api/owner-enquiries). Every CRM site hides the D1
+  // detail — agents are a weaker role than admins and the enquiry is anonymous —
+  // while the real text still reaches the platform log inside databaseLimitResponse.
   assert.equal(detailTrue, 4, 'the admin-side call count changed; re-check that each is behind a session')
-  assert.equal(detailFalse, 8, 'the public-side call count changed; re-check the guard test above')
+  assert.equal(detailFalse, 22, 'the public-side call count changed; re-check the guard test above')
 })
 
 test('the router catch-all writes the log line its comment promised', () => {

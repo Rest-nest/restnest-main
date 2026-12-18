@@ -7,7 +7,8 @@ import { Footer } from '@/components/admin/Footer';
 import { Toaster } from '@/components/ui/toaster';
 import { LoginPage } from '@/components/auth/LoginPage';
 import { ResetPasswordPage } from '@/components/auth/ResetPasswordPage';
-import { getAdminUser, onAdminAuthChange, getAdminRole } from '@/lib/admin-auth';
+import { getAdminUser, onAdminAuthChange, getAdminRole, type AdminSessionRole } from '@/lib/admin-auth';
+import { restnestAdminEnabled } from '@/lib/restnest-admin';
 
 const AnalyticsManager = lazy(() => import('@/components/admin/AnalyticsManager').then((module) => ({ default: module.AnalyticsManager })));
 const PropertiesManager = lazy(() => import('@/components/admin/PropertiesManager').then((module) => ({ default: module.PropertiesManager })));
@@ -25,18 +26,24 @@ const ReEngagementDashboard = lazy(() => import('@/components/admin/ReEngagement
 const SEOManager = lazy(() => import('@/components/admin/SEOManager').then((module) => ({ default: module.SEOManager })));
 const AccountingSystem = lazy(() => import('@/components/admin/accounting/AccountingSystem').then((module) => ({ default: module.AccountingSystem })));
 const UsersManager = lazy(() => import('@/components/admin/UsersManager').then((module) => ({ default: module.UsersManager })));
+const CrmToday = lazy(() => import('@/components/crm/CrmToday').then((module) => ({ default: module.CrmToday })));
+const CrmClients = lazy(() => import('@/components/crm/CrmClients').then((module) => ({ default: module.CrmClients })));
 
 export type AdminRole = 'super_admin' | 'admin';
 
 // Sections only visible to super admins; everything else is open to all logins.
 const SUPER_ADMIN_ONLY_SECTIONS = ['accounting', 'users'];
 
+// Sections Owner CRM agents can access; anything else bounces them to 'today'.
+const AGENT_SECTIONS = ['today', 'clients'];
+
 function App() {
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [role, setRole] = useState<AdminRole | null>(null);
+  const [role, setRole] = useState<AdminSessionRole | null>(null);
   const [activeSection, setActiveSection] = useState(() => localStorage.getItem('activeSection') || 'dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [crmSelectedClientId, setCrmSelectedClientId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -111,9 +118,44 @@ function App() {
     );
   }
 
-  // Admins get the whole dashboard except the super-admin-only sections.
-  const effectiveSection =
-    role !== 'super_admin' && SUPER_ADMIN_ONLY_SECTIONS.includes(activeSection) ? 'dashboard' : activeSection;
+  // Worker-mode role 'admin' = authenticated but neither admin nor agent —
+  // the "no access" defensive state (the login gate normally rejects these,
+  // but a revoked crm_agents row after login would land here).
+  if (role === 'admin' && restnestAdminEnabled()) {
+    return (
+      <div className="flex min-h-screen items-center justify-center p-4">
+        <div className="max-w-md text-center space-y-4">
+          <h1 className="text-2xl font-bold text-gray-900">No access</h1>
+          <p className="text-gray-600">
+            Your account does not have admin or Owner CRM agent access. Contact an administrator.
+          </p>
+          <button
+            onClick={() => { window.location.href = '/'; }}
+            className="text-restnest-gold hover:underline"
+          >
+            Sign out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Agents are bounced to 'today' for any section outside their scope;
+  // non-super-admins are bounced to 'dashboard' for super-admin-only sections.
+  const effectiveSection = (() => {
+    if (role === 'agent') {
+      return AGENT_SECTIONS.includes(activeSection) ? activeSection : 'today';
+    }
+    if (role !== 'super_admin' && SUPER_ADMIN_ONLY_SECTIONS.includes(activeSection)) {
+      return 'dashboard';
+    }
+    return activeSection;
+  })();
+
+  const openClient = (id: string) => {
+    setCrmSelectedClientId(id);
+    setActiveSection('clients');
+  };
 
   const renderContent = () => {
     switch (effectiveSection) {
@@ -147,6 +189,15 @@ function App() {
         return <AccountingSystem />;
       case 'users':
         return <UsersManager currentUserId={user.id} />;
+      case 'today':
+        return <CrmToday onOpenClient={openClient} />;
+      case 'clients':
+        return (
+          <CrmClients
+            selectedClientId={crmSelectedClientId}
+            onSelectClient={setCrmSelectedClientId}
+          />
+        );
       default:
         return <Dashboard setActiveSection={setActiveSection} />;
     }

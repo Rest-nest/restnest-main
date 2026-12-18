@@ -94,6 +94,37 @@ import {
   d1LimitFailure,
   errorDetail,
 } from './d1-error.mjs'
+import {
+  activityInsert,
+  agentCitiesQuery,
+  agentListQuery,
+  CITY_OPTIONS,
+  clientInsertStatement,
+  clientPatchStatement,
+  clientRowToApi,
+  clientScopeClause,
+  coerceClientFields,
+  CRM_LIMITS,
+  crmAgentQuery,
+  firstCallAgentQuery,
+  isHoneypotFilled,
+  listClientsQuery,
+  NOTE_TYPES,
+  ownersInsertStatement,
+  ownerByEmailQuery,
+  planStageChange,
+  planStatusChange,
+  routeForCity,
+  setFirstCallStatements,
+  validateAgentBody,
+  validateOwnerEnquiry,
+} from './crm.mjs'
+import type { Actor, ActivityResult, ClientRow } from './crm.mjs'
+import {
+  markStageCompleted,
+  PIPELINE,
+  sanitizeWorkflow,
+} from './crm-steps.mjs'
 
 interface RouteContext {
   request: Request
@@ -475,7 +506,18 @@ async function handleMe(context: RouteContext): Promise<Response> {
   const user = await getSessionUser(context.db, context.request)
   if (!user) return json({ error: 'unauthenticated' }, 401, headers)
   const admin = await isAdmin(context.db, user.id)
-  return json({ user: { ...user, is_admin: admin } }, 200, headers)
+  // Owner CRM identity, additive alongside `user`: the SPA's getAdminRole reads
+  // this to tell an agent (a plain user with a crm_agents row, no admin role)
+  // from a full admin. An inactive agent row reports no CRM access.
+  const agentStmt = crmAgentQuery(String(user.id))
+  const agent = await context.db.first<{ id: string; is_active: number }>(agentStmt.sql, agentStmt.params)
+  let crm: { agentId: string | null; cities: string[] } = { agentId: null, cities: [] }
+  if (agent && agent.is_active) {
+    const citiesStmt = agentCitiesQuery(String(agent.id))
+    const cityRows = await context.db.all<{ city: string }>(citiesStmt.sql, citiesStmt.params)
+    crm = { agentId: String(agent.id), cities: cityRows.map((row) => row.city) }
+  }
+  return json({ user: { ...user, is_admin: admin }, crm }, 200, headers)
 }
 
 function normalizeProperty(row: Record<string, unknown> | null): Record<string, unknown> | null {
@@ -1417,6 +1459,10 @@ const ADMIN_TABLES = new Set([
   'locations', 'subscribers', 'owner_properties', 'property_images', 'experience_images',
   'property_amenities', 'tenant_content', 'tenant_page_content', 'tenants', 'bookings',
   'properties', 'amenities', 'experiences', 'blog_posts',
+  // Owner CRM agent profiles are admin-editable (Phase-2 Team UI reuses this).
+  // crm_clients is deliberately NOT here: the generic /admin/rows/ route would
+  // bypass city scoping and stage gating, so clients go through /crm/* only.
+  'crm_agents', 'crm_agent_cities',
 ])
 
 const ADMIN_ORDER_COLUMNS = ['created_at', 'updated_at', 'display_order', 'name', 'date', 'id', 'rowid']
@@ -3752,6 +3798,721 @@ async function handleResetPassword(context: RouteContext): Promise<Response> {
 }
 
 // ============================================
+// Owner CRM (sales journey)
+// ============================================
+//
+// Authentication for these routes is `requireCrmUser`: any valid session is
+// accepted, then the actor is derived — an admin sees everything, an agent
+// (a crm_agents row with no admin role) is scoped to their cities plus any
+// client assigned to them. The rules themselves live in crm.mjs / crm-steps.mjs;
+// the handlers below only authenticate, read parameters and run SQL.
+
+interface CrmGate {
+  user: Record<string, unknown>
+  actor: Actor
+}
+
+async function requireCrmUser(context: RouteContext): Promise<CrmGate | Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const user = await getSessionUser(context.db, context.request)
+  if (!user) return json({ error: 'unauthenticated' }, 401, headers)
+  const admin = await isAdmin(context.db, user.id)
+  const agentStmt = crmAgentQuery(String(user.id))
+  const agent = await context.db.first<{ id: string; is_active: number }>(agentStmt.sql, agentStmt.params)
+  if (admin) {
+    // An admin who also has an agent row keeps the agentId (for claim logic) but
+    // the scope clause already returns '' for admins, so cities stay empty.
+    return { user, actor: { isAdmin: true, agentId: agent ? String(agent.id) : null, cities: [] } }
+  }
+  if (!agent || !agent.is_active) {
+    // A session with neither an admin role nor an active crm_agents row has no
+    // CRM access — this is the section-level denial the SPA renders.
+    return json({ error: 'no_crm_access' }, 403, headers)
+  }
+  const citiesStmt = agentCitiesQuery(String(agent.id))
+  const cityRows = await context.db.all<{ city: string }>(citiesStmt.sql, citiesStmt.params)
+  return { user, actor: { isAdmin: false, agentId: String(agent.id), cities: cityRows.map((row) => row.city) } }
+}
+
+/** Mirrors clientScopeClause's per-row decision: may this actor touch this client? */
+function crmMayTouch(actor: Actor, row: Record<string, unknown>): boolean {
+  if (actor.isAdmin) return true
+  const agentId = row.agent_id
+  if (typeof agentId === 'string' && agentId && agentId === actor.agentId) return true
+  return actor.cities.includes(String(row.city))
+}
+
+async function handleCrmSteps(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const gate = await requireCrmUser(context)
+  if (gate instanceof Response) return gate
+  return json({ pipeline: PIPELINE }, 200, headers)
+}
+
+async function handleCrmClients(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const gate = await requireCrmUser(context)
+  if (gate instanceof Response) return gate
+  const params = context.url.searchParams
+  const scope = clientScopeClause(gate.actor)
+  const order = { due: 'due_asc', created: 'created_desc', name: 'name_asc', updated: 'updated_desc' }[params.get('order') ?? ''] ?? 'updated_desc'
+  const limit = boundedInt(params.get('limit'), 50, 1, 200)
+  const offset = boundedInt(params.get('offset'), 0, 0, 1_000_000)
+  const now = new Date()
+  const today = now.toISOString().slice(0, 10)
+  const weekEnd = new Date(now.getTime() + 7 * 86_400_000).toISOString().slice(0, 10)
+  const filters = {
+    status: params.get('status') ?? undefined,
+    stage: params.get('stage') ?? undefined,
+    city: params.get('city') ?? undefined,
+    agentId: params.get('agent_id') ?? undefined,
+    routing: params.get('routing') ?? undefined,
+    q: params.get('q') ?? undefined,
+    due: params.get('due') ?? undefined,
+  }
+  const query = listClientsQuery({ filters, scope, order, limit, offset, today, weekEnd })
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(query.sql, query.params)
+    const totalRow = await context.db.first<{ count: number }>(query.countSql, query.countParams)
+    return json({
+      table: 'crm_clients',
+      rows: rows.map((row) => clientRowToApi(row)),
+      total: totalRow?.count ?? 0,
+      limit,
+      offset,
+    }, 200, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+}
+
+async function fetchCrmClient(context: RouteContext, id: string): Promise<Record<string, unknown> | null> {
+  return context.db.first<Record<string, unknown>>(
+    `SELECT c.*, a.display_name AS agent_name FROM crm_clients c
+     LEFT JOIN crm_agents a ON a.id = c.agent_id WHERE c.id = ? LIMIT 1`,
+    [id],
+  )
+}
+
+async function handleCrmClient(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const gate = await requireCrmUser(context)
+  if (gate instanceof Response) return gate
+  const row = await fetchCrmClient(context, id)
+  if (!row) return json({ error: 'not_found' }, 404, headers)
+  if (!crmMayTouch(gate.actor, row)) return json({ error: 'forbidden' }, 403, headers)
+  return json({ client: clientRowToApi(row) }, 200, headers)
+}
+
+async function handleCrmClientActivities(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const gate = await requireCrmUser(context)
+  if (gate instanceof Response) return gate
+  const client = await context.db.first<Record<string, unknown>>('SELECT * FROM crm_clients WHERE id = ? LIMIT 1', [id])
+  if (!client) return json({ error: 'not_found' }, 404, headers)
+  if (!crmMayTouch(gate.actor, client)) return json({ error: 'forbidden' }, 403, headers)
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(
+      `SELECT * FROM activities WHERE entity_type = 'crm_client' AND entity_id = ? ORDER BY created_at DESC LIMIT 100`,
+      [id],
+    )
+    return json({ activities: rows }, 200, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+}
+
+async function handleCreateCrmClient(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const gate = await requireCrmUser(context)
+  if (gate instanceof Response) return gate
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const coerced = coerceClientFields(body)
+  if (!coerced.ok) return json({ error: coerced.error ?? 'invalid_field', field: coerced.field }, 400, headers)
+  const values = coerced.updates ?? {}
+  if (!values.first_name) return json({ error: 'first_name_required' }, 400, headers)
+  if (!values.city) return json({ error: 'city_required' }, 400, headers)
+
+  let agentId: string | null = null
+  let routingStatus = 'needs_assignment'
+  if (!gate.actor.isAdmin) {
+    // An agent may only add a client in a city they cover, and it self-assigns.
+    if (!gate.actor.cities.includes(String(values.city))) {
+      return json({ error: 'city_not_allowed' }, 403, headers)
+    }
+    agentId = gate.actor.agentId
+    routingStatus = 'city_assigned'
+  } else {
+    const requestedAgent = typeof body.agent_id === 'string' ? body.agent_id.trim() : ''
+    if (requestedAgent) {
+      const agent = await context.db.first<{ id: string }>('SELECT id FROM crm_agents WHERE id = ? AND is_active = 1 LIMIT 1', [requestedAgent])
+      if (agent) { agentId = String(agent.id); routingStatus = 'city_assigned' }
+    }
+    if (!agentId) {
+      const firstCall = firstCallAgentQuery(String(values.city))
+      const route = routeForCity(await context.db.first<{ id: string }>(firstCall.sql, firstCall.params))
+      agentId = route.agentId
+      routingStatus = route.routingStatus
+    }
+  }
+
+  const id = crypto.randomUUID()
+  const now = nowIso()
+  const insert = clientInsertStatement({ id, values, now, routingStatus, agentId, createdBy: String(gate.user.id), source: 'manual' })
+  if (!insert.ok) return json({ error: insert.error ?? 'invalid' }, 400, headers)
+  try {
+    await context.db.run(insert.sql!, insert.params!)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+  const activity = activityInsert({
+    id: crypto.randomUUID(), entityId: id, activityType: 'crm_client_created',
+    subject: `Client created — ${values.first_name}`, createdBy: String(gate.user.id), now,
+  })
+  if (activity.ok) await context.db.run(activity.sql!, activity.params!)
+  return json({ client: clientRowToApi(await fetchCrmClient(context, id)) }, 201, headers)
+}
+
+async function handleUpdateCrmClient(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const gate = await requireCrmUser(context)
+  if (gate instanceof Response) return gate
+  const existing = await context.db.first<Record<string, unknown>>('SELECT * FROM crm_clients WHERE id = ? LIMIT 1', [id])
+  if (!existing) return json({ error: 'not_found' }, 404, headers)
+  if (!crmMayTouch(gate.actor, existing)) return json({ error: 'forbidden' }, 403, headers)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const expectedRevision = Number(body.revision)
+  if (!Number.isFinite(expectedRevision)) return json({ error: 'revision_required' }, 400, headers)
+
+  // An agent may not move a client to a city they do not cover.
+  if (!gate.actor.isAdmin && typeof body.city === 'string') {
+    const nextCity = String(body.city).trim()
+    if (nextCity && !gate.actor.cities.includes(nextCity)) {
+      return json({ error: 'city_not_allowed' }, 403, headers)
+    }
+  }
+
+  const patch = clientPatchStatement(body, id, expectedRevision, nowIso())
+  if (!patch.ok) return json({ error: patch.error ?? 'invalid_field', field: patch.field }, 400, headers)
+  try {
+    const changes = await context.db.run(patch.sql!, patch.params!)
+    if (changes === 0) {
+      const fresh = await context.db.first<Record<string, unknown>>('SELECT id FROM crm_clients WHERE id = ? LIMIT 1', [id])
+      if (!fresh) return json({ error: 'not_found' }, 404, headers)
+      return json({ error: 'revision_conflict' }, 409, headers)
+    }
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+
+  const now = nowIso()
+  // Reassignment is admin-only and outside the generic patch whitelist, so it is
+  // a separate explicit write (with an audit activity).
+  if (gate.actor.isAdmin && typeof body.agent_id === 'string') {
+    const targetAgent = body.agent_id.trim()
+    if (targetAgent) {
+      const agent = await context.db.first<{ id: string; display_name: string }>('SELECT id, display_name FROM crm_agents WHERE id = ? AND is_active = 1 LIMIT 1', [targetAgent])
+      if (agent) {
+        await context.db.run(`UPDATE crm_clients SET agent_id = ?, routing_status = 'city_assigned', updated_at = ? WHERE id = ?`, [String(agent.id), now, id])
+        const activity = activityInsert({
+          id: crypto.randomUUID(), entityId: id, activityType: 'crm_assigned',
+          subject: `Assigned to ${agent.display_name}`, createdBy: String(gate.user.id), now,
+        })
+        if (activity.ok) await context.db.run(activity.sql!, activity.params!)
+      }
+    } else {
+      await context.db.run(`UPDATE crm_clients SET agent_id = NULL, routing_status = 'needs_assignment', updated_at = ? WHERE id = ?`, [now, id])
+    }
+  }
+
+  // A city change on an unassigned client re-routes it through the first-call agent.
+  if (typeof body.city === 'string' && existing.routing_status === 'needs_assignment') {
+    const firstCall = firstCallAgentQuery(String(body.city).trim())
+    const route = routeForCity(await context.db.first<{ id: string }>(firstCall.sql, firstCall.params))
+    if (route.agentId) {
+      await context.db.run(
+        `UPDATE crm_clients SET agent_id = ?, routing_status = 'city_assigned', updated_at = ? WHERE id = ? AND routing_status = 'needs_assignment'`,
+        [route.agentId, now, id],
+      )
+    }
+  }
+
+  return json({ client: clientRowToApi(await fetchCrmClient(context, id)) }, 200, headers)
+}
+
+async function handleCrmWorkflow(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const gate = await requireCrmUser(context)
+  if (gate instanceof Response) return gate
+  const existing = await context.db.first<Record<string, unknown>>('SELECT * FROM crm_clients WHERE id = ? LIMIT 1', [id])
+  if (!existing) return json({ error: 'not_found' }, 404, headers)
+  if (!crmMayTouch(gate.actor, existing)) return json({ error: 'forbidden' }, 403, headers)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const expectedRevision = Number(body.revision)
+  if (!Number.isFinite(expectedRevision)) return json({ error: 'revision_required' }, 400, headers)
+  const sanitized = sanitizeWorkflow(body.workflow)
+  try {
+    const changes = await context.db.run(
+      'UPDATE crm_clients SET workflow_json = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?',
+      [JSON.stringify(sanitized), nowIso(), id, expectedRevision],
+    )
+    if (changes === 0) {
+      const fresh = await context.db.first<Record<string, unknown>>('SELECT id FROM crm_clients WHERE id = ? LIMIT 1', [id])
+      if (!fresh) return json({ error: 'not_found' }, 404, headers)
+      return json({ error: 'revision_conflict' }, 409, headers)
+    }
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+  return json({ client: clientRowToApi(await fetchCrmClient(context, id)) }, 200, headers)
+}
+
+async function handleCrmStage(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const gate = await requireCrmUser(context)
+  if (gate instanceof Response) return gate
+  const existing = await context.db.first<Record<string, unknown>>('SELECT * FROM crm_clients WHERE id = ? LIMIT 1', [id])
+  if (!existing) return json({ error: 'not_found' }, 404, headers)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const targetStage = typeof body.stage === 'string' ? body.stage.trim() : ''
+  if (!targetStage) return json({ error: 'stage_required' }, 400, headers)
+  if (existing.status === 'closed') return json({ error: 'client_closed' }, 422, headers)
+
+  const plan = planStageChange({ client: existing as unknown as ClientRow, targetStage, actor: gate.actor })
+  if (!plan.ok) {
+    if (plan.error === 'forbidden') return json({ error: 'forbidden' }, 403, headers)
+    if (plan.error === 'unknown_stage') return json({ error: 'unknown_stage' }, 400, headers)
+    if (plan.error === 'stage_not_complete') return json({ error: 'stage_not_complete', missing: plan.missing }, 422, headers)
+    return json({ error: plan.error }, 400, headers)
+  }
+  if (plan.noop) return json({ client: clientRowToApi(existing) }, 200, headers)
+
+  const now = nowIso()
+  const from = String(existing.stage)
+  const to = plan.stage
+  // Forward moves stamp the current stage's completion time; a claim sets the agent.
+  let workflowText = String(existing.workflow_json)
+  if (plan.direction === 'forward') {
+    workflowText = JSON.stringify(markStageCompleted(existing.workflow_json, from, now))
+  }
+  const sets = ['stage = ?', 'workflow_json = ?', 'updated_at = ?']
+  const params: unknown[] = [to, workflowText, now]
+  if (plan.claim && gate.actor.agentId) {
+    sets.push('agent_id = ?', "routing_status = 'city_assigned'")
+    params.push(gate.actor.agentId)
+  }
+  params.push(id)
+  try {
+    await context.db.run(`UPDATE crm_clients SET ${sets.join(', ')} WHERE id = ?`, params)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+  const activity = activityInsert({
+    id: crypto.randomUUID(), entityId: id, activityType: 'crm_stage_changed',
+    subject: `Stage ${from} → ${to}`, createdBy: String(gate.user.id), now,
+  })
+  if (activity.ok) await context.db.run(activity.sql!, activity.params!)
+  return json({ client: clientRowToApi(await fetchCrmClient(context, id)) }, 200, headers)
+}
+
+async function handleCrmNotes(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const gate = await requireCrmUser(context)
+  if (gate instanceof Response) return gate
+  const existing = await context.db.first<Record<string, unknown>>('SELECT * FROM crm_clients WHERE id = ? LIMIT 1', [id])
+  if (!existing) return json({ error: 'not_found' }, 404, headers)
+  if (!crmMayTouch(gate.actor, existing)) return json({ error: 'forbidden' }, 403, headers)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const type = typeof body.type === 'string' && body.type ? body.type : 'note'
+  if (!NOTE_TYPES.includes(type)) return json({ error: 'invalid_type' }, 400, headers)
+  const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 200) : ''
+  const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, CRM_LIMITS.freeText) : ''
+  if (!subject && !notes) return json({ error: 'missing_content' }, 400, headers)
+  const now = nowIso()
+  const followUpRequired = Boolean(body.follow_up_required)
+  const followUpDate = typeof body.follow_up_date === 'string' ? body.follow_up_date.trim() : null
+  const activity = activityInsert({
+    id: crypto.randomUUID(), entityId: id, activityType: type,
+    subject: subject || null, notes: notes || null,
+    direction: typeof body.direction === 'string' ? body.direction : null,
+    durationMinutes: typeof body.duration_minutes === 'number' || typeof body.duration_minutes === 'string' ? body.duration_minutes : null,
+    createdBy: String(gate.user.id), followUpRequired, followUpDate, now,
+  })
+  if (!activity.ok) return json({ error: activity.error ?? 'invalid' }, 400, headers)
+  try {
+    await context.db.run(activity.sql!, activity.params!)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+  // A follow-up date on the note also drives the client's next_action_due.
+  if (followUpRequired && followUpDate && /^\d{4}-\d{2}-\d{2}$/.test(followUpDate)) {
+    await context.db.run('UPDATE crm_clients SET next_action_due = ?, updated_at = ? WHERE id = ?', [followUpDate, now, id])
+  }
+  return json({ ok: true }, 201, headers)
+}
+
+async function handleCrmStatus(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const gate = await requireCrmUser(context)
+  if (gate instanceof Response) return gate
+  const existing = await context.db.first<Record<string, unknown>>('SELECT * FROM crm_clients WHERE id = ? LIMIT 1', [id])
+  if (!existing) return json({ error: 'not_found' }, 404, headers)
+  if (!crmMayTouch(gate.actor, existing)) return json({ error: 'forbidden' }, 403, headers)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const targetStatus = typeof body.status === 'string' ? body.status.trim() : ''
+  const closedReason = typeof body.closed_reason === 'string' ? body.closed_reason : null
+  const now = nowIso()
+
+  // Owners dedupe lookup before planning, so a 'won' move can link or create.
+  let existingOwner: { id: string } | null = null
+  const email = typeof existing.email === 'string' ? existing.email.trim() : ''
+  if (email) {
+    const lookup = ownerByEmailQuery(email)
+    existingOwner = await context.db.first<{ id: string }>(lookup.sql, lookup.params)
+  }
+  const plan = planStatusChange({ client: existing as unknown as ClientRow, targetStatus, closedReason, existingOwner, nowIso: now })
+  if (!plan.ok) {
+    if (plan.error === 'closed_reason_required') return json({ error: 'closed_reason_required' }, 422, headers)
+    if (plan.error === 'unknown_status') return json({ error: 'unknown_status' }, 400, headers)
+    return json({ error: plan.error }, 400, headers)
+  }
+
+  const from = String(existing.status)
+  let ownerId = existing.owner_id ? String(existing.owner_id) : null
+  const activities: ActivityResult[] = []
+
+  if (plan.status === 'won') {
+    const link = plan.ownersLink
+    if (link?.action === 'create' && link.owner) {
+      const ownerRow = { ...link.owner, id: crypto.randomUUID() }
+      const insert = ownersInsertStatement(ownerRow)
+      try {
+        await context.db.run(insert.sql, insert.params)
+      } catch (error) {
+        return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+      }
+      // Re-select: ON CONFLICT DO NOTHING may have raced an existing row. The
+      // planned owner's email is the client's own (planOwnersLink trims it), so
+      // the lookup above's `email` is the same key.
+      const lookup = ownerByEmailQuery(email)
+      const found = await context.db.first<{ id: string }>(lookup.sql, lookup.params)
+      if (!found) return json({ error: 'owners_link_failed' }, 500, headers)
+      ownerId = String(found.id)
+    } else if (link?.action === 'link' && link.owner_id) {
+      ownerId = String(link.owner_id)
+    } else if (link?.action === 'skip') {
+      activities.push(activityInsert({
+        id: crypto.randomUUID(), entityId: id, activityType: 'note',
+        subject: 'Signed without an email — no owners row created', createdBy: String(gate.user.id), now,
+      }))
+    }
+  }
+
+  const sets = ['status = ?', 'updated_at = ?', 'revision = revision + 1']
+  const params: unknown[] = [plan.status, now]
+  if (plan.status === 'won') {
+    sets.push('owner_id = ?', 'signed_at = COALESCE(signed_at, ?)', 'closed_reason = NULL')
+    params.push(ownerId, now)
+  } else if (plan.status === 'closed') {
+    sets.push('closed_reason = ?')
+    params.push(plan.closedReason)
+  } else {
+    sets.push('closed_reason = NULL')
+  }
+  params.push(id)
+  try {
+    await context.db.run(`UPDATE crm_clients SET ${sets.join(', ')} WHERE id = ?`, params)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+
+  activities.push(activityInsert({
+    id: crypto.randomUUID(), entityId: id, activityType: 'crm_status_changed',
+    subject: `Status ${from} → ${plan.status}`, createdBy: String(gate.user.id), now,
+  }))
+  if (plan.status === 'won') {
+    activities.push(activityInsert({
+      id: crypto.randomUUID(), entityId: id, activityType: 'crm_signed',
+      subject: ownerId ? 'Signed — owners row linked' : 'Signed', createdBy: String(gate.user.id), now,
+    }))
+  }
+  for (const activity of activities) {
+    if (activity.ok) await context.db.run(activity.sql!, activity.params!)
+  }
+
+  return json({ client: clientRowToApi(await fetchCrmClient(context, id)) }, 200, headers)
+}
+
+async function handleAdminCrmAgents(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const query = agentListQuery()
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(query.sql, query.params)
+    const agents = rows.map((row) => {
+      let cities: unknown = []
+      try {
+        cities = row.cities ? JSON.parse(String(row.cities)) : []
+      } catch {
+        cities = []
+      }
+      return { ...row, cities }
+    })
+    return json({ agents }, 200, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+}
+
+async function handleAdminCreateCrmAgent(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const validated = validateAgentBody(body)
+  if (!validated.ok) return json({ error: validated.error ?? 'invalid' }, 400, headers)
+  const values = validated.values!
+  const existingUser = await context.db.first<{ id: string }>('SELECT id FROM users WHERE lower(email) = ? LIMIT 1', [values.email])
+  if (existingUser) return json({ error: 'email_taken' }, 409, headers)
+  // At most one first-call agent per city (the partial unique index enforces it too).
+  for (const entry of values.cities) {
+    if (!entry.is_first_call) continue
+    const clash = await context.db.first<{ city: string }>('SELECT city FROM crm_agent_cities WHERE city = ? AND is_first_call = 1 LIMIT 1', [entry.city])
+    if (clash) return json({ error: 'first_call_taken', city: entry.city }, 409, headers)
+  }
+
+  const userId = crypto.randomUUID()
+  const agentId = crypto.randomUUID()
+  const now = nowIso()
+  try {
+    await context.db.run(
+      `INSERT INTO users (id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, is_super_admin, created_at, updated_at, is_sso_user, is_anonymous, email_change_confirm_status)
+       VALUES (?, 'authenticated', 'authenticated', ?, ?, '{"provider":"email","providers":["email"]}', '{}', 0, ?, ?, 0, 0, 0)`,
+      [userId, values.email, now, now, now],
+    )
+    // No admin_user_roles row: an agent is a plain user, not an admin.
+    if (values.password) await upsertCredential(context.db, userId, values.password)
+    await context.db.run(
+      'INSERT INTO crm_agents (id, user_id, display_name, email, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [agentId, userId, values.display_name, values.email, values.is_active ? 1 : 0, now, now],
+    )
+    for (const entry of values.cities) {
+      await context.db.run('INSERT INTO crm_agent_cities (agent_id, city, is_first_call) VALUES (?, ?, ?)', [agentId, entry.city, entry.is_first_call ? 1 : 0])
+    }
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+  return json({
+    agent: { id: agentId, user_id: userId, email: values.email, display_name: values.display_name, cities: values.cities, is_active: values.is_active },
+  }, 201, headers)
+}
+
+async function handleAdminUpdateCrmAgent(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const agent = await context.db.first<{ id: string; user_id: string }>('SELECT id, user_id FROM crm_agents WHERE id = ? LIMIT 1', [id])
+  if (!agent) return json({ error: 'not_found' }, 404, headers)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const now = nowIso()
+  if (typeof body.display_name === 'string' && body.display_name.trim()) {
+    await context.db.run('UPDATE crm_agents SET display_name = ?, updated_at = ? WHERE id = ?', [body.display_name.trim().slice(0, CRM_LIMITS.displayName), now, id])
+  }
+  if (body.is_active !== undefined) {
+    const active = Boolean(body.is_active)
+    await context.db.run('UPDATE crm_agents SET is_active = ?, updated_at = ? WHERE id = ?', [active ? 1 : 0, now, id])
+    if (!active) await revokeUserSessions(context.db, String(agent.user_id))
+  }
+  if (Array.isArray(body.cities)) {
+    // validateAgentBody with placeholder identity fields reuses the city rules; only
+    // city errors can survive, since the placeholders are always valid.
+    const parsed = validateAgentBody({ email: 'placeholder@restnest.ca', display_name: 'placeholder', cities: body.cities })
+    if (!parsed.ok) return json({ error: parsed.error ?? 'invalid_cities' }, 400, headers)
+    for (const entry of parsed.values!.cities) {
+      if (!entry.is_first_call) continue
+      const clash = await context.db.first<{ city: string }>('SELECT city FROM crm_agent_cities WHERE city = ? AND is_first_call = 1 AND agent_id <> ? LIMIT 1', [entry.city, id])
+      if (clash) return json({ error: 'first_call_taken', city: entry.city }, 409, headers)
+    }
+    await context.db.batch([
+      { sql: 'DELETE FROM crm_agent_cities WHERE agent_id = ?', params: [id] },
+      ...parsed.values!.cities.map((entry) => ({
+        sql: 'INSERT INTO crm_agent_cities (agent_id, city, is_first_call) VALUES (?, ?, ?)',
+        params: [id, entry.city, entry.is_first_call ? 1 : 0],
+      })),
+    ])
+  }
+  const row = await context.db.first<Record<string, unknown>>('SELECT * FROM crm_agents WHERE id = ? LIMIT 1', [id])
+  return json({ agent: row }, 200, headers)
+}
+
+async function handleAdminDeleteCrmAgent(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const agent = await context.db.first<{ id: string; user_id: string }>('SELECT id, user_id FROM crm_agents WHERE id = ? LIMIT 1', [id])
+  if (!agent) return json({ error: 'not_found' }, 404, headers)
+  try {
+    // Unassign their clients first so routing reflects reality, then drop the agent
+    // and their user. Cities go explicitly too (FK enforcement differs D1 vs prod).
+    await context.db.run(`UPDATE crm_clients SET agent_id = NULL, routing_status = 'needs_assignment', updated_at = ? WHERE agent_id = ?`, [nowIso(), id])
+    await context.db.run('DELETE FROM crm_agent_cities WHERE agent_id = ?', [id])
+    await context.db.run('DELETE FROM crm_agents WHERE id = ?', [id])
+    if (agent.user_id) {
+      await revokeUserSessions(context.db, String(agent.user_id))
+      await context.db.run('DELETE FROM user_credentials WHERE user_id = ?', [String(agent.user_id)])
+      await context.db.run('DELETE FROM users WHERE id = ?', [String(agent.user_id)])
+    }
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+  return json({ ok: true }, 200, headers)
+}
+
+async function handleAdminCrmRouting(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  try {
+    const firstCalls = await context.db.all<{ city: string; agent_id: string | null; display_name: string | null; email: string | null }>(
+      `SELECT ac.city, ac.agent_id, a.display_name, a.email
+       FROM crm_agent_cities ac LEFT JOIN crm_agents a ON a.id = ac.agent_id
+       WHERE ac.is_first_call = 1`,
+    )
+    const byCity: Record<string, Record<string, unknown>> = {}
+    for (const city of CITY_OPTIONS) {
+      byCity[city] = { first_call_agent_id: null, first_call_agent_name: null, first_call_agent_email: null, needs_assignment: 0 }
+    }
+    for (const row of firstCalls) {
+      if (byCity[row.city]) {
+        byCity[row.city] = {
+          first_call_agent_id: row.agent_id,
+          first_call_agent_name: row.display_name,
+          first_call_agent_email: row.email,
+          needs_assignment: 0,
+        }
+      }
+    }
+    const queue = await context.db.all<{ city: string; count: number }>(
+      `SELECT city, COUNT(*) AS count FROM crm_clients WHERE routing_status = 'needs_assignment' GROUP BY city`,
+    )
+    for (const row of queue) {
+      if (byCity[row.city]) byCity[row.city].needs_assignment = Number(row.count)
+    }
+    const unassigned = await context.db.all<Record<string, unknown>>(
+      `SELECT c.id, c.first_name, c.last_name, c.city, c.created_at FROM crm_clients c
+       WHERE c.routing_status = 'needs_assignment' ORDER BY c.created_at ASC LIMIT 100`,
+    )
+    return json({ cities: byCity, needs_assignment: unassigned }, 200, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+}
+
+async function handleAdminSetCrmRouting(context: RouteContext, city: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  if (!CITY_OPTIONS.includes(city)) return json({ error: 'invalid_city' }, 400, headers)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const agentId = typeof body.agent_id === 'string' ? body.agent_id.trim() : ''
+  if (!agentId) {
+    await context.db.batch(setFirstCallStatements(city, null, nowIso()))
+    return json({ ok: true, city, agent_id: null }, 200, headers)
+  }
+  const agent = await context.db.first<{ id: string }>('SELECT id FROM crm_agents WHERE id = ? AND is_active = 1 LIMIT 1', [agentId])
+  if (!agent) return json({ error: 'agent_not_found' }, 404, headers)
+  const covers = await context.db.first<{ agent_id: string }>('SELECT agent_id FROM crm_agent_cities WHERE agent_id = ? AND city = ? LIMIT 1', [agentId, city])
+  if (!covers) return json({ error: 'agent_city_mismatch' }, 400, headers)
+  await context.db.batch(setFirstCallStatements(city, agentId, nowIso()))
+  return json({ ok: true, city, agent_id: agentId }, 200, headers)
+}
+
+async function handleCreateOwnerEnquiry(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const allowed = await checkRateLimit(context.db, `owner-enquiry:ip:${await sha256Hex(requestIp(context.request))}`, 10, 10 * 60)
+  if (!allowed) return json({ error: 'rate_limited' }, 429, headers)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  // Honeypot: a filled company_website is a bot. Answer as if it worked; store nothing.
+  if (isHoneypotFilled(body.company_website)) {
+    return json({ ok: true, clientId: null }, 200, headers)
+  }
+  const validated = validateOwnerEnquiry(body)
+  if (!validated.ok) return json({ error: validated.error ?? 'invalid', field: validated.field }, 400, headers)
+  const values = validated.values!
+  const id = crypto.randomUUID()
+  const now = nowIso()
+  // Route through the city's first-call agent; the agent identity is never returned.
+  const firstCall = firstCallAgentQuery(String(values.city))
+  const route = routeForCity(await context.db.first<{ id: string }>(firstCall.sql, firstCall.params))
+  const insert = clientInsertStatement({ id, values, now, routingStatus: route.routingStatus, agentId: route.agentId, createdBy: null, source: 'website', stage: 'new', status: 'active' })
+  if (!insert.ok) return json({ error: insert.error ?? 'invalid' }, 400, headers)
+  try {
+    await context.db.run(insert.sql!, insert.params!)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+  const activity = activityInsert({
+    id: crypto.randomUUID(), entityId: id, activityType: 'crm_enquiry_received',
+    subject: `Owner enquiry — ${values.city}`,
+    description: `Goal: ${values.main_goal} · Timing: ${values.timing}`,
+    createdBy: null, now,
+  })
+  if (activity.ok) await context.db.run(activity.sql!, activity.params!)
+  return json({ ok: true, clientId: id }, 200, headers)
+}
+
+// ============================================
 // Public site content (D1)
 // ============================================
 
@@ -4125,6 +4886,47 @@ export default {
       if (url.pathname.startsWith('/admin/users/') && request.method === 'DELETE') {
         return await handleAdminDeleteUser(context, decodeURIComponent(url.pathname.replace('/admin/users/', '')))
       }
+
+      // Owner CRM. Suffix routes (/workflow, /stage, /notes, /status, /activities)
+      // are matched before the bare /crm/clients/ prefix so an id is never mistaken
+      // for a suffix; the /admin/crm/* literals precede any prefix match.
+      if (url.pathname === '/crm/steps' && request.method === 'GET') return await handleCrmSteps(context)
+      if (url.pathname === '/crm/clients' && request.method === 'GET') return await handleCrmClients(context)
+      if (url.pathname === '/crm/clients' && request.method === 'POST') return await handleCreateCrmClient(context)
+      if (url.pathname.startsWith('/crm/clients/') && url.pathname.endsWith('/workflow') && request.method === 'PUT') {
+        return await handleCrmWorkflow(context, decodeURIComponent(url.pathname.replace('/crm/clients/', '').replace(/\/workflow$/, '')))
+      }
+      if (url.pathname.startsWith('/crm/clients/') && url.pathname.endsWith('/stage') && request.method === 'POST') {
+        return await handleCrmStage(context, decodeURIComponent(url.pathname.replace('/crm/clients/', '').replace(/\/stage$/, '')))
+      }
+      if (url.pathname.startsWith('/crm/clients/') && url.pathname.endsWith('/notes') && request.method === 'POST') {
+        return await handleCrmNotes(context, decodeURIComponent(url.pathname.replace('/crm/clients/', '').replace(/\/notes$/, '')))
+      }
+      if (url.pathname.startsWith('/crm/clients/') && url.pathname.endsWith('/status') && request.method === 'POST') {
+        return await handleCrmStatus(context, decodeURIComponent(url.pathname.replace('/crm/clients/', '').replace(/\/status$/, '')))
+      }
+      if (url.pathname.startsWith('/crm/clients/') && url.pathname.endsWith('/activities') && request.method === 'GET') {
+        return await handleCrmClientActivities(context, decodeURIComponent(url.pathname.replace('/crm/clients/', '').replace(/\/activities$/, '')))
+      }
+      if (url.pathname.startsWith('/crm/clients/') && request.method === 'GET') {
+        return await handleCrmClient(context, decodeURIComponent(url.pathname.replace('/crm/clients/', '')))
+      }
+      if (url.pathname.startsWith('/crm/clients/') && request.method === 'PATCH') {
+        return await handleUpdateCrmClient(context, decodeURIComponent(url.pathname.replace('/crm/clients/', '')))
+      }
+      if (url.pathname === '/admin/crm/agents' && request.method === 'GET') return await handleAdminCrmAgents(context)
+      if (url.pathname === '/admin/crm/agents' && request.method === 'POST') return await handleAdminCreateCrmAgent(context)
+      if (url.pathname.startsWith('/admin/crm/agents/') && request.method === 'PATCH') {
+        return await handleAdminUpdateCrmAgent(context, decodeURIComponent(url.pathname.replace('/admin/crm/agents/', '')))
+      }
+      if (url.pathname.startsWith('/admin/crm/agents/') && request.method === 'DELETE') {
+        return await handleAdminDeleteCrmAgent(context, decodeURIComponent(url.pathname.replace('/admin/crm/agents/', '')))
+      }
+      if (url.pathname === '/admin/crm/routing' && request.method === 'GET') return await handleAdminCrmRouting(context)
+      if (url.pathname.startsWith('/admin/crm/routing/') && request.method === 'PUT') {
+        return await handleAdminSetCrmRouting(context, decodeURIComponent(url.pathname.replace('/admin/crm/routing/', '')))
+      }
+
       if (url.pathname.startsWith('/admin/rows/')) {
         const rest = decodeURIComponent(url.pathname.replace('/admin/rows/', ''))
         const [table, id] = rest.split('/')
@@ -4165,6 +4967,7 @@ export default {
       if (url.pathname.startsWith('/api/tenant-content/') && request.method === 'GET') return await getTenantContent(context)
       if (url.pathname === '/api/seo-settings' && request.method === 'GET') return await listSeoSettings(context)
       if (url.pathname === '/api/inquiries' && request.method === 'POST') return await handleCreateInquiry(context)
+      if (url.pathname === '/api/owner-enquiries' && request.method === 'POST') return await handleCreateOwnerEnquiry(context)
       if (url.pathname === '/api/subscribers' && request.method === 'POST') return await handleSubscribe(context)
       if (url.pathname === '/api/analytics/events' && request.method === 'POST') return await handleAnalyticsEvent(context)
       if (url.pathname === '/api/analytics/consent' && request.method === 'POST') return await handleAnalyticsConsent(context)
