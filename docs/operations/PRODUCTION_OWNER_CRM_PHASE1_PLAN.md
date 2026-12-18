@@ -1,0 +1,99 @@
+# Production Owner CRM Phase 1 — plan (D-024, Path A)
+
+**Status:** authorized by the owner on 2026-12-18 — **Path A** (the CRM runs on the production Worker + the production D1, as it does on staging) at **full Phase 1 scope** (public `/owners` form, admin screens, agents). **Nothing has been executed against production.** Phases P0 and P1 are authorized as read-only / additive by this document; each later write has its own GO line.
+
+This plan is the production half of D-024. It **narrows D-020** (the production D1 is no longer content-automation-only: it also holds `crm_clients`, `crm_agents`, `crm_agent_cities`) and it **supersedes the "staging only" half of D-023**. D-018 is untouched: production site data — properties, owners, bookings, blog — still reads Supabase, and no row of it moves.
+
+---
+
+## 1. Why this is a program and not a deploy
+
+The staging build cannot be shipped by pushing our `main`, because production is a different lineage. Since the phase-6 flip (2026-12-16 02:04 CET) production is served from `/root/restnest-prod` on this VPS — a checkout of `RestNestHQ/restnest` at `1f09ce7` plus port patches, with the admin SPA built to `/var/www/restnest-prod-admin` and the Next site on `127.0.0.1:3002`. It has no `worker/` directory of its own, and its `src/lib/restnest-admin.ts` is the deliberately trimmed phase-7 variant: pinned to `content.restnest.ca`, no `/admin/rows` CRUD, because the prod blog and stats stay on Supabase.
+
+So Owner CRM reaches production as four separate acts, in order: a schema, a Worker, two patched frontends, and a gate.
+
+## 2. Starting state
+
+Repo-verified today, before any production read:
+
+| Fact | Evidence |
+|---|---|
+| Production D1 `restnest-prod-content` was migrated with `0001`–`0010` | `scripts/deploy-worker-prod.sh` step 2 |
+| `0001` already creates `users`, `activities`, `admin_user_roles`, `owners`, `rate_limits` — so the CRM's dependencies exist and only the three `crm_*` tables are missing | `worker/migrations/0001_initial.sql`, `0002_auth_and_sessions.sql` |
+| The production Worker answers `ALLOWED_ORIGINS = "https://admin.restnest.ca"` only; the public site origin is not on the list | `worker/wrangler.prod.toml` |
+| The bridge admits only `app_metadata.restnest_panel = "super_admin"` — extended to `crm_agent` by this program (code landed, unstaged until P2) | `worker/src/supabase-bridge.mjs`, `handleBridge` |
+| The Next enquiry route only proxies to a Worker and defaults to the **staging** host when `RESTNEST_API_ORIGIN` is unset | `restnest-nextjs/src/app/api/owner-enquiries/route.ts`, `src/lib/restnest-api.ts:12` |
+| The Supabase CRM migration is **not applied and will not be applied by this program** — its RLS is `FOR ALL TO authenticated USING (true)` on the project the guest portal authenticates against | `supabase/migrations/20261219000000_create_owner_crm_tables.sql` |
+
+Awaiting P0 measurement, not assumed: the live table inventory, `d1_migrations` contents, whether `0011` is applied, the admin bundle's actual chunk set, the filled/empty key counts of `/root/restnest-prod/restnest-nextjs/.env.production`, and the value of `RESTNEST_API_ORIGIN`.
+
+## 3. Target topology
+
+| Surface | Today | After this program |
+|---|---|---|
+| `restnest.ca/owners` | 404 | the public enquiry form, posting server-side to `content.restnest.ca` |
+| `content.restnest.ca/api/owner-enquiries` | not deployed | live; rate-limited, honeypot-guarded, city-routed; the caller is the Next server, so no browser origin is involved |
+| `content.restnest.ca/crm/*`, `/admin/crm/*` | not deployed | live, session-gated, agent-scoped |
+| `restnest-prod-content` | content tables only | + `crm_clients`, `crm_agents`, `crm_agent_cities` |
+| `admin.restnest.ca` | Content Studio, analytics, `/management`-adjacent screens | + Today / Clients / Client-detail |
+| Supabase | production data, unchanged | unchanged — no CRM table, no new policy |
+
+## 4. Gates
+
+### P0 — read-only preflight (no GO needed, nothing is written)
+`bash scripts/crm-prod-preflight.sh`. It exports no secret, prints env by key name only (the single exception is the `RESTNEST_API_ORIGIN` hostname, which is the point of that check), and makes one refused POST so the enquiry route's presence is measured rather than assumed. Its only residue is one limiter window on the box's IP for 10 minutes.
+
+**Exit:** the note list is the work order for P1–P4. **Rollback:** none needed.
+
+### P1 — the schema
+`PROD_CRM_GO=1 bash scripts/crm-db-migrate-prod.sh`. Order inside the script is fixed: **dump first** (`wrangler d1 export` to `/root/scratch/restnest-prod-content-before-crm-<stamp>.json`, refusing to continue if the dump is refused or empty), then apply `0012_owner_crm.sql` by file name (idempotent), then read back: three tables, ≥7 `idx_crm_%`, the partial unique first-call index, and three CHECK probes whose rows are deleted and re-counted before the script ends.
+
+**Exit:** `[ok]` ×9, rc=0, and a printed dump path + sha. **Rollback:** `DROP TABLE crm_clients; DROP TABLE crm_agent_cities; DROP TABLE crm_agents;` (children first) — or restore the dump.
+
+### P2 — the Worker
+`bash scripts/deploy-worker-prod.sh`, which now carries the `crm_agent` claim. It runs its own 19 probes; this program adds the CRM ones as a separate script rather than editing that gate. The bridge anon-key secret, the runner token and the D1 binding are already in place.
+
+**Exit:** deploy rc=0, existing probes green, and `GET /crm/steps` answering 401 rather than 404 against `content.restnest.ca`. **Rollback:** `wrangler rollback` on the recorded version id (the deploy prints it), which restores the pre-CRM bundle without touching the schema.
+
+### P3 — the frontends
+Two port patches applied inside `/root/restnest-prod` (never pushed to `RestNestHQ/restnest` — D-016 holds):
+- **admin SPA:** `src/lib/crm/*`, `src/hooks/useCrm*`, `src/components/crm/*`, the `App.tsx` routes and the sidebar entries, against the prod variant of `restnest-admin.ts` (already pinned to `content.restnest.ca`, already `credentials:'include'`), built in production mode and published to `/var/www/restnest-prod-admin` with stale chunks pruned.
+- **Next site:** `src/app/owners/`, `src/app/api/owner-enquiries/`, `src/lib/owner-enquiry-options.ts`, and `RESTNEST_API_ORIGIN=https://content.restnest.ca` in `.env.production`. **P0 must confirm this key is not pointing at staging before P3 builds**, and the built bundle is grepped for the staging hostname as a negative control.
+
+Both rebuilds run the existing parity check (`scripts/compare-prod-parity.sh`) so nothing unrelated moves.
+
+**Exit:** both builds rc=0, the served admin bundle contains a chunk referencing `crm/clients`, `restnest.ca/owners` answers 200, and `/management` + `/api/inquiries` are byte-comparable to before. **Rollback:** the previous `dist` and the previous `.next` standalone are kept beside the new ones and restored by symlink swap; the Next env change is reverted by restoring the env file it edited.
+
+### P4 — the production gate
+`scripts/qa-crm-prod-check.sh` (P4 is the one gate that is not written yet — it is task #15 and it must be reviewed before it runs). Unlike staging it may not: overwrite any real user's credential, burn the seeded-agent path, or leave a row behind. Every probe identity is `qa-crm-*@restnest.local`, teardown is proven by re-read, and section F (won → owners) runs against D1 only.
+
+**Exit:** 0 FAIL, 0 skip, rc=0, and a row-count read-back proving the QA footprint is zero.
+
+### P5 — the owner-facing verification (the owner's own 20 minutes)
+1. In the Supabase dashboard, set `app_metadata = {"restnest_panel":"super_admin"}` on the admin logins and `{"restnest_panel":"crm_agent"}` on each agent.
+2. Sign in at `admin.restnest.ca` and walk Today / Clients / Client-detail at 1440, 768 and 390 — **this is also the first time anyone has seen those screens rendered, on staging or in production** (see `KNOWN_ISSUES.md`).
+3. Submit one real enquiry from `restnest.ca/owners` and confirm it appears in the routing queue with the right city and no agent identity in the response.
+
+## 5. Identity model
+
+| `app_metadata.restnest_panel` | What the bridge writes | What the SPA sees |
+|---|---|---|
+| `super_admin` | `users` (role `admin`) + `admin_user_roles` | full admin, as today |
+| `crm_agent` | `users` (role `authenticated`), a `crm_agents` row if none exists, **and deletes any `admin_user_roles` row** | an agent: only their own cities, no Content Studio |
+| anything else / absent | nothing | `403 panel_denied` |
+
+Deliberate limits, recorded rather than hidden: an agent's cities stay empty until an admin assigns them in the routing screen, so a newly claimed login sees an unassigned queue rather than the pipeline; `is_active` is never flipped by the bridge, so an admin who deactivates an agent stays decisive; a `super_admin` → `crm_agent` change revokes on the next bridge, while `crm_agent` → `super_admin` grants on the next bridge (an account that never signs in is not refreshed). Production has no Worker-password agents, so there is nothing to seed and no credential to snapshot: the CRM's identities *are* the Supabase accounts.
+
+## 6. What this program knowingly costs
+
+**A second store for the pipeline.** Owner enquiries and their history live in D1 while the properties and owner contracts they reference live in Supabase. The `crm_clients.owner_id` link therefore points at **D1's own `owners` table**, which production migrations create but nothing on the live site writes to or reads from. A win on production creates a D1 `owners` row that the public site never sees. Phase 1 accepts this (it mirrors staging behaviour exactly, keeps the CRM's "linked" state honest inside the CRM, and the Worker holds no Supabase service key — D-020 — so it cannot write the real table). Phase 2 must reconcile it: either publish wins into Supabase through the Next server, or move the pipeline onto Supabase and retire the D1 tables.
+
+**PII now lives in the content D1.** `crm_clients` holds names, emails, phones, addresses and licensing notes. Whatever backup cadence `restnest-prod-content` has becomes the CRM's backup cadence — worth confirming with the owner at P1, since that database was created for blog automation.
+
+**The gate is proven code, not a re-proving.** The 136 staging probes exercise the same `crm.mjs` against the same statements, so P4 is a smoke test of the production wiring (identity, origins, limiter, routing to real agents) rather than a re-derivation of the pipeline rules.
+
+**Dead code.** The `supabase*` branches in `src/lib/crm/api.ts` remain unreachable while `restnestAdminEnabled()` returns `Boolean(API_ORIGIN)` and `API_ORIGIN` always resolves to the page origin. This program does not delete them (they are the Phase 2 Supabase path if the owner ever reverses D-024), but nothing in it depends on them either — recorded in `KNOWN_ISSUES.md`.
+
+## 7. What this plan does not do
+
+It does not apply `20261219000000_create_owner_crm_tables.sql`, change any Supabase policy, move any row between stores, touch `restnest.ca` DNS, alter `/management` or `/api/inquiries`, or open any Phase 2 surface (Sales overview, Team UI, photographer directory, preparer handoff, stages 7–10).

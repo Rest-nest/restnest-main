@@ -75,7 +75,7 @@ import {
   verifyPassword,
 } from './auth'
 import { cookieSitePolicy, csrfViolation, parseAllowedOrigins } from './request-security.mjs'
-import { fetchSupabaseUser, hasPanelClaim } from './supabase-bridge.mjs'
+import { fetchSupabaseUser, panelRoleFor, agentDisplayName } from './supabase-bridge.mjs'
 import { parseJsonColumns, parseJsonRows } from './row-codec.mjs'
 import {
   PUBLIC_PROPERTY_PREDICATE,
@@ -356,14 +356,16 @@ async function isAdmin(db: ReturnType<typeof createD1Adapter>, userId: unknown):
   return Boolean(row)
 }
 
-// The Supabase session bridge (D-023): the admin SPA sends its Supabase access
-// token here; the Worker verifies the session server-side against Supabase Auth
-// (anon key only - no service key, D-020 holds) and checks the owner-set
-// app_metadata claim. On success it mirrors the verified user into the local
-// users table with the admin role and mints the normal session cookie, so every
-// downstream panel route keeps its existing session gate. No claim (or no
-// configured Supabase host) answers 403/503 - fail-closed. The seeded password
-// login stays as the hidden break-glass (D-023).
+// The Supabase session bridge (D-023, extended for Owner CRM by D-024): the admin
+// SPA sends its Supabase access token here; the Worker verifies the session
+// server-side against Supabase Auth (anon key only - no service key, D-020 holds)
+// and checks the owner-set app_metadata claim. On success it mirrors the verified
+// user into the local users table and mints the normal session cookie, so every
+// downstream panel route keeps its existing session gate. The claim decides the
+// authority: `super_admin` writes the admin role row, `crm_agent` writes a plain
+// user plus a crm_agents row and no admin role. No claim (or no configured
+// Supabase host) answers 403/503 - fail-closed. The seeded password login stays
+// as the hidden break-glass (D-023).
 async function handleBridge(context: RouteContext): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   const supabaseUrl = String(context.env.SUPABASE_URL ?? '')
@@ -385,7 +387,8 @@ async function handleBridge(context: RouteContext): Promise<Response> {
   if (!token) return json({ error: 'token_required' }, 400, headers)
 
   const remote = await fetchSupabaseUser(fetch, supabaseUrl, anonKey, token)
-  if (!remote || !hasPanelClaim(remote)) return json({ error: 'panel_denied' }, 403, headers)
+  const panelRole = remote ? panelRoleFor(remote) : null
+  if (!remote || !panelRole) return json({ error: 'panel_denied' }, 403, headers)
 
   const remoteId = typeof remote.id === 'string' && remote.id ? remote.id : ''
   const remoteEmail = typeof remote.email === 'string' ? remote.email.trim().toLowerCase() : ''
@@ -393,18 +396,53 @@ async function handleBridge(context: RouteContext): Promise<Response> {
 
   const metaData = JSON.stringify(remote.app_metadata ?? null)
   const userData = JSON.stringify(remote.user_metadata ?? null)
-  await context.db.run(
-    `INSERT INTO users (id, email, role, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, last_sign_in_at)
-     VALUES (?, ?, 'admin', ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET email = excluded.email, last_sign_in_at = excluded.last_sign_in_at`,
-    [remoteId, remoteEmail, metaData, userData, nowIso(), nowIso(), nowIso()],
-  )
-  await context.db.run(
-    `INSERT INTO admin_user_roles (user_id, email, role, updated_at)
-     VALUES (?, ?, 'super_admin', ?)
-     ON CONFLICT(user_id) DO UPDATE SET email = excluded.email`,
-    [remoteId, remoteEmail, nowIso()],
-  )
+  if (panelRole === 'super_admin') {
+    await context.db.run(
+      `INSERT INTO users (id, email, role, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, last_sign_in_at)
+       VALUES (?, ?, 'admin', ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET email = excluded.email, last_sign_in_at = excluded.last_sign_in_at`,
+      [remoteId, remoteEmail, metaData, userData, nowIso(), nowIso(), nowIso()],
+    )
+    await context.db.run(
+      `INSERT INTO admin_user_roles (user_id, email, role, updated_at)
+       VALUES (?, ?, 'super_admin', ?)
+       ON CONFLICT(user_id) DO UPDATE SET email = excluded.email`,
+      [remoteId, remoteEmail, nowIso()],
+    )
+  } else {
+    // An Owner CRM agent: a plain user with a crm_agents row and no admin role,
+    // which is exactly the shape /auth/me and requireCrmUser scope as an agent.
+    await context.db.run(
+      `INSERT INTO users (id, email, role, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, last_sign_in_at)
+       VALUES (?, ?, 'authenticated', ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET email = excluded.email, last_sign_in_at = excluded.last_sign_in_at`,
+      [remoteId, remoteEmail, metaData, userData, nowIso(), nowIso(), nowIso()],
+    )
+    // The claim is authoritative in both directions. An account the owner moved
+    // from super_admin to crm_agent loses the role row here, so a downgraded
+    // claim cannot keep admin authority through stale data. Revoking the other
+    // direction (admin -> agent rows are never deleted) is deliberate: an agent
+    // row carries pipeline history.
+    await context.db.run('DELETE FROM admin_user_roles WHERE user_id = ?', [remoteId])
+    const existingAgent = await context.db.first<{ id: string; is_active: number }>(
+      'SELECT id, is_active FROM crm_agents WHERE user_id = ? LIMIT 1',
+      [remoteId],
+    )
+    if (!existingAgent) {
+      // Cities stay empty until an admin assigns them, so a newly authorized
+      // login sees an unassigned queue rather than the whole pipeline.
+      await context.db.run(
+        'INSERT INTO crm_agents (id, user_id, display_name, email, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)',
+        [crypto.randomUUID(), remoteId, agentDisplayName(remote, remoteEmail), remoteEmail, nowIso(), nowIso()],
+      )
+    } else {
+      // is_active is left alone: an admin who deactivated an agent stays decisive.
+      await context.db.run(
+        'UPDATE crm_agents SET email = ?, updated_at = ? WHERE id = ?',
+        [remoteEmail, nowIso(), existingAgent.id],
+      )
+    }
+  }
 
   const user = await context.db.first<Record<string, unknown>>(
     'SELECT id, email, role, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, last_sign_in_at FROM users WHERE id = ? LIMIT 1',
