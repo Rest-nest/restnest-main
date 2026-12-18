@@ -7,7 +7,11 @@
 #
 # Usage: bash scripts/crm-db-migrate.sh
 #   The Cloudflare API token is prompted for, never read from a file, never echoed.
-#   Verify without applying: SKIP_APPLY=1 bash scripts/crm-db-migrate.sh
+#   Verify an already-migrated database without applying:
+#     SKIP_APPLY=1 bash scripts/crm-db-migrate.sh
+#   SKIP_APPLY still needs the token and still touches the database twice: the
+#   checks read the live schema, and the CHECK probe inserts a probe row and deletes
+#   it again. No CRM or content row is left behind either way.
 #
 # Why not `wrangler d1 migrations apply`: restnest-staging was populated from a
 # Supabase export and 0001-0007 were never recorded in wrangler's d1_migrations
@@ -33,7 +37,7 @@ done
 # deploy does — the D1 binding is resolved by name here.
 cd "$WORKER_DIR"
 
-if [[ -z "${SKIP_APPLY:-}" && -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
   read -rsp 'Cloudflare API token (D1 execute on restnest-staging, input hidden): ' CLOUDFLARE_API_TOKEN
   echo
 fi
@@ -102,21 +106,31 @@ check 'first-call uniqueness is a partial index' 1 \
   "$(printf '%s' "$FIRST_CALL_SQL" | grep -q 'WHERE' && echo 1 || echo 0)"
 printf '  index: %s\n' "${FIRST_CALL_SQL:0:150}"
 
-# ACR: status values are constrained on the real database — a bogus write must
-# be refused (targets a nonexistent row, so nothing is written either way).
+# ACR: the enum columns are constrained on the real database, not just in the
+# migration text. The first version of this probe was an UPDATE of a nonexistent
+# id, and SQLite does not evaluate CHECK constraints for a statement that writes
+# no rows — it could never have tripped, so it printed FAIL against a correctly
+# migrated database. Each probe below writes a real row and reads the table back,
+# so the verdict comes from the data rather than from wrangler's exit code, and the
+# valid write acts as the control that proves the read can see acceptance at all.
 echo "==> CHECK constraints on the real database"
-if npx wrangler d1 execute "$DATABASE" --remote --command \
-  "UPDATE crm_clients SET status = 'bogus' WHERE id = '__crm_migrate_probe__'" >/dev/null 2>&1; then
-  echo '  [FAIL] the database accepted status = bogus'; FAILED=$((FAILED + 1))
-else
-  echo '  [ok  ] the CHECK constraint refused it'
-fi
-if npx wrangler d1 execute "$DATABASE" --remote --command \
-  "UPDATE crm_clients SET stage = 'bogus' WHERE id = '__crm_migrate_probe__'" >/dev/null 2>&1; then
-  echo '  [FAIL] the database accepted stage = bogus'; FAILED=$((FAILED + 1))
-else
-  echo '  [ok  ] the stage CHECK constraint refused it'
-fi
+probe_write() { # <probe-id> <column> <value> -> prints rows that landed (0 or 1)
+  npx wrangler d1 execute "$DATABASE" --remote --command \
+    "INSERT INTO crm_clients (id, first_name, $2) VALUES ('$1', 'probe', '$3')" >/dev/null 2>&1 || true
+  if [[ "$(d1 "SELECT count(*) AS n FROM crm_clients WHERE id = '$1'" | head -1)" == "1" ]]; then
+    echo 1
+  else
+    echo 0
+  fi
+}
+check 'a valid status write lands (probe control)' 1 \
+  "$(probe_write '__crm_probe_valid__' status 'active')"
+check 'status = bogus refused (0 rows land)' 0 \
+  "$(probe_write '__crm_probe_status__' status 'bogus')"
+check 'stage = bogus refused (0 rows land)' 0 \
+  "$(probe_write '__crm_probe_stage__' stage 'bogus')"
+npx wrangler d1 execute "$DATABASE" --remote --command \
+  "DELETE FROM crm_clients WHERE id LIKE '__crm_probe_%'" >/dev/null 2>&1 || true
 
 echo "==> row counts (seeding is a separate, explicitly run step)"
 for table in "${TABLES[@]}"; do

@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Seed the staging Owner CRM with test data.
 //
-// Usage: CLOUDFLARE_API_TOKEN=… [CRM_SEED_PASSWORD=…] node worker/scripts/seed-crm-staging.mjs
+// Usage (on the staging VPS, from /root/restnest-main):
+//   read -rsp 'Cloudflare API token: ' CLOUDFLARE_API_TOKEN; export CLOUDFLARE_API_TOKEN
+//   read -rsp 'Seed password for the 4 agent logins (empty to skip): ' CRM_SEED_PASSWORD; export CRM_SEED_PASSWORD
+//   node worker/scripts/seed-crm-staging.mjs
 //
 //   CLOUDFLARE_API_TOKEN  required; D1 execute on restnest-staging.
 //   CRM_SEED_PASSWORD     optional; if set, hashes it (PBKDF2-SHA256, the
@@ -9,6 +12,11 @@
 //                         user_credentials for the 4 seed agents. If unset,
 //                         agents are created without passwords — set them
 //                         later with scripts/set-user-password.sh.
+//   DRY_RUN=1             print the SQL and exit before touching the database.
+//
+// Paste the `read` lines rather than typing a token into the command: an env
+// assignment written inline is echoed by the shell and lands in history, and a
+// placeholder like <token> is parsed as a redirection and aborts the block.
 //
 // The database is hard-coded to restnest-staging; a name that looks like
 // production is refused. All rows carry source='seed' so they are trivially
@@ -17,8 +25,10 @@
 
 import { execFileSync } from 'node:child_process'
 import { pbkdf2Sync, randomBytes } from 'node:crypto'
+import { unlinkSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
 
 const DATABASE = 'restnest-staging'
 if (DATABASE.includes('prod') || DATABASE.includes('restnest-ca')) {
@@ -27,6 +37,15 @@ if (DATABASE.includes('prod') || DATABASE.includes('restnest-ca')) {
 }
 
 const WORKER_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
+const DRY_RUN = !!process.env.DRY_RUN
+
+// Without a token wrangler falls back to an interactive browser login, which hangs
+// a script run over ssh. Say so and stop, rather than leaving the operator staring
+// at a silent prompt.
+if (!DRY_RUN && !process.env.CLOUDFLARE_API_TOKEN) {
+  console.error('CLOUDFLARE_API_TOKEN is not set — export it first (see the usage block at the top)')
+  process.exit(1)
+}
 
 // ---- password hashing (matches worker/src/auth-utils.mjs hashPassword) ----
 function hashPassword(password) {
@@ -47,12 +66,41 @@ function now(daysAgo = 0) {
   return d.toISOString()
 }
 
-function runSql(sql) {
-  execFileSync('npx', ['wrangler', 'd1', 'execute', DATABASE, '--remote', '--command', sql], {
-    cwd: WORKER_DIR,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
-  })
+// One remote D1 call per group of statements, not per statement: 78 separate
+// `wrangler d1 execute --command` calls take minutes and each one is a place the
+// run can be interrupted half-way. The statements are written to a 0600 temp file
+// (it may carry a password hash) and applied with --file, the same contract
+// scripts/content-db-migrate.sh and update-seo-canonical-urls.sh use. No generated
+// statement contains a semicolon, so the file splits unambiguously.
+function applyFile(label, statements) {
+  const path = join(tmpdir(), `crm-seed-${label}-${process.pid}.sql`)
+  writeFileSync(path, statements.map((s) => `${s};`).join('\n') + '\n', { mode: 0o600 })
+  try {
+    execFileSync('npx', ['wrangler', 'd1', 'execute', DATABASE, '--remote', '--file', path], {
+      cwd: WORKER_DIR,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env },
+    })
+  } finally {
+    unlinkSync(path)
+  }
+  return statements.length
+}
+
+// Read one scalar back from the database, so "done" is a measured row count rather
+// than the absence of an error.
+function selectScalar(sql) {
+  const out = execFileSync(
+    'npx',
+    ['wrangler', 'd1', 'execute', DATABASE, '--remote', '--json', '--command', sql],
+    { cwd: WORKER_DIR, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env } },
+  ).toString()
+  try {
+    const rows = JSON.parse(out.slice(out.indexOf('[')))[0]?.results ?? []
+    return rows.length ? Object.values(rows[0])[0] : 'no row'
+  } catch {
+    return 'unreadable'
+  }
 }
 
 // ---- agent definitions (4 cities, one first-call agent each) ----
@@ -245,7 +293,7 @@ if (seedPassword) {
   console.log(`  passwords: hashed from CRM_SEED_PASSWORD for ${AGENTS.length} agents`)
 } else {
   console.log('  passwords: CRM_SEED_PASSWORD not set — agents created without credentials')
-  console.log('             set passwords later: bash scripts/set-user-password.sh <email>')
+  console.log('             set passwords later with scripts/set-user-password.sh, passing the agent email')
 }
 
 // 4. CRM agents.
@@ -277,9 +325,13 @@ for (const c of clients) {
 }
 
 // ---- execute ----
-const DRY_RUN = !!process.env.DRY_RUN
+const splitAt = statements.findIndex((s) => !/^\s*DELETE\b/i.test(s))
+const purge = statements.slice(0, splitAt === -1 ? statements.length : splitAt)
+const writes = statements.slice(splitAt === -1 ? statements.length : splitAt)
+
 console.log(`==> ${DRY_RUN ? 'dry-run: ' : 'seeding '}${DATABASE}`)
 console.log(`  ${clients.length} clients, ${AGENTS.length} agents, ${statements.length} SQL statements`)
+console.log(`  ${purge.length} purge statement(s), ${writes.length} write statement(s)`)
 
 if (DRY_RUN) {
   for (const sql of statements) console.log(sql)
@@ -287,19 +339,26 @@ if (DRY_RUN) {
   process.exit(0)
 }
 
-let executed = 0
-for (const sql of statements) {
-  try {
-    runSql(sql)
-    executed++
-  } catch (error) {
-    console.error(`  [FAIL] statement ${executed + 1}: ${error.message?.slice(0, 200)}`)
-    console.error(`  SQL: ${sql.slice(0, 200)}…`)
-    process.exit(1)
-  }
+try {
+  applyFile('purge', purge)
+  console.log(`  purge applied (${purge.length} statements)`)
+  applyFile('writes', writes)
+  console.log(`  seed applied (${writes.length} statements)`)
+} catch (error) {
+  const detail = (error?.stderr ? error.stderr.toString() : error?.message || String(error))
+    .split('\n').filter((l) => l.trim()).join(' | ').slice(0, 400)
+  console.error(`  [FAIL] wrangler refused the batch: ${detail}`)
+  console.error('  the run is re-runnable: it purges seed rows first, so just run it again')
+  process.exit(1)
 }
 
-console.log(`  executed ${executed}/${statements.length} statements`)
+console.log('==> read back from the database')
+for (const table of ['crm_agents', 'crm_agent_cities', 'crm_clients']) {
+  console.log(`  ${table.padEnd(32)} ${selectScalar(`SELECT count(*) AS n FROM ${table}`)} row(s)`)
+}
+console.log(`  activities (seed)${' '.repeat(19)} ${selectScalar("SELECT count(*) AS n FROM activities WHERE entity_type='crm_client' AND entity_id LIKE 'seed-client-%'")} row(s)`)
+console.log(`  credentials (seed)${' '.repeat(17)} ${selectScalar("SELECT count(*) AS n FROM user_credentials WHERE user_id LIKE 'seed-user-%'")} row(s)`)
+
 console.log('done')
 console.log(`  agents: ${AGENTS.map((a) => a.email).join(', ')}`)
 console.log(`  purge: DELETE FROM crm_clients WHERE source='seed'`)
