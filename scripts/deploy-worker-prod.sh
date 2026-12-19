@@ -5,6 +5,7 @@
 # Usage: bash scripts/deploy-worker-prod.sh
 #   The Cloudflare API token is prompted for, never read from a file, never
 #   echoed. It needs Workers + D1 + R2 scopes (the extended phase-6 token).
+#   Owner CRM P2:  CRM_ONLY=1 bash scripts/deploy-worker-prod.sh
 #   Verification only (no deploy): SKIP_DEPLOY=1 bash scripts/deploy-worker-prod.sh
 #
 # Blast-radius flags (added 2026-12-19, because the CRM deploy is not the cutover):
@@ -25,13 +26,15 @@
 # What it does, in order:
 #   1. create-if-missing: D1 restnest-prod-content and R2 restnest-prod-media
 #      (the D1 id is written into worker/wrangler.prod.toml by the script)
-#   2. apply worker/migrations 0001-0010 to the prod D1 (fresh database)
+#   2. apply worker/migrations 0001-0010 to the prod D1 (fresh database) — with no
+#      APPLY_MIGRATIONS this step only *lists* pending files and stops
 #   3. push HUDS_RUNNER_TOKEN as a Worker secret, sourced from the prod runner
 #      env file when it exists (the runner installer generates it there; the
 #      value never passes through this script's output)
-#   4. wrangler deploy with worker/wrangler.prod.toml
-#   5. probes, always against the workers.dev origin; content.restnest.ca
-#      probes run only with DNS_READY=1 (the record is created after G6b)
+#   4. wrangler deploy with worker/wrangler.prod.toml, recording the run to a 0600
+#      log and printing `wrangler rollback <version id>` for the id it deployed
+#   5. probes against the workers.dev origin **and** content.restnest.ca
+#      (DNS_READY defaults to 1; DNS_READY=0 skips the browser-facing origin)
 #
 # The public-site probes from deploy-worker.sh (blog feed, properties) are
 # deliberately absent: production reads those tables from Supabase, and the
@@ -326,10 +329,12 @@ preflight_h "$SAME_ORIGIN" grant
 preflight_h "http://localhost:5173" refuse
 preflight_h "$FOREIGN_ORIGIN" refuse
 
-# The browser path, only once the record exists (post-G6b, DNS_READY=1).
+# The browser path. The content.restnest.ca record exists and is how the admin SPA reaches this
+# Worker, so these probes are ON by default — a deploy that verified only the workers.dev origin
+# would miss the origin that carries the session cookie. DNS_READY=0 opts out.
 echo '==> content.restnest.ca path'
-if [[ "${DNS_READY:-}" != "1" ]]; then
-  echo '  [skip] DNS_READY is not 1: the record is created after G6b'
+if [[ "${DNS_READY:-1}" != "1" ]]; then
+  echo '  [skip] DNS_READY=0: the content-host probes are the ones a browser actually hits'
 else
   probe 'content host serves worker health' 200 "$BASE/health"
   probe 'content host admin read needs session' 401 "$BASE/admin/counts"
