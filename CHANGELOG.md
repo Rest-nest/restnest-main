@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-19 01:16 UTC — the production gate runs live for the first time: 23 correct failures, and two assertions that had to be rewritten
+
+`scripts/qa-crm-prod-check.sh` ran on the box against real production, read-only, with no Cloudflare token. Three times, because the first two runs each proved one of its own lines worthless:
+
+| run | log | size | mtime (UTC) | sha256 | result |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `/tmp/crm-prod-gate-live-1797642137.log` | 7,780 B | 01:02 | `cb9e20eb…` | rc=1 — 25 failures / 21 skipped |
+| 2 | `/tmp/crm-prod-gate-live2-1797642582.log` | 7,886 B | 01:09 | `fe63f84d…` | rc=1 — 22 failures / 24 skipped (3 not evaluated) |
+| 3 | `/tmp/crm-prod-gate-live3-1797642879.log` | 7,897 B | 01:14 | `a7b71aca…` | **rc=1 — 23 failures / 24 skipped (3 not evaluated)** |
+
+Run 3 is the baseline. This is **not a pass**: P4's exit condition is 0 failures and no skips, which production cannot reach until P2 deploys the Worker routes and P3 ports the frontends.
+
+**What it establishes about production today, from production's own answers.** `A1–A8` pass: `/health` is 200 and self-identifies as `{"ok":true,"service":"restnest-prod-api","environment":"production"}`; an unknown `/crm` path is observable as 404, so a later 401 will mean *present and guarded*; `/auth/me` is 401, not 404; the served admin index is readable, references a hashed entry chunk, and that chunk hash equals the file on disk (`G8`) — no stale CDN copy. `D1–D6` pass: a preflight carrying `Origin: https://admin.restnest.ca` is 204 echoing that origin with `allow-credentials: true` and `X-CSRF-Token` permitted, while a foreign-origin preflight is answered 204 with **no** `access-control-allow-origin` at all. `G5`/`G6` pass: no served admin chunk contains a staging hostname, and the built CSS really does emit `.bg-gold{…rgb(172 149 118)}`.
+
+**The 23 failures are the absence of the CRM, itemised.** `C1–C12` and `D7` answer 404 `{"error":"not_found"}` where they should answer 401 — the routes are not deployed. `F1–F4`/`F6`/`F7` — `/owners` is 404, so the specialist heading, the honeypot input and the city `<select>` are absent; `/api/owner-enquiries` is 404 rather than 405; no compiled route module exists in `/root/restnest-prod/restnest-nextjs/.next`. `G1/G2/G3` — no CRM chunk in `/var/www/restnest-prod-admin/assets/`, the entry chunk does not register `owner-crm`, no chunk carries the "Owner CRM" label. `G4` is the one failure that is a real measured fact rather than a pre-deploy gap: production's currently served admin bundle carries **18** `*-restnest-gold` occurrences — the dead Tailwind token of `#147`, counted on their lineage (our tree has 20). Any alias decision is now measured against 18, not against a guess.
+
+**Defect one, found by running it: the gate invented counts for files that do not exist.** `F8`/`F9` assert on the *contents* of the compiled enquiry route and `G9` fetches a built CRM chunk. When those artifacts are absent, their `else` branches hardcoded a failing pair — `check 'F9 …no staging fallback' '0' '1'` — so run 1 printed `[FAIL] F9 … got 1 want 0` for a route module that was simply not on disk. That is precisely the shape a genuine staging leak produces, which makes the line unreadable and the count deniable. `a71b34f` adds a `prereq` helper: those lines now read `[skip] F9 … not evaluated: F7 — no compiled enquiry route in this build`, are tallied separately in the summary, and issue no request; the prerequisite (`F7`, `G1`) stays a FAIL, so the gate still cannot go green without the artifact.
+
+**Defect two, found in the same way and pointing the other round: a *pass* that meant nothing.** Run 1 reported `[ok] F4 the city options rendered  1`. Production's `/owners` is a 404 page — 66,192 bytes whose meta description and keywords mention "Vancouver" **eight times**, which is all a bare city-name grep needed. `6c66cf6` makes F4 match the markup the staging build actually emits (`<option value="Vancouver">`, verified live on `staging.restnest.ca:8443/owners`: 200, 74,571 B, one such option) and rewrites the harness's bare fixture into production's real 404 shape — metadata mention, no options — so the fixture now fails F4 and proves the stronger pattern is load-bearing. Run 3 reflects it: F4 is a FAIL where it used to be a false `[ok]`. Both are written up as `#150`.
+
+**One claim corrected: the footprint was not "GETs and OPTIONS only".** Section C fires twelve anonymous CRM requests, **five of them POSTs** (`C3 /crm/clients`, `C6 stage`, `C7 note`, `C8 status`, `C10 agents`), each answered 404 by the router before any handler runs. What the run genuinely does not touch is the *enquiry* endpoint: section E's three limiter-consuming POSTs are skipped without a token, so `rate_limits` is untouched. Accurate statement: five anonymous POSTs to routes that do not exist, zero writes, zero limiter consumption, zero D1 calls (B/E/H skipped).
+
+**Verification of the two fixes:** the harness grew nine assertions — F8/F9/G9 must appear as skips naming their prerequisite, the tally must say so, the fabricated `got 1 want 0` must be gone, no request may go to the made-up `absent-qa-chunk` URL, and F4 must fail on a 404 body that mentions the city. **61 passed / 0 failed** locally (`/tmp/crm-prod-gate-h-fix2-1797642797.log`, 5,557 B, sha256 `1bc2473f…`, 21:13 local; the intermediate 60/0 run is `/tmp/crm-prod-gate-h-fix-1797642451.log`) and **61/0** on the box under Linux bash 5.2 / GNU grep (`/tmp/crm-prod-gate-h-box-fix2-1797642857.log`, 5,467 B, sha256 `296f71db…`, rc=0), with `/root/restnest-main` fast-forwarded to `6c66cf6` and the gate sha256-matched across hosts at `e0e36eb4…` (after `a71b34f` it was `1d544420…`).
+
+**Not done, unchanged:** no migration applied, no Worker deployed, no port written to `/root/restnest-prod`, no DNS, no Supabase change. `wrangler whoami` is still unauthenticated on the box, so P1/P2 and the D1-dependent sections (B, E, H) stay blocked on the owner typing a Cloudflare API token there.
+
 ## 2026-12-19 01:05 UTC — the port's dry run passes against the real tree, and the production gate rehearses at 52/0
 
 Task #14 finished its last read-only step and task #15 got its artifact. Nothing was written to production in this section either.
