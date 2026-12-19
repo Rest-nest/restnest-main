@@ -50,7 +50,12 @@
 #
 # Without CLOUDFLARE_API_TOKEN the D1 sections (B, E's read-back, H) report [skip] and the
 # HTTP/filesystem sections still run: a gate that only works for whoever holds the token
-# cannot be used for a first look.
+# cannot be used for a first look. Two other skips are of a different kind: F8/F9 (the contents
+# of a compiled route module) and G9 (fetching a built chunk) describe an artifact that must
+# exist first. When it does not, they report "[skip] ... not evaluated: F7/G1" rather than a
+# count — the first live run printed "got 1 want 0" for F9 against a file that was simply absent,
+# and a fabricated number is unreadable in exactly the way a real staging leak would be. Those
+# are counted in the summary line and P4's exit condition still forbids them.
 #
 # REHEARSED against a production-shaped fixture — stub curl, stub wrangler with a write
 # refusal — in .local/crm-prod-gate-h: 15 scenarios, 52 assertions, 0 failures. Two of them
@@ -72,6 +77,7 @@ GO="${QA_PROD_GO:-0}"
 RUN_ID="$(date +%s)"
 FAILED=0
 SKIPPED=0
+PREREQ=0
 SKIP_REASON=''
 
 # ---- guards ---------------------------------------------------------------
@@ -133,6 +139,14 @@ req() { # <label> <expected-codes-regex> <curl args...> -> status in $CODE, body
     printf '  [FAIL] %-52s %s (want %s) %.90s\n' "$label" "$CODE" "$expected" "$(head -c 512 "$BODY" | LC_ALL=C tr -cd ' -~')"
     FAILED=$((FAILED + 1))
   fi
+}
+
+prereq() { # <label> <reason> — the subject of this assertion does not exist yet, so it cannot be
+  # evaluated. Report it as a skip that names the prerequisite instead of inventing a count: the
+  # first live run printed "[FAIL] F9 ... got 1 want 0" for a route module that was simply not on
+  # disk, which reads as a staging leak that was found rather than as an assertion that never ran.
+  # A prerequisite skip still keeps the run out of PASS — the assertion that failed above is a FAIL.
+  printf '  [skip] %-52s %s\n' "$1" "$2"; SKIPPED=$((SKIPPED + 1)); PREREQ=$((PREREQ + 1))
 }
 
 JV_PROG='
@@ -326,8 +340,8 @@ if [[ -n "$ROUTE_JS" ]]; then
   check 'F8  ...and names the production Worker' '1' "$(hits "$ROUTE_JS" 'content\.restnest\.ca')"
   check 'F9  ...and carries no staging fallback' '0' "$(grep -c 'restnest-staging' "$ROUTE_JS" | tr -d ' ')"
 else
-  check 'F8  ...and names the production Worker' '1' '0'
-  check 'F9  ...and carries no staging fallback' '0' '1'
+  prereq 'F8  ...and names the production Worker' 'not evaluated: F7 — no compiled enquiry route in this build'
+  prereq 'F9  ...and carries no staging fallback' 'not evaluated: F7 — no compiled enquiry route in this build'
 fi
 
 # ===========================================================================
@@ -346,7 +360,7 @@ check 'G8 ...same entry chunk as disk (no stale CDN copy)' '1' "$(hits "$BODY" "
 if [[ -n "$CRM_CHUNK" ]]; then
   req 'G9 the CRM chunk is fetchable over HTTPS' '200' -o /dev/null "$ADMIN_URL/assets/$(basename "$CRM_CHUNK")"
 else
-  req 'G9 the CRM chunk is fetchable over HTTPS' '200' -o /dev/null "$ADMIN_URL/assets/absent-qa-chunk.js"
+  prereq 'G9 the CRM chunk is fetchable over HTTPS' 'not evaluated: G1 — no CRM chunk on disk to fetch'
 fi
 
 # ===========================================================================
@@ -362,7 +376,9 @@ check 'H6 migrations still stop at 12' '1' "$(scalar "SELECT CASE WHEN (SELECT C
 SKIP_REASON=''
 
 # ===========================================================================
-printf '\nqa-crm-prod: %s failure(s), %s skipped\n' "$FAILED" "$SKIPPED"
+printf '\nqa-crm-prod: %s failure(s), %s skipped' "$FAILED" "$SKIPPED"
+[[ "$PREREQ" -gt 0 ]] && printf ' (%s of them not evaluated because an earlier assertion failed)' "$PREREQ"
+printf '\n'
 if [[ "$FAILED" -eq 0 ]]; then
   printf 'RESULT PASS — production answers as the CRM should, and this run wrote nothing.\n'
 else
