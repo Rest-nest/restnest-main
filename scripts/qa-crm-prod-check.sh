@@ -3,6 +3,9 @@
 #
 # Run it ON the production box, from the repo root:
 #   QA_PROD_GO=1 bash scripts/qa-crm-prod-check.sh
+# On a terminal it first asks for a Cloudflare API token (hidden input, D1 read/execute scope —
+# the same one scripts/crm-db-migrate-prod.sh asked for) so sections B, E and H can read the
+# ledger. Pressing Enter, piping the run, or NO_TOKEN_PROMPT=1 leaves those lines as [skip].
 #
 # WHAT IT IS. D-024 Path A puts the staging-proven Owner CRM (scripts/qa-crm-check.sh,
 # 136/136) into production. That staging gate *writes*: it signs in, creates clients,
@@ -29,13 +32,15 @@
 #   H  the ledger from B re-read: identical, which is this gate's own proof that it wrote
 #      nothing
 #
-# READING A FAIL RIGHT. A probe whose answer differs from its expectation is retried once after
-# 20 seconds and prints `[....] <label> <code>, retrying once`; a line that only agrees on the
-# retry still passes but says so, and the summary counts how many did. This is not politeness:
-# Cloudflare does not swap a Worker version atomically across the edge, and this gate's first
-# live run — 17 seconds after `wrangler deploy` — reported C3, C8 and D7 as 404 while the
-# requests minutes later answer 401 (KNOWN_ISSUES #152). A stale-bundle answer is a propagation
-# fact, not a security finding; `NO_RETRY=1` disables it when you want the raw first answer.
+# READING A RETRY RIGHT. A probe whose answer differs from its expectation is retried once after
+# 20 seconds and prints `[....] <label> <code>, retrying once`. A line that only agrees on the
+# retry passes and says `(agreed on retry)`; a line that fails twice says `(want ..., confirmed on
+# retry)`; the summary counts both, because they are different facts. Cloudflare does not swap a
+# Worker version atomically across the edge, and this gate's first live run — 17 seconds after
+# `wrangler deploy` — reported C3, C8 and D7 as 404 while the same requests minutes later answered
+# 401 (KNOWN_ISSUES #152). But the first post-P2 run retried F1 and F6 and both 404s repeated:
+# those are P3 absences, not timing, so the gate states which kind each line was instead of
+# blaming the edge. `NO_RETRY=1` disables the retry when you want the raw first answer.
 #
 # WHAT IT TOUCHES. HTTP GETs, two OPTIONS preflights, and exactly three POSTs to
 # /api/owner-enquiries whose bodies the Worker rejects before any insert (invalid JSON,
@@ -56,9 +61,12 @@
 # name; scripts/qa-crm-check.sh refuses a production-shaped one, so neither script can be
 # aimed at the other system by an exported variable.
 #
-# Without CLOUDFLARE_API_TOKEN the D1 sections (B, E's read-back, H) report [skip] and the
-# HTTP/filesystem sections still run: a gate that only works for whoever holds the token
-# cannot be used for a first look. Two other skips are of a different kind: F8/F9 (the contents
+# Without a token — declined at the prompt, or a run with no terminal — the D1 sections (B, E's
+# read-back, H) report [skip] and the HTTP/filesystem sections still run: a gate that only works
+# for whoever holds the token cannot be used for a first look. That escape hatch is a double-edged
+# one, though: a skip is not a pass, and the D1 lines are the only place this gate proves the
+# schema and that it wrote nothing, so the token is asked for rather than assumed absent.
+# Two other skips are of a different kind: F8/F9 (the contents
 # of a compiled route module) and G9 (fetching a built chunk) describe an artifact that must
 # exist first. When it does not, they report "[skip] ... not evaluated: F7/G1" rather than a
 # count — the first live run printed "got 1 want 0" for F9 against a file that was simply absent,
@@ -66,8 +74,8 @@
 # are counted in the summary line and P4's exit condition still forbids them.
 #
 # REHEARSED against a production-shaped fixture — stub curl, stub wrangler with a write
-# refusal — in .local/crm-prod-gate-h: 15 scenarios, 52 assertions, 0 failures. Two of them
-# are the controls this gate lives or dies by: a Worker that 401s everything must fail A4
+# refusal — in .local/crm-prod-gate-h: nineteen scenario blocks, 95 assertions, 0 failures. Two of
+# them are the controls this gate lives or dies by: a Worker that 401s everything must fail A4
 # (or section C would pass vacuously), and a row appearing between B and H must fail E7/H3
 # (or the "wrote nothing" claim would be a sentence, not a check).
 
@@ -223,6 +231,22 @@ hits() { # <file> <regex> -> 1 when present, 0 when not. Presence, never a count
 
 D1_READY=0
 D1_REASON='no Cloudflare API token in the environment — D1 ledger skipped'
+# B, E's read-back and H are D1 assertions. The first live runs skipped every one of them — 21 of
+# the run's 24 skips — because no token was exported, so a gate that had never read the ledger
+# printed "24 skipped" and read as mostly passing. When a person is on a terminal, ask for the
+# token the way the migration script does: hidden input, never echoed, never read from a file,
+# Enter to decline. A non-interactive run keeps the skip rather than hanging on a keystroke nobody
+# can send; NO_TOKEN_PROMPT=1 forces that behaviour on a terminal, and FORCE_TOKEN_PROMPT=1 is the
+# harness hook that runs the prompt path with no terminal (EOF from `read` must still land on the
+# skip, not a hang and not a half-filled variable).
+if [[ -z "${CLOUDFLARE_API_TOKEN:-}" && "${NO_TOKEN_PROMPT:-0}" != "1" ]] \
+   && [[ -t 0 || "${FORCE_TOKEN_PROMPT:-0}" == "1" ]]; then
+  read -rsp 'Cloudflare API token for the D1 ledger reads (D1 read/execute, input hidden; press Enter to skip): ' CLOUDFLARE_API_TOKEN || CLOUDFLARE_API_TOKEN=''
+  echo
+fi
+# Exported only when filled: an empty CLOUDFLARE_API_TOKEN would shadow a `wrangler login`
+# session on a laptop and turn a working read into an auth error.
+[[ -n "${CLOUDFLARE_API_TOKEN:-}" ]] && export CLOUDFLARE_API_TOKEN
 [[ -n "${CLOUDFLARE_API_TOKEN:-}" ]] && D1_READY=1
 
 d1() { # <sql> -> "col|col" rows; empty on any refusal or missing token
