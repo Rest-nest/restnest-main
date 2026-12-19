@@ -27,8 +27,9 @@
 #      malformed submission — proven by a row-count read-back, not by trust
 #   F  the public /owners page renders, and the API route that talks to the Worker is
 #      compiled against the production origin with no staging fallback
-#   G  the admin SPA on disk and the one being served agree, carry the CRM, and contain
-#      no staging hostname and no dead restnest-gold class
+#   G  the admin SPA on disk and the one being served agree, carry the CRM, contain no staging
+#      hostname, and style every colour class they reference (#147's alias, per the owner's decision
+#      on 2026-12-19 — measured by scripts/tw-dead-classes.sh, not by counting class strings)
 #   H  the ledger from B re-read: identical, which is this gate's own proof that it wrote
 #      nothing
 #
@@ -67,14 +68,18 @@
 # one, though: a skip is not a pass, and the D1 lines are the only place this gate proves the
 # schema and that it wrote nothing, so the token is asked for rather than assumed absent.
 # Two other skips are of a different kind: F8/F9 (the contents
-# of a compiled route module) and G9 (fetching a built chunk) describe an artifact that must
+# of a compiled route module), G9 (fetching a built chunk), G10/G11 (a stylesheet to compare against,
+# and a CRM chunk that is the CRM's alone) describe an artifact that must
 # exist first. When it does not, they report "[skip] ... not evaluated: F7/G1" rather than a
 # count — the first live run printed "got 1 want 0" for F9 against a file that was simply absent,
 # and a fabricated number is unreadable in exactly the way a real staging leak would be. Those
 # are counted in the summary line and P4's exit condition still forbids them.
 #
 # REHEARSED against a production-shaped fixture — stub curl, stub wrangler with a write
-# refusal — in .local/crm-prod-gate-h: nineteen scenario blocks, 95 assertions, 0 failures. Two of
+# refusal — in .local/crm-prod-gate-h: twenty-four scenario blocks, 124 assertions, 0 failures. The
+# fixture's clean shape carries production's real shape on purpose: their `*-restnest-gold` classes
+# are present in the chunks AND styled by the stylesheet, so G4/G10 cannot pass on an empty bundle.
+# Two of
 # them are the controls this gate lives or dies by: a Worker that 401s everything must fail A4
 # (or section C would pass vacuously), and a row appearing between B and H must fail E7/H3
 # (or the "wrote nothing" claim would be a sentence, not a check).
@@ -228,6 +233,18 @@ hits() { # <file> <regex> -> 1 when present, 0 when not. Presence, never a count
          # would fail on content that is demonstrably there.
   grep -Eq "$2" "$1" 2>/dev/null && printf '1' || printf '0'
 }
+
+# gold_dead <assets-dir> <css-file> [exclude-chunk] -> one line per colour class that a served chunk
+# USES and the served stylesheet does not STYLE; returns 2 when there is nothing to compare, so an
+# empty result can never be read as a clean tree.
+#
+# The logic lives in scripts/tw-dead-classes.sh, shared with the port script's build control, because
+# #147's fix is an alias in the Tailwind config: it makes the 18 dead classes paint without removing a
+# single class string, so a check that counts occurrences fails on the run that fixed the problem and
+# passes on a dist with no bundle at all. G4's old label had not earned its code — the same defect
+# #150 caught in F4. Ask the stylesheet, not the grep.
+TW_DEAD="${TW_DEAD:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tw-dead-classes.sh}"
+gold_dead() { bash "$TW_DEAD" "$@"; }
 
 D1_READY=0
 D1_REASON='no Cloudflare API token in the environment — D1 ledger skipped'
@@ -422,12 +439,42 @@ fi
 line "G. the admin SPA on disk and the one being served"
 # ===========================================================================
 CRM_CHUNK="$(grep -rl "crm/clients" "$ADMIN_DIST"/assets/*.js 2>/dev/null | head -1)"
+CSS_CHUNK="$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.css' "$ADMIN_DIST/index.html" 2>/dev/null | head -1)"
 check 'G1 a CRM chunk is built into the served dist' 'yes' "$([[ -n "$CRM_CHUNK" ]] && echo yes || echo no)"
 check 'G2 the entry chunk registers owner-crm'       '1' "$(hits "$ADMIN_DIST/$INDEX_CHUNK" 'owner-crm')"
 check 'G3 the sidebar labels Owner CRM'              '1' "$(grep -rl 'Owner CRM' "$ADMIN_DIST"/assets/*.js 2>/dev/null | wc -l | awk '{print ($1>0)?1:0}')"
-check 'G4 no dead restnest-gold class in any chunk'  '0' "$(grep -rhoE '[A-Za-z]-restnest-gold' "$ADMIN_DIST"/assets/*.js 2>/dev/null | wc -l | tr -d ' ')"
+# G4 asks the stylesheet whether each used class exists, so it survives the fix it is meant to
+# certify: after the alias lands, the class strings stay in their eight files and every one of them
+# resolves. Attribution is printed because a bare count of dead classes cannot tell you whether the
+# CRM or the pre-CRM admin is the one painting nothing.
+if [[ -z "$CSS_CHUNK" || ! -f "$ADMIN_DIST/$CSS_CHUNK" ]]; then
+  prereq 'G4 no chunk uses a colour class the served CSS does not style' "not evaluated: no compiled stylesheet named by $ADMIN_DIST/index.html"
+  prereq 'G10 the aliased token is styled in the served CSS' 'not evaluated: same stylesheet as G4'
+else
+  DEAD_ALL="$(gold_dead "$ADMIN_DIST/assets" "$ADMIN_DIST/$CSS_CHUNK")"
+  DEAD_PRE=''; [[ -n "$CRM_CHUNK" ]] && DEAD_PRE="$(gold_dead "$ADMIN_DIST/assets" "$ADMIN_DIST/$CSS_CHUNK" "$CRM_CHUNK")"
+  DEAD_CRM=''; [[ -n "$CRM_CHUNK" ]] && DEAD_CRM="$(gold_dead "$CRM_CHUNK" "$ADMIN_DIST/$CSS_CHUNK")"
+  check 'G4 no chunk uses a colour class the served CSS does not style' '0' "$(printf '%s' "$DEAD_ALL" | grep -c . | tr -d ' ')"
+  if [[ -n "$DEAD_ALL" ]]; then
+    [[ -n "$DEAD_PRE" ]] && note "  unstyled in their pre-CRM chunks: $(printf '%s' "$DEAD_PRE" | tr '\n' ' ')"
+    [[ -n "$DEAD_CRM" ]] && note "  unstyled in the CRM chunk itself: $(printf '%s' "$DEAD_CRM" | tr '\n' ' ')"
+    [[ -z "$DEAD_PRE" && -z "$DEAD_CRM" ]] && note "  unstyled, and neither chunk list explains it: $(printf '%s' "$DEAD_ALL" | tr '\n' ' ')"
+  fi
+  check 'G10 the aliased token is styled in the served CSS' '1' "$(hits "$ADMIN_DIST/$CSS_CHUNK" 'bg-restnest-gold\{.*172 149 118')"
+fi
+# The CRM surface was rewritten to plain `gold` precisely because the alias did not exist (#147). It
+# stays that way: the alias is what the owner granted to *their* eight files, not an invitation for
+# new code to reach for it. The count is only this CRM's own when the bundler gave it a chunk of its
+# own — if pre-CRM admin code landed in the same file, a non-zero here is a Vite fact, not a CRM one,
+# and the line says so instead of failing.
+if [[ -z "$CRM_CHUNK" ]]; then
+  prereq 'G11 the CRM chunk styles itself with gold, not restnest-gold' 'not evaluated: G1 — no CRM chunk on disk to read'
+elif grep -q 'desired_features' "$CRM_CHUNK" 2>/dev/null; then
+  prereq 'G11 the CRM chunk styles itself with gold, not restnest-gold' 'not evaluated: this chunk is merged with pre-CRM admin code, so the count is not the CRM surface alone'
+else
+  check 'G11 the CRM chunk styles itself with gold, not restnest-gold' '0' "$(grep -c 'restnest-gold' "$CRM_CHUNK" 2>/dev/null | tr -d ' ')"
+fi
 check 'G5 no staging hostname in any chunk'          '0' "$(grep -rl 'restnest-staging' "$ADMIN_DIST"/assets/ 2>/dev/null | wc -l | tr -d ' ')"
-CSS_CHUNK="$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.css' "$ADMIN_DIST/index.html" 2>/dev/null | head -1)"
 check 'G6 the brand gold token is emitted in CSS'    '1' "$(hits "$ADMIN_DIST/$CSS_CHUNK" 'bg-gold\{.*172 149 118')"
 req 'G7 the served index is reachable' '200' "$ADMIN_URL/"
 check 'G8 ...same entry chunk as disk (no stale CDN copy)' '1' "$(hits "$BODY" "${INDEX_CHUNK:-absent-on-disk}")"

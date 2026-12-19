@@ -72,6 +72,12 @@ PATCH_FILES=(
   "src/components/admin/Sidebar.tsx"
   "src/lib/restnest-admin.ts"
   "tsconfig.app.json"
+  # #147, decided 2026-12-19: their eight admin files carry 18 `*-restnest-gold` classes and the
+  # served CSS styles none of them, which makes a selected amenity chip white-on-white in the live
+  # guest editor. The owner chose to alias the token to the brand hex rather than edit their
+  # components, so this port is the run that makes those 18 paint. One line, adjacent to the `gold`
+  # key the config already has.
+  "tailwind.config.js"
 )
 
 sha_of() {
@@ -245,6 +251,17 @@ md = [i for i, l in enumerate(ts) if '"moduleDetection"' in l]
 rj = [i for i, l in enumerate(ts) if 'resolveJsonModule' in l]
 checks.append(('tsconfig.app.json moduleDetection', len(md), len(md) == 1, f'line {md[0]+1 if md else "-"}'))
 checks.append(('tsconfig.app.json resolveJsonModule absent', len(rj), len(rj) == 0, f'{len(rj)} present'))
+# #147's alias anchor. The brand line must be the one place the alias can go, and if the tree already
+# carries an alias it must already name the brand hex — an alias to a different colour would make the
+# gate's G10 pass while the palette silently diverges. A pre-existing correct alias is not a failure:
+# the patch step skips then, so a re-run after a partial apply cannot double the key.
+tw = lines('tailwind.config.js')
+goldline = [i for i, l in enumerate(tw) if re.search(r"['\"]gold['\"]\s*:\s*['\"]#ac9576['\"]", l)]
+alias = [i for i, l in enumerate(tw) if 'restnest-gold' in l]
+brand_ok = all('#ac9576' in tw[i] for i in alias)
+checks.append(('tailwind.config.js gold: #ac9576 anchor', len(goldline), len(goldline) == 1, f'line {goldline[0]+1 if goldline else "-"}'))
+checks.append(('tailwind.config.js restnest-gold alias (absent, or already the brand hex)', len(alias), brand_ok,
+               f'{len(alias)} present' + ('' if brand_ok or not alias else ', none of them #ac9576')))
 fail = 0
 for name, n, good, detail in checks:
     print(f"  {'[ok]' if good else '[FAIL]'} {name}: {detail}")
@@ -284,9 +301,9 @@ echo
 # --- 7. plan ------------------------------------------------------------------
 note "7. plan"
 printf '  create %d files  (%d copied from %s, 2 generated)\n' "${#NEW_FILES[@]}" "$(( ${#NEW_FILES[@]} - 2 ))" "$SOURCE"
-printf '  patch  %d files   App.tsx (+2 lines: lazy import, case) · Sidebar.tsx (+2: import, crmItems entry) · restnest-admin.ts (+1 block: restnestAdminEnabled + CrmIdentity + crmSessionIdentity) · tsconfig.app.json (+1: resolveJsonModule)\n' "${#PATCH_FILES[@]}"
+printf '  patch  %d files   App.tsx (+2 lines: lazy import, case) · Sidebar.tsx (+2: import, crmItems entry) · restnest-admin.ts (+1 block: restnestAdminEnabled + CrmIdentity + crmSessionIdentity) · tsconfig.app.json (+1: resolveJsonModule) · tailwind.config.js (+1: the restnest-gold alias, #147)\n' "${#PATCH_FILES[@]}"
 printf '  build  in a copy  %s/crm-port-build-%s (node_modules symlinked, never the real tree)\n' "$SCRATCH" "$STAMP"
-printf '  controls  built SPA bundle must contain "owner-crm" and must NOT contain "restnest-staging"\n'
+printf '  controls  built SPA bundle must contain "owner-crm" and must NOT contain "restnest-staging";\n          the built CSS must style .bg-restnest-gold, and no chunk may use a colour class it leaves unstyled\n'
 printf '  backups   %s (0600 files, 0700 dir) + MANIFEST for --restore\n' "$BACKUP_DIR"
 echo
 
@@ -548,6 +565,30 @@ print(f'  patched src/App.tsx (+2 lazy imports after line {last+1}, +case owner-
 PY
 [ $? -eq 0 ] || bad "App.tsx patch failed"
 
+# 9h. patch: tailwind.config.js gains the `restnest-gold` alias (#147, owner's decision 2026-12-19).
+#     Their tree uses one token name in two spellings: `gold` is defined, `restnest-gold` is not, so
+#     18 class occurrences in eight admin files compile to nothing. The served CSS proves it today —
+#     zero rules for any of them — and one of them is `bg-restnest-gold text-white` in the guest
+#     editor, i.e. white text on the page background for a selected amenity. Aliasing keeps the fix
+#     out of their components; the cost is that eight files start painting, so this line is the
+#     reason the visual walk in P5 has to look at the sidebar and the guest form, not only the CRM.
+python3 - "$TARGET" <<'PY'
+# utf-8
+import sys, os, re
+t = sys.argv[1]
+p = os.path.join(t, 'tailwind.config.js')
+lines = open(p, encoding='utf-8').read().split('\n')
+if any('restnest-gold' in l for l in lines):
+    print('  skipped tailwind.config.js (alias already present)'); raise SystemExit(0)
+anchor = [i for i, l in enumerate(lines) if re.search(r"['\"]gold['\"]\s*:\s*['\"]#ac9576['\"]", l)]
+assert len(anchor) == 1, f'gold anchors: {len(anchor)} — refusing to guess where the alias goes'
+indent = re.match(r'^\s*', lines[anchor[0]]).group(0)
+lines[anchor[0] + 1:anchor[0] + 1] = [f"{indent}'restnest-gold': '#ac9576',"]
+open(p, 'w', encoding='utf-8').write('\n'.join(lines))
+print(f'  patched tailwind.config.js (+restnest-gold alias after line {anchor[0]+1})')
+PY
+[ $? -eq 0 ] || bad "tailwind.config.js alias patch failed"
+
 # 9g. rewrite the copied route's import to the module this port generated (#146).
 #     Without this the route still asks for @/lib/restnest-api, which production does not
 #     have, and their build fails on an import the staging tree never noticed.
@@ -648,6 +689,28 @@ if [ -d "$BUILD_DIR/dist/assets" ]; then
   else
     bad "colour token: $GOLD_HITS *-restnest-gold occurrence(s) in the CRM chunk — the target names its brand token differently"
   fi
+  # #147's other half: the alias has to reach the stylesheet, not just the config file. This is the
+  # same property the production gate's G4 measures, from the same script, so a config edit that the
+  # build did not pick up cannot pass here and fail there.
+  BUILT_CSS="$(ls "$BUILD_DIR"/dist/assets/index-*.css 2>/dev/null | head -1)"
+  if [ -n "$BUILT_CSS" ]; then
+    if grep -Eq 'bg-restnest-gold\{[^}]*172 149 118' "$BUILT_CSS"; then
+      ok "alias compiled: $BUILT_CSS styles .bg-restnest-gold as #ac9576"
+    else
+      bad "alias did not compile: no .bg-restnest-gold rule in $BUILT_CSS — the config patch is in the file but not in the build"
+    fi
+    DEAD_OUT="$(cd "$SOURCE" && bash scripts/tw-dead-classes.sh "$BUILD_DIR/dist/assets" "$BUILT_CSS")"
+    DEAD_RC=$?
+    if [ "$DEAD_RC" = "2" ]; then
+      warn "deadness control skipped: no chunks or no stylesheet under $BUILD_DIR/dist/assets to compare"
+    elif [ -z "$DEAD_OUT" ]; then
+      ok "deadness: 0 colour classes used by a chunk and unstyled by the built CSS (their 18 are live now)"
+    else
+      bad "deadness: $(printf '%s' "$DEAD_OUT" | grep -c .) class(es) still unstyled after the alias: $(printf '%s' "$DEAD_OUT" | tr '\n' ' ')"
+    fi
+  else
+    warn "alias/deadness controls skipped: the copy produced no index-*.css to read"
+  fi
 else
   warn "controls skipped: no built assets to read"
 fi
@@ -657,10 +720,10 @@ echo
 note "12. result"
 printf '  target now reports %s changed/untracked path(s) (was %s before the port)\n' \
   "$(git -C "$TARGET" status --porcelain | wc -l | tr -d ' ')" "$BASELINE_DIRTY"
-git -C "$TARGET" status --porcelain -- src/components/crm src/lib/crm src/hooks/useCrmClients.ts src/hooks/useCrmClient.ts src/hooks/useCrmAgents.ts src/App.tsx src/components/admin/Sidebar.tsx src/lib/restnest-admin.ts tsconfig.app.json restnest-nextjs/src/app/owners restnest-nextjs/src/app/api/owner-enquiries restnest-nextjs/src/lib 2>/dev/null | sed 's/^/    /'
+git -C "$TARGET" status --porcelain -- src/components/crm src/lib/crm src/hooks/useCrmClients.ts src/hooks/useCrmClient.ts src/hooks/useCrmAgents.ts src/App.tsx src/components/admin/Sidebar.tsx src/lib/restnest-admin.ts tsconfig.app.json tailwind.config.js restnest-nextjs/src/app/owners restnest-nextjs/src/app/api/owner-enquiries restnest-nextjs/src/lib 2>/dev/null | sed 's/^/    /'
 echo
 printf 'port finished at %s\n  backups: %s\n  logs:    %s\n  build:   %s\n' "$(date -u +%FT%TZ)" "$BACKUP_DIR" "$LOG_DIR" "$BUILD_DIR"
-printf "\nROLLBACK (byte-exact; restores the 4 patched files and deletes the %d new ones,\nso the owner's uncommitted work is never touched by git):\n" "${#NEW_FILES[@]}"
+printf "\nROLLBACK (byte-exact; restores the %d patched files and deletes the %d new ones,\nso the owner's uncommitted work is never touched by git):\n" "${#PATCH_FILES[@]}" "${#NEW_FILES[@]}"
 printf '  PROD_PORT_RESTORE=%s bash scripts/crm-prod-port.sh\n' "$BACKUP_DIR"
 printf '\nNOT DONE BY THIS SCRIPT (deliberately): no deploy, no dist publication, no Next\nrestart, no D1 migration, no DNS. Those are P1/P3 and each needs its own gate.\n'
 [ "$FAILURES" -eq 0 ] || printf '\n%s check(s) failed after writes — run the rollback above before retrying.\n' "$FAILURES"
