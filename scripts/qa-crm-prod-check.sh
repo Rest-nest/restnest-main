@@ -87,6 +87,11 @@ FAILED=0
 SKIPPED=0
 PREREQ=0
 RETRIED=0
+# Of the lines that needed a second request: how many agreed once the edge settled, and how many
+# repeated. Both are counted because they mean opposite things — one is a rollout, the other is
+# production telling you the same answer twice.
+RE_AGREED=0
+RE_CONFIRMED=0
 SKIP_REASON=''
 
 # ---- guards ---------------------------------------------------------------
@@ -152,15 +157,25 @@ req() { # <label> <expected-codes-regex> <curl args...> -> status in $CODE, body
     # minutes later answers 401 (re-measured: 5/5 stable on each of the three paths). A race
     # must not be recorded as a security finding, and it must not be invisible either, so the
     # retry is printed rather than swallowed; `RETRY_SLEEP=<seconds>` shortens the wait and
-# `NO_RETRY=1` disables the retry outright.
-    printf '  [....] %-52s %s, retrying once (bundle may still be propagating)\n' "$label" "$CODE"
+    # `NO_RETRY=1` disables the retry outright.
+    printf '  [....] %-52s %s, retrying once (a bundle still propagating is one possible cause)\n' "$label" "$CODE"
     RETRIED=$((RETRIED + 1))
     sleep "${RETRY_SLEEP:-20}"
   done
   if [[ "$rc" == 0 ]]; then
-    if [[ "$attempt" == 2 ]]; then printf '  [ok  ] %-52s %s (agreed on retry)\n' "$label" "$CODE"; else printf '  [ok  ] %-52s %s\n' "$label" "$CODE"; fi
+    if [[ "$attempt" == 2 ]]; then
+      printf '  [ok  ] %-52s %s (agreed on retry)\n' "$label" "$CODE"; RE_AGREED=$((RE_AGREED + 1))
+    else printf '  [ok  ] %-52s %s\n' "$label" "$CODE"; fi
   else
-    printf '  [FAIL] %-52s %s (want %s) %.90s\n' "$label" "$CODE" "$expected" "$(head -c 512 "$BODY" | LC_ALL=C tr -cd ' -~')"
+    # A failure that repeats after the retry is a fact about production, not about the rollout;
+    # saying which of the two it is costs one suffix and is the difference between "come back
+    # later" and "P3 has not run".
+    if [[ "$attempt" == 2 ]]; then
+      printf '  [FAIL] %-52s %s (want %s, confirmed on retry) %.90s\n' "$label" "$CODE" "$expected" "$(head -c 512 "$BODY" | LC_ALL=C tr -cd ' -~')"
+      RE_CONFIRMED=$((RE_CONFIRMED + 1))
+    else
+      printf '  [FAIL] %-52s %s (want %s) %.90s\n' "$label" "$CODE" "$expected" "$(head -c 512 "$BODY" | LC_ALL=C tr -cd ' -~')"
+    fi
     FAILED=$((FAILED + 1))
   fi
 }
@@ -413,7 +428,11 @@ SKIP_REASON=''
 # ===========================================================================
 printf '\nqa-crm-prod: %s failure(s), %s skipped' "$FAILED" "$SKIPPED"
 [[ "$PREREQ" -gt 0 ]] && printf ' (%s of them not evaluated because an earlier assertion failed)' "$PREREQ"
-[[ "$RETRIED" -gt 0 ]] && printf '\nqa-crm-prod: %s line(s) were retried because the first answer came from a bundle still propagating — a stale answer is a rollout fact, not a guard that works sometimes' "$RETRIED"
+# Cause-neutral on purpose: a second request that changes the answer is a rollout fact, a second
+# request that repeats it is a finding. Naming the count of each lets the reader tell them apart
+# without assuming why — the first live post-P2 run retried two lines and both were F-section
+# absences (P3 had not run), which the earlier wording blamed on the edge.
+[[ "$RETRIED" -gt 0 ]] && printf '\nqa-crm-prod: %s line(s) needed a second request: %s agreed on retry (two bundles answering one version id — a rollout fact), %s repeated it (a fact about production, not timing)' "$RETRIED" "$RE_AGREED" "$RE_CONFIRMED"
 printf '\n'
 if [[ "$FAILED" -eq 0 ]]; then
   printf 'RESULT PASS — production answers as the CRM should, and this run wrote nothing.\n'
