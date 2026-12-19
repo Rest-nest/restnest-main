@@ -278,6 +278,8 @@ try:
 except Exception:
     sys.exit(0)
 for page in (pages if isinstance(pages, list) else [pages]):
+    if isinstance(page, dict) and "error" in page:
+        print("d1-error"); continue
     if isinstance(page, dict) and page.get("success", True) is not False:
         for row in page.get("results") or []:
             print("|".join("" if v is None else str(v) for v in row.values()))'
@@ -317,10 +319,10 @@ check 'A7 index.html references a hashed entry chunk' 'yes' "$([[ -n "$INDEX_CHU
 line "B. migration 0012 landed and the CRM schema is the staged one"
 # ===========================================================================
 [[ "$D1_READY" == "1" ]] || SKIP_REASON="$D1_REASON"
-check 'B1 migration 12 is recorded' '1' "$(scalar "SELECT (SELECT COUNT(*) FROM d1_migrations WHERE version LIKE '0012_%')")"
+check 'B1 migration 12 is recorded' '1' "$(scalar "SELECT (SELECT COUNT(*) FROM d1_migrations WHERE name LIKE '0012_%')")"
 # A string compare would not do: '0012_owner_crm.sql' > '0012_%' is true because 'o' > '%',
 # so B2 would report the migration we want as an unexpected one. Compare the numeric prefix.
-check 'B2 no migration beyond 12 is recorded' '0' "$(scalar "SELECT COUNT(*) FROM d1_migrations WHERE CAST(SUBSTR(version,1,4) AS INTEGER) > 12")"
+check 'B2 no migration beyond 12 is recorded' '0' "$(scalar "SELECT COUNT(*) FROM d1_migrations WHERE CAST(SUBSTR(name,1,4) AS INTEGER) > 12")"
 check 'B3 exactly the three crm_* tables exist' '3' "$(scalar "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'crm_%'")"
 check 'B4 the one-first-call-per-city index exists' '1' "$(scalar "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_crm_agent_cities_first_call'")"
 check 'B5 crm_clients carries the enquiry columns' '3' "$(scalar "SELECT COUNT(*) FROM pragma_table_info('crm_clients') WHERE name IN ('source','routing_status','stage')")"
@@ -406,8 +408,11 @@ check 'E2  ...and the error is named'         'invalid_json' "$(jv error)"
 req 'E3 a filled honeypot is answered as ok'  '200' -H "Origin: $SITE" -H 'Content-Type: application/json' \
   -X POST --data '{"name":"QA bot","email":"qa-bot@example.invalid","city":"Vancouver","company_website":"https://spam.example","main_goal":"Maximize net rental income","timing":"Within 1–3 months"}' "$WORKER/api/owner-enquiries"
 check 'E4  ...and returns no client id'       '' "$(jv clientId)"
+# Only timing is out-of-enum in this body: E6 asserts the error names the field, so the
+# probe must invalidate exactly one — a body that also broke city would make `city` the
+# right answer and fail a gate that is actually measuring the Worker's field naming.
 req 'E5 an out-of-enum value is refused'      '400' -H "Origin: $SITE" -H 'Content-Type: application/json' \
-  -X POST --data '{"name":"QA Owner","email":"qa-probe@example.invalid","city":"Atlantis","main_goal":"Maximize net rental income","timing":"Whenever"}' "$WORKER/api/owner-enquiries"
+  -X POST --data '{"name":"QA Owner","email":"qa-probe@example.invalid","city":"Vancouver","main_goal":"Maximize net rental income","timing":"Whenever"}' "$WORKER/api/owner-enquiries"
 check 'E6  ...and names the field'            'timing' "$(jv field)"
 check 'E7 crm_clients unchanged by the probes' "$CLIENTS_BEFORE" "$(scalar 'SELECT COUNT(*) FROM crm_clients')"
 check 'E8 the limiter recorded this IP window' '1' "$(scalar "SELECT CASE WHEN COUNT(*)>0 THEN 1 ELSE 0 END FROM rate_limits WHERE key LIKE 'owner-enquiry:ip:%'")"
@@ -428,8 +433,22 @@ req 'F6 the enquiry proxy route is mounted'  '405' -X GET "$SITE/api/owner-enqui
 ROUTE_JS="$(find "$NEXT_BUILD" -path '*server/app/api/owner-enquiries*' -name '*.js' 2>/dev/null | head -1)"
 check 'F7 the compiled enquiry route exists' 'yes' "$([[ -n "$ROUTE_JS" ]] && echo yes || echo no)"
 if [[ -n "$ROUTE_JS" ]]; then
-  check 'F8  ...and names the production Worker' '1' "$(hits "$ROUTE_JS" 'content\.restnest\.ca')"
-  check 'F9  ...and carries no staging fallback' '0' "$(grep -c 'restnest-staging' "$ROUTE_JS" | tr -d ' ')"
+  # Turbopack route modules hold no literals: route.js registers its module graph as
+  # R.c("server/chunks/...") lines, and the origin default compiles into those chunks.
+  # Grep the route's own graph — a grep of route.js alone always reads 0 because the
+  # loader carries no literal, which would fail a gate the build actually satisfies.
+  ROUTE_GRAPH="$ROUTE_JS
+$(sed -n 's/.*R\.c("\([^"]*\)").*/\1/p' "$ROUTE_JS")"
+  ORIGIN_HITS=0; STAGE_HITS=0
+  while IFS= read -r target; do
+    [[ -n "$target" ]] || continue
+    if [[ -f "$target" ]]; then f="$target"; else f="$NEXT_BUILD/$target"; fi
+    [[ -f "$f" ]] || continue
+    ORIGIN_HITS=$((ORIGIN_HITS + $(grep -o 'content\.restnest\.ca' "$f" 2>/dev/null | wc -l | tr -d ' ')))
+    STAGE_HITS=$((STAGE_HITS + $(grep -c 'restnest-staging' "$f" 2>/dev/null | tr -d ' ')))
+  done <<< "$ROUTE_GRAPH"
+  check 'F8  ...and names the production Worker' '1' "$([[ "$ORIGIN_HITS" -ge 1 ]] && echo 1 || echo 0)"
+  check 'F9  ...and carries no staging fallback' '0' "$([[ "$STAGE_HITS" -eq 0 ]] && echo 0 || echo "$STAGE_HITS")"
 else
   prereq 'F8  ...and names the production Worker' 'not evaluated: F7 — no compiled enquiry route in this build'
   prereq 'F9  ...and carries no staging fallback' 'not evaluated: F7 — no compiled enquiry route in this build'

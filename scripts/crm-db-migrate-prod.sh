@@ -180,6 +180,21 @@ if [[ -z "${SKIP_APPLY:-}" ]]; then
       exit 1
     fi
   done
+  # `d1 execute --file` applies SQL but never writes d1_migrations — that ledger belongs
+  # to `wrangler d1 migrations apply`, which this script deliberately does not use (it
+  # applies every pending file; here exactly one file is the sanctioned write). Record
+  # the row ourselves so re-runs stay idempotent and the QA gate's B/H sections read
+  # 0012 as applied. -y: a remote write must never hang on a prompt.
+  echo "==> 3b. record the ledger row wrangler's migrations apply would have written"
+  for migration in "${MIGRATIONS[@]}"; do
+    mname="$(basename "$migration")"
+    ledger_out="$(npx wrangler d1 execute "$DATABASE" --remote -y -c wrangler.prod.toml --command \
+      "INSERT OR IGNORE INTO d1_migrations (id, name, applied_at) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM d1_migrations), '$mname', strftime('%Y-%m-%d %H:%M:%S','now'))" 2>&1)" \
+      || { echo "  [FAIL] could not record $mname in d1_migrations — schema applied but unrecorded" >&2
+           echo "$ledger_out" | tail -3 >&2
+           exit 1; }
+    check 'ledger records the migration' '1' "$(d1 "SELECT COUNT(*) FROM d1_migrations WHERE name='$mname'")"
+  done
 else
   echo "==> 3. SKIP_APPLY set: verifying only"
 fi
