@@ -100,7 +100,38 @@ One script writes inside `/root/restnest-prod` — `scripts/crm-prod-port.sh`, 2
 
 Both rebuilds run the existing parity check (`scripts/compare-prod-parity.sh`) so nothing unrelated moves.
 
-**Exit:** both builds rc=0, the served admin bundle contains a chunk referencing `crm/clients`, `restnest.ca/owners` answers 200, and `/management` + `/api/inquiries` are byte-comparable to before. The alias moves the last clause: it repaints eight pre-CRM admin surfaces, so the parity check now has to be read alongside a screenshot pass of the **sidebar and the guest editor** rather than assumed invisible — the selected-amenity chip in the guest editor is white-on-white until this lands (`#147`). **Rollback:** the previous `dist` and the previous `.next` standalone are kept beside the new ones and restored by symlink swap; the Next env change is reverted by restoring the env file it edited.
+**Exit:** both builds rc=0, the served admin bundle contains a chunk referencing `crm/clients`, `restnest.ca/owners` answers 200, and `/management` + `/api/inquiries` are byte-comparable to before. The alias moves the last clause: it repaints eight pre-CRM admin surfaces, so the parity check now has to be read alongside a screenshot pass of the **sidebar and the guest editor** rather than assumed invisible — the selected-amenity chip in the guest editor is white-on-white until this lands (`#147`). **Rollback:** as measured on the box at 15:40Z, not as assumed — `/var/www/restnest-prod-admin` is a **plain directory** (nginx `root` at `/etc/nginx/sites-enabled/restnest-prod-admin:17`, 3.9 MB, served files byte-named from `/root/restnest-prod/dist`, also 3.9 MB), so there is no symlink to swap; rollback is a snapshot copy taken before the publish and an `rsync --delete` back into it. The Next side is the same shape: `.next` is 212 MB (standalone 139 MB) on a filesystem with 362 GB free, so the previous build is kept by copying the whole `.next` aside, and the env change is reverted by restoring the file it edited (`restnest-nextjs/.env.production`, mode 0600, 2,810 B, 57 lines, `RESTNEST_API_ORIGIN` present **0** times across all four env files).
+
+**The sequence, as measured (nothing below is invented from the staging flow).** Five steps, each with the
+line that proves it worked and the line that undoes it. The port needs no token; only step 5's gate run does.
+
+1. **Write the tree.** `PROD_PORT_GO=1 PROD_PORT_DIRTY_OK=1 TARGET=/root/restnest-prod
+   SOURCE=/root/restnest-main SCRATCH=/root/scratch bash scripts/crm-prod-port.sh`, logged. It creates 21 files,
+   patches 5 at the anchors re-measured today (`App.tsx` `default:` at line 139, `Sidebar.tsx` `crmItems` at 30,
+   `restnest-admin.ts` `RestnestApiError` at 25, `tsconfig.app.json` `moduleDetection` at 13,
+   `tailwind.config.js` `gold` at 19), takes 0600 byte-exact backups + a MANIFEST, builds in a `/root/scratch`
+   copy and refuses if any control fails. Its own printed `PROD_PORT_RESTORE=` line is the undo; there is no
+   second rollback mechanism to remember.
+2. **Snapshot what is served.** `cp -a /var/www/restnest-prod-admin /root/scratch/restnest-prod-admin-before-crm-$STAMP`
+   and `cp -a /root/restnest-prod/restnest-nextjs/.next /root/scratch/restnest-next-before-crm-$STAMP`, then verify
+   both by `du -sh` (3.9M / 212M) before touching either. Undo = `rsync -a --delete` the first back, restore the
+   second, `systemctl restart restnest-prod`.
+3. **Build and publish the admin SPA.** `cd /root/restnest-prod && npm run build` (`tsc -b && vite build`, node
+   v24.23.0 / npm 11.21.3, `node_modules` present), then `rsync -a --delete dist/ /var/www/restnest-prod-admin/`.
+   Checks, all three against the **served** files rather than the build log: a chunk matching
+   `assets/CrmPanel-*.js` exists in `/var/www/restnest-prod-admin/assets`; `grep -c restnest-staging` over those
+   chunks is **0**; `bash scripts/tw-dead-classes.sh /var/www/restnest-prod-admin/assets <served index-*.css>`
+   prints nothing, which is `#147` closing in the artefact and is exactly the pair the gate's G4/G10 re-measure.
+4. **Build and restart the site.** Back up `.env.production` first (it is the owner's file, 0600), append
+   `RESTNEST_API_ORIGIN=https://content.restnest.ca`, then `cd restnest-nextjs && npm run build`. `next.config.js:3`
+   is `output: 'standalone'`, and the current standalone already carries `server.js`, `package.json`,
+   `node_modules`, `public` **and its own `.env.production`**, so the key must be in the file *before* the build
+   or the running process reads a stale copy; sync `.next/static` and `public/` into the standalone tree
+   afterwards, and confirm `.next/standalone/.env.production` contains the key. `systemctl restart restnest-prod`
+   (currently MainPID 2700625, active since 15:23:02 CET on 12-18), then `curl -sw '%{http_code}'
+   http://127.0.0.1:3002/owners` must say 200 while `/management` still says 200.
+5. **Re-run the parity check and the gate.** `bash scripts/compare-prod-parity.sh` (`/root/restnest-main`,
+   10,563 B, unchanged since 12-16) so nothing unrelated moved, then the token-bearing gate run at a terminal.
 
 ### P4 — the production gate
 `scripts/qa-crm-prod-check.sh` — written, and deliberately **not** a copy of the staging gate. The original P4 sketch assumed staging-style probe identities (`qa-crm-*@restnest.local`), a credential swap and a teardown; against production that design is unacceptable rather than merely untidy: the agent rows are the team's live working set, a credential swap that dies mid-run locks a colleague out of their own panel, and any created client is a fake lead someone has to delete. So this gate proves the deployment **by observation and never by use**: no D1 statement that is not a SELECT or the read-only `pragma_table_info`, no wrangler write, no file created, no credential minted, typed, swapped or read, and no login at all.
