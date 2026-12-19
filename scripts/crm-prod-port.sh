@@ -229,7 +229,13 @@ python3 - "$TARGET" <<'PY'
 import os, re, sys
 t = sys.argv[1]
 def lines(rel):
-    return open(os.path.join(t, rel), encoding='utf-8', errors='ignore').read().split('\n')
+    # A missing file is a failed check, not a traceback: every anchor below requires at least one
+    # match, so returning nothing makes the run report "[FAIL] <file> <anchor>: line -" and refuse
+    # before writing — which is the sentence an operator needs on the box at P3.
+    p = os.path.join(t, rel)
+    if not os.path.isfile(p):
+        return []
+    return open(p, encoding='utf-8', errors='ignore').read().split('\n')
 checks = []
 app = lines('src/App.tsx')
 lazy = [i for i, l in enumerate(app) if re.match(r'^const \w+ = lazy\(', l)]
