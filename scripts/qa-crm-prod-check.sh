@@ -329,7 +329,7 @@ line "F. the public /owners page and the API route that fronts it"
 req 'F1 GET /owners on the live site' '200' "$SITE/owners"
 check 'F2 the specialist heading rendered'   '1' "$(hits "$BODY" 'Talk to a RestNest Owner Specialist')"
 check 'F3 the honeypot field is in the HTML' '1' "$(hits "$BODY" 'company_website')"
-check 'F4 the city options rendered'         '1' "$(hits "$BODY" 'Vancouver')"
+check 'F4 the city select renders its options' '1' "$(hits "$BODY" '<option value="Vancouver"')"
 check 'F5 no staging hostname in the page'   '0' "$(grep -c 'restnest-staging' "$BODY" 2>/dev/null | tr -d ' ')"
 req 'F6 the enquiry proxy route is mounted'  '405' -X GET "$SITE/api/owner-enquiries"
 # The origin claim is proven from the compiled artifact, never from an env file: whatever
