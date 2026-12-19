@@ -7,6 +7,21 @@
 #   echoed. It needs Workers + D1 + R2 scopes (the extended phase-6 token).
 #   Verification only (no deploy): SKIP_DEPLOY=1 bash scripts/deploy-worker-prod.sh
 #
+# Blast-radius flags (added 2026-12-19, because the CRM deploy is not the cutover):
+#   CRM_ONLY=1        sets the three below and says so. This is what P2 in
+#                     docs/operations/PRODUCTION_OWNER_CRM_PHASE1_PLAN.md runs: ship code, probe.
+#   SKIP_RESOURCES=1  no D1/R2 create-if-missing calls
+#   SKIP_MIGRATIONS=1 do not touch the schema from here (the CRM migration has its own
+#                     dump-first script: scripts/crm-db-migrate-prod.sh)
+#   SKIP_SECRETS=1    no secret list/put at all, neither the runner token nor the bridge key
+#   APPLY_MIGRATIONS=1  the only way step 2 will apply anything on its own initiative
+#
+# Without APPLY_MIGRATIONS, step 2 lists what is pending and **stops** rather than
+# applying it: `wrangler d1 migrations apply` takes every pending file, and on 2026-12-19
+# production had 0012 pending — so the plain deploy command would have created the CRM's
+# three PII tables with no dump taken first, which is the one thing the migration script
+# exists to prevent.
+#
 # What it does, in order:
 #   1. create-if-missing: D1 restnest-prod-content and R2 restnest-prod-media
 #      (the D1 id is written into worker/wrangler.prod.toml by the script)
@@ -39,6 +54,20 @@ RUNNER_ENV="/etc/restnest/content-runner-prod.env"
 SUPABASE_HOST="supabase.restnest.ca"
 ADMIN_BUNDLE_DIR="/var/www/restnest-prod-admin/assets"
 FAILED=0
+SKIP_RESOURCES="${SKIP_RESOURCES:-0}"
+SKIP_MIGRATIONS="${SKIP_MIGRATIONS:-0}"
+SKIP_SECRETS="${SKIP_SECRETS:-0}"
+APPLY_MIGRATIONS="${APPLY_MIGRATIONS:-0}"
+if [[ "${CRM_ONLY:-0}" == "1" && -z "${SKIP_DEPLOY:-}" ]]; then
+  SKIP_RESOURCES=1; SKIP_MIGRATIONS=1; SKIP_SECRETS=1
+  echo '==> CRM_ONLY=1: code + probes only. No resource creation, no migration apply'
+  echo '    (schema: bash scripts/crm-db-migrate-prod.sh — it dumps before it writes),'
+  echo '    no secret put/swap. The deploy output is recorded for the rollback id.'
+fi
+# A durable record of what the deploy reported: the version id is the rollback, and
+# an ssh session that closes should not be able to lose it.
+SCRATCH_DIR="${SCRATCH_DIR:-$([[ -d /root/scratch ]] && echo /root/scratch || echo "${TMPDIR:-/tmp}")}"
+RUN_LOG="${RUN_LOG:-$SCRATCH_DIR/deploy-worker-prod-$(date -u +%Y%m%dT%H%M%SZ).log}"
 
 probe_body="$(mktemp "${TMPDIR:-/tmp}/restnest-prod-probe-body.XXXXXX")"
 trap 'rm -f "$probe_body"' EXIT
@@ -63,7 +92,11 @@ toml_var() { # <name> -> value from the prod toml
 
 # --- 1. create-if-missing ---------------------------------------------------
 echo "==> resources"
-if [[ -z "${SKIP_DEPLOY:-}" ]]; then
+if [[ -n "${SKIP_DEPLOY:-}" ]]; then
+  echo '  SKIP_DEPLOY set: resource creation skipped'
+elif [[ "$SKIP_RESOURCES" == "1" ]]; then
+  echo "  SKIP_RESOURCES: no d1 create, no r2 bucket create (existing: $(toml_var database_name) / $(toml_var database_id))"
+else
   cd "$WORKER_DIR"
   DB_ID="$(toml_var database_id)"
   if [[ -n "$DB_ID" ]]; then
@@ -94,20 +127,39 @@ PYEOF
   else
     printf '  R2 restnest-prod-media: %s\n' "$(printf '%s' "$BUCKET_OUT" | tail -1)"
   fi
-else
-  echo '  SKIP_DEPLOY set: resource creation skipped'
 fi
 
 # --- 2. migrations ----------------------------------------------------------
-if [[ -z "${SKIP_DEPLOY:-}" ]]; then
-  echo '==> migrate the prod D1 (0001-0010)'
-  (cd "$WORKER_DIR" && npx wrangler d1 migrations apply restnest-prod-content --remote -c wrangler.prod.toml)
+# `d1 migrations apply` takes EVERY pending file, so running it here on 2026-12-19 would
+# have created crm_agents/crm_agent_cities/crm_clients before any dump existed. The schema
+# is not this script's job unless it is told, in as many words, that it is.
+echo '==> migrations'
+if [[ -n "${SKIP_DEPLOY:-}" ]]; then
+  echo '  SKIP_DEPLOY set: not inspected'
+elif [[ "$SKIP_MIGRATIONS" == "1" ]]; then
+  echo '  SKIP_MIGRATIONS=1: the schema is untouched by this run'
 else
-  echo '==> SKIP_DEPLOY set: migrations skipped'
+  PENDING="$( (cd "$WORKER_DIR" && npx wrangler d1 migrations list "$(toml_var database_name)" --remote -c wrangler.prod.toml 2>&1) || true)"
+  PENDING_NAMES="$(printf '%s' "$PENDING" | grep -oE '^[0-9]{4}_[A-Za-z0-9_]+\.sql' | sort -u || true)"
+  if [[ -z "$PENDING_NAMES" ]]; then
+    echo '  nothing pending according to wrangler'
+  elif [[ "$APPLY_MIGRATIONS" == "1" ]]; then
+    echo "  APPLY_MIGRATIONS=1, pending:"
+    printf '%s\n' "$PENDING_NAMES" | sed 's/^/    /'
+    (cd "$WORKER_DIR" && npx wrangler d1 migrations apply "$(toml_var database_name)" --remote -c wrangler.prod.toml)
+  else
+    echo '  [STOP] migrations are pending and this script does not apply them implicitly:'
+    printf '%s\n' "$PENDING_NAMES" | sed 's/^/    pending  /'
+    echo '    the CRM one has its own guarded path — it exports the database first and refuses'
+    echo '    to write if that dump is missing, empty, unreadable or not mode 0600:'
+    echo '      PROD_CRM_GO=1 bash scripts/crm-db-migrate-prod.sh'
+    echo '    a deliberate apply of everything pending: APPLY_MIGRATIONS=1 (re-run)'
+    exit 1
+  fi
 fi
 
 # --- 3. runner secret -------------------------------------------------------
-if [[ -z "${SKIP_DEPLOY:-}" ]]; then
+if [[ -z "${SKIP_DEPLOY:-}" && "$SKIP_SECRETS" != "1" ]]; then
   echo '==> runner secret'
   cd "$WORKER_DIR"
   if [[ -f "$RUNNER_ENV" && "$(stat -c '%a' "$RUNNER_ENV")" == "600" ]]; then
@@ -126,7 +178,7 @@ if [[ -z "${SKIP_DEPLOY:-}" ]]; then
     echo "  [warn] $RUNNER_ENV missing or not 600 -- install the prod runner first, then re-run to push its token"
   fi
 else
-  echo '==> SKIP_DEPLOY set: secret step skipped'
+  echo '==> secret step skipped (SKIP_DEPLOY or SKIP_SECRETS)'
 fi
 
 # --- 3b. bridge secret (Supabase anon key) ----------------------------------
@@ -135,7 +187,7 @@ fi
 # git-tracked toml var. It is extracted from the public bundle - no env file is
 # ever read - and only accepted when it decodes to an anon role whose iss is the
 # self-hosted default `supabase` or carries the configured host. A missing or ambiguous bundle leaves the bridge answering 503.
-if [[ -z "${SKIP_DEPLOY:-}" ]]; then
+if [[ -z "${SKIP_DEPLOY:-}" && "$SKIP_SECRETS" != "1" ]]; then
   echo '==> bridge secret'
   cd "$WORKER_DIR"
   if npx wrangler secret list -c wrangler.prod.toml 2>/dev/null | grep -q '^SUPABASE_ANON_KEY'; then
@@ -172,13 +224,28 @@ PYEOF
     fi
   fi
 else
-  echo '==> SKIP_DEPLOY set: bridge secret step skipped'
+  echo '==> bridge secret step skipped (SKIP_DEPLOY or SKIP_SECRETS)'
 fi
 
 # --- 4. deploy --------------------------------------------------------------
 if [[ -z "${SKIP_DEPLOY:-}" ]]; then
-  echo '==> deploy'
-  (cd "$WORKER_DIR" && npx wrangler deploy -c wrangler.prod.toml)
+  echo "==> deploy (output recorded to $RUN_LOG)"
+  : > "$RUN_LOG" 2>/dev/null || { SCRATCH_DIR="${TMPDIR:-/tmp}"; RUN_LOG="$SCRATCH_DIR/deploy-worker-prod-$(date -u +%Y%m%dT%H%M%SZ).log"; : > "$RUN_LOG"; }
+  chmod 600 "$RUN_LOG" 2>/dev/null || true
+  { echo "# deploy-worker-prod.sh $(date -u +%FT%TZ) host=$(hostname) user=$(id -un)"
+    echo "# flags: SKIP_DEPLOY=${SKIP_DEPLOY:-0} SKIP_RESOURCES=$SKIP_RESOURCES SKIP_MIGRATIONS=$SKIP_MIGRATIONS SKIP_SECRETS=$SKIP_SECRETS APPLY_MIGRATIONS=$APPLY_MIGRATIONS CRM_ONLY=${CRM_ONLY:-0}"
+    (cd "$WORKER_DIR" && npx wrangler deployments list -c wrangler.prod.toml 2>&1 | head -40) | sed 's/^/# pre-deploy deployments: /'; } >> "$RUN_LOG"
+  (cd "$WORKER_DIR" && npx wrangler deploy -c wrangler.prod.toml 2>&1) | tee -a "$RUN_LOG"
+  NEW_VERSION="$(grep -oiE 'Version[ -]?ID:? ?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$RUN_LOG" | tail -1 | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | tail -1 || true)"
+  if [[ -n "$NEW_VERSION" ]]; then
+    printf '  deployed version id: %s\n' "$NEW_VERSION"
+    printf '  rollback — restores the previous bundle, the schema is not touched:\n'
+    printf '    (cd %s && npx wrangler rollback %s -c wrangler.prod.toml)\n' "$WORKER_DIR" "$NEW_VERSION"
+    printf '  recorded in %s\n' "$RUN_LOG"
+  else
+    printf '  [warn] no version id parsed from %s — list them before rolling back:\n' "$RUN_LOG"
+    printf '    (cd %s && npx wrangler deployments list -c wrangler.prod.toml)\n' "$WORKER_DIR"
+  fi
 else
   echo '==> SKIP_DEPLOY set: verifying only'
 fi
