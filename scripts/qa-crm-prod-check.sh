@@ -29,6 +29,14 @@
 #   H  the ledger from B re-read: identical, which is this gate's own proof that it wrote
 #      nothing
 #
+# READING A FAIL RIGHT. A probe whose answer differs from its expectation is retried once after
+# 20 seconds and prints `[....] <label> <code>, retrying once`; a line that only agrees on the
+# retry still passes but says so, and the summary counts how many did. This is not politeness:
+# Cloudflare does not swap a Worker version atomically across the edge, and this gate's first
+# live run — 17 seconds after `wrangler deploy` — reported C3, C8 and D7 as 404 while the
+# requests minutes later answer 401 (KNOWN_ISSUES #152). A stale-bundle answer is a propagation
+# fact, not a security finding; `NO_RETRY=1` disables it when you want the raw first answer.
+#
 # WHAT IT TOUCHES. HTTP GETs, two OPTIONS preflights, and exactly three POSTs to
 # /api/owner-enquiries whose bodies the Worker rejects before any insert (invalid JSON,
 # a filled honeypot, an out-of-enum value). The only persisted effect is the IP rate-limit
@@ -78,6 +86,7 @@ RUN_ID="$(date +%s)"
 FAILED=0
 SKIPPED=0
 PREREQ=0
+RETRIED=0
 SKIP_REASON=''
 
 # ---- guards ---------------------------------------------------------------
@@ -131,10 +140,25 @@ check() { # <label> <expected> <actual>
 req() { # <label> <expected-codes-regex> <curl args...> -> status in $CODE, body in $BODY
   local label="$1" expected="$2"; shift 2
   if [[ -n "$SKIP_REASON" ]]; then printf '  [skip] %-52s %s\n' "$label" "$SKIP_REASON"; SKIPPED=$((SKIPPED + 1)); CODE=000; return; fi
-  CODE=$(curl -s -m 25 -o "$BODY" -w '%{http_code}' "$@") || CODE=000
-  [[ "$CODE" =~ ^[0-9]{3}$ ]] || CODE=000
-  if [[ "$CODE" =~ ^($expected)$ ]]; then
-    printf '  [ok  ] %-52s %s\n' "$label" "$CODE"
+  local attempt rc
+  for attempt in 1 2; do
+    CODE=$(curl -s -m 25 -o "$BODY" -w '%{http_code}' "$@") || CODE=000
+    [[ "$CODE" =~ ^[0-9]{3}$ ]] || CODE=000
+    if [[ "$CODE" =~ ^($expected)$ ]]; then rc=0; else rc=1; fi
+    [[ "$rc" == 0 || "$attempt" == 2 || -n "${NO_RETRY:-}" ]] && break
+    # A Worker version is not swapped in atomically across Cloudflare's edge. The first live
+    # run of this gate executed 17 seconds after `wrangler deploy` finished and three CRM lines
+    # answered 404 `{"error":"not_found"}` — the *previous* bundle — while the identical request
+    # minutes later answers 401 (re-measured: 5/5 stable on each of the three paths). A race
+    # must not be recorded as a security finding, and it must not be invisible either, so the
+    # retry is printed rather than swallowed; `RETRY_SLEEP=<seconds>` shortens the wait and
+# `NO_RETRY=1` disables the retry outright.
+    printf '  [....] %-52s %s, retrying once (bundle may still be propagating)\n' "$label" "$CODE"
+    RETRIED=$((RETRIED + 1))
+    sleep "${RETRY_SLEEP:-20}"
+  done
+  if [[ "$rc" == 0 ]]; then
+    if [[ "$attempt" == 2 ]]; then printf '  [ok  ] %-52s %s (agreed on retry)\n' "$label" "$CODE"; else printf '  [ok  ] %-52s %s\n' "$label" "$CODE"; fi
   else
     printf '  [FAIL] %-52s %s (want %s) %.90s\n' "$label" "$CODE" "$expected" "$(head -c 512 "$BODY" | LC_ALL=C tr -cd ' -~')"
     FAILED=$((FAILED + 1))
@@ -294,7 +318,18 @@ check 'D4 the CSRF header is permitted'        '1' "$(hcount "$HDR" 'access-cont
 req 'D5 a foreign-origin preflight is answered' '204' -D "$HDR" -o /dev/null -X OPTIONS \
   -H 'Origin: https://qa-foreign-origin.example' -H 'Access-Control-Request-Method: POST' "$WORKER/api/owner-enquiries"
 check 'D6 the foreign origin gets NO allow-origin' '0' "$(hcount "$HDR" 'access-control-allow-origin')"
-api 'D7 a foreign-origin read is not served'   '401' GET '/crm/clients'
+# D7 used to be `api 'D7 …' '401' GET '/crm/clients'` — the same request as C2, labelled as a
+# foreign-origin test it never made. A line's label is a claim about its own code; here the claim
+# was false and the pass was unearned. It now sends the foreign origin and reads the headers back.
+: > "$HDR"
+req 'D7 a foreign-origin read is refused'   '401' -D "$HDR" -H 'Origin: https://qa-foreign-origin.example' -X GET "$WORKER/crm/clients"
+if [[ "$CODE" == 000 ]]; then
+  # An empty header file is not evidence of absence: without this guard a *skipped* D7 would
+  # make D8 pass by counting zero headers in a file no request ever wrote to.
+  prereq 'D8  ...and gets no allow-origin header' 'not evaluated: D7 — no response headers were fetched'
+else
+  check 'D8  ...and gets no allow-origin header' '0' "$(hcount "$HDR" 'access-control-allow-origin')"
+fi
 
 # ===========================================================================
 line "E. the public enquiry endpoint stores nothing that it rejects"
@@ -378,6 +413,7 @@ SKIP_REASON=''
 # ===========================================================================
 printf '\nqa-crm-prod: %s failure(s), %s skipped' "$FAILED" "$SKIPPED"
 [[ "$PREREQ" -gt 0 ]] && printf ' (%s of them not evaluated because an earlier assertion failed)' "$PREREQ"
+[[ "$RETRIED" -gt 0 ]] && printf '\nqa-crm-prod: %s line(s) were retried because the first answer came from a bundle still propagating — a stale answer is a rollout fact, not a guard that works sometimes' "$RETRIED"
 printf '\n'
 if [[ "$FAILED" -eq 0 ]]; then
   printf 'RESULT PASS — production answers as the CRM should, and this run wrote nothing.\n'
