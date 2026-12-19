@@ -182,9 +182,9 @@ UPDATE and read back to confirm. Staging was brought onto the same source for co
 for `auto_approved` articles and labels the reviewer line "Approved by the brand gate" instead of
 mislabeling it "Human approved"; prod admin rebuilt and pruned into `/var/www/restnest-prod-admin`.
 
-Remaining owner items: the runner still reports `publication=no image=no` until the owner self-fills
-the SUPABASE and IMAGE_API env lines (key-name count verification only), so the three queued
-publication jobs wait on that; the two gate-held drafts need a human decision (edit or re-queue).
+Remaining owner items (updated 2026-12-19): the env self-fill landed (record below) and the two
+gate-held drafts still need a human decision (edit or re-queue); the first publish awaits its own
+ADR-004 GO.
 
 ## Execution record — local image API (executed 2026-12-16)
 
@@ -199,6 +199,27 @@ API key. It speaks the runner's contract exactly: POST /v1/images/generations {m
 SDXL aspect-ratio buckets. Measured live: pipeline loads in ~21 s, one brand-cover prompt (1536x1024)
 in 190 s. Runner env handed to the owner: IMAGE_API_URL=http://127.0.0.1:7860/v1/images/generations,
 IMAGE_MODEL=sdxl-lightning-8step, IMAGE_SIZE=1536x1024, IMAGE_TIMEOUT_MS=600000; IMAGE_API_KEY is not
-needed (the loopback service ignores bearer). The SUPABASE lines are still pending for publication.
+needed (the loopback service ignores bearer). The SUPABASE lines were filled by the owner on 2026-12-19 (next record).
 
 
+
+
+## Execution record — publication env + schema contract (executed 2026-12-19)
+
+The runner env is complete: the owner filled SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (plus the four
+IMAGE_API lines). The first attempt crashed because SUPABASE_URL carried an invisible leading
+character — the https gate raised ConfigError and the unit exited 2 with USAGE. The owner rewrote
+only that line (python one-liner, dedupes, 0600 preserved); the restart's runner_start line reads
+publication=yes image=yes, and the service-role key is proven real by Supabase itself: the three
+queued publication jobs reached it and got a real Postgres answer back.
+
+That answer was 42P10 on every attempt: blog_posts had no unique constraint on slug, which the
+executor's on_conflict=slug + merge-duplicates upsert requires. The error also proves the table and
+every payload column exist (a missing column would be 42703). All three jobs went failed at
+attempts=3; nothing was written. The owner ran the read-only preflight in the SQL editor and created
+the unique index on slug. Verified write-free from the VPS: a probe POST of only {slug: <a slug
+already live>} with merge-duplicates — a no-op merge on an existing row — now plans clean (200, no
+42P10) and the row count is 1 before and after. Constraint in place, nothing written.
+
+Owner decision: hold the attempts reset. The three failed jobs stay failed; Monday's autopilot tick
+queues fresh jobs and the first publish lands then, on its own ADR-004 GO.
