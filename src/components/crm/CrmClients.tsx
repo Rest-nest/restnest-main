@@ -67,14 +67,14 @@ function CrmClientsDirectory({ onSelectClient }: { onSelectClient: (id: string |
   return (
     <div className="space-y-6">
       {/* Page header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Clients</h1>
           <p className="mt-2 text-gray-600">Owner prospects in the sales pipeline</p>
         </div>
         <Button
           onClick={() => setAddOpen(true)}
-          className="bg-restnest-gold hover:bg-restnest-gold/90 text-white"
+          className="bg-gold hover:bg-gold/90 text-white"
         >
           <Plus className="h-4 w-4 mr-2" />
           Add client
@@ -85,7 +85,7 @@ function CrmClientsDirectory({ onSelectClient }: { onSelectClient: (id: string |
       <Card>
         <CardContent className="p-6">
           <div className="flex gap-4 flex-wrap">
-            <div className="flex-1 min-w-64">
+            <div className="min-w-0 flex-1 basis-full sm:basis-64">
               <div className="relative">
                 <Search className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                 <Input
@@ -201,7 +201,7 @@ function CrmClientsDirectory({ onSelectClient }: { onSelectClient: (id: string |
                 {!searchTerm && statusFilter === 'all' && stageFilter === 'all' && cityFilter === 'all' && (
                   <Button
                     onClick={() => setAddOpen(true)}
-                    className="bg-restnest-gold hover:bg-restnest-gold/90 text-white"
+                    className="bg-gold hover:bg-gold/90 text-white"
                   >
                     <Plus className="h-4 w-4 mr-2" />
                     Add client

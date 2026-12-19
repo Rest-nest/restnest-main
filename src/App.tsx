@@ -26,8 +26,7 @@ const ReEngagementDashboard = lazy(() => import('@/components/admin/ReEngagement
 const SEOManager = lazy(() => import('@/components/admin/SEOManager').then((module) => ({ default: module.SEOManager })));
 const AccountingSystem = lazy(() => import('@/components/admin/accounting/AccountingSystem').then((module) => ({ default: module.AccountingSystem })));
 const UsersManager = lazy(() => import('@/components/admin/UsersManager').then((module) => ({ default: module.UsersManager })));
-const CrmToday = lazy(() => import('@/components/crm/CrmToday').then((module) => ({ default: module.CrmToday })));
-const CrmClients = lazy(() => import('@/components/crm/CrmClients').then((module) => ({ default: module.CrmClients })));
+const CrmPanel = lazy(() => import('@/components/crm/CrmPanel').then((module) => ({ default: module.CrmPanel })));
 
 export type AdminRole = 'super_admin' | 'admin';
 
@@ -43,7 +42,6 @@ function App() {
   const [role, setRole] = useState<AdminSessionRole | null>(null);
   const [activeSection, setActiveSection] = useState(() => localStorage.getItem('activeSection') || 'dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [crmSelectedClientId, setCrmSelectedClientId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -152,11 +150,6 @@ function App() {
     return activeSection;
   })();
 
-  const openClient = (id: string) => {
-    setCrmSelectedClientId(id);
-    setActiveSection('clients');
-  };
-
   const renderContent = () => {
     switch (effectiveSection) {
       case 'dashboard':
@@ -189,13 +182,15 @@ function App() {
         return <AccountingSystem />;
       case 'users':
         return <UsersManager currentUserId={user.id} />;
+      // Controlled view, one component instance: the sidebar's Today/Clients items
+      // drive which tab shows, CrmPanel keeps the selected client across the switch,
+      // so tabbing back to Clients still shows the open detail.
       case 'today':
-        return <CrmToday onOpenClient={openClient} />;
       case 'clients':
         return (
-          <CrmClients
-            selectedClientId={crmSelectedClientId}
-            onSelectClient={setCrmSelectedClientId}
+          <CrmPanel
+            view={effectiveSection === 'clients' ? 'clients' : 'today'}
+            onViewChange={(next) => setActiveSection(next)}
           />
         );
       default:

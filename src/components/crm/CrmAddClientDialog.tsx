@@ -318,7 +318,7 @@ export function CrmAddClientDialog({ open, onClose, onCreated }: CrmAddClientDia
             <Button
               onClick={handleSubmit}
               disabled={submitting}
-              className="bg-restnest-gold hover:bg-restnest-gold/90 text-white"
+              className="bg-gold hover:bg-gold/90 text-white"
             >
               {submitting ? (
                 <>

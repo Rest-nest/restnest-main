@@ -1,5 +1,13 @@
 // Shared Owner CRM UI helpers — badge colors, date formatting, reusable client card.
 // Used by CrmToday and CrmClients so stage/status/due rendering stays consistent.
+//
+// Colour token: this surface uses `gold` (`bg-gold`, `text-gold`), not `restnest-gold`.
+// tailwind.config.js defines the brand colour as a top-level `gold: '#ac9576'`, so
+// `*-restnest-gold` matches nothing and silently renders as the default — which is how
+// the "Open" button on the Today card came to be white text on white. 46 uses of the
+// dead name remain elsewhere in this app and in the production tree; they are a separate
+// decision (one theme block would light them all up at once), and the CRM screens are not
+// the place to make it. Do not "align" these classes back to restnest-gold.
 
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';

@@ -281,12 +281,12 @@ export function CrmClientDetail({ id, onBack }: CrmClientDetailProps) {
                     </span>
                   )}
                   {client.email && (
-                    <a href={`mailto:${client.email}`} className="flex items-center gap-1 hover:text-restnest-gold">
+                    <a href={`mailto:${client.email}`} className="flex items-center gap-1 hover:text-gold">
                       <Mail className="h-3.5 w-3.5" />{client.email}
                     </a>
                   )}
                   {client.phone && (
-                    <a href={`tel:${client.phone}`} className="flex items-center gap-1 hover:text-restnest-gold">
+                    <a href={`tel:${client.phone}`} className="flex items-center gap-1 hover:text-gold">
                       <Phone className="h-3.5 w-3.5" />{client.phone}
                     </a>
                   )}
@@ -378,7 +378,7 @@ export function CrmClientDetail({ id, onBack }: CrmClientDetailProps) {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
-              <CalendarCheck2 className="h-5 w-5 text-restnest-gold" />
+              <CalendarCheck2 className="h-5 w-5 text-gold" />
               Next follow-up
             </CardTitle>
           </CardHeader>
@@ -405,7 +405,7 @@ export function CrmClientDetail({ id, onBack }: CrmClientDetailProps) {
               onClick={handleFollowUpSave}
               disabled={followUpSaving}
               size="sm"
-              className="bg-restnest-gold hover:bg-restnest-gold/90 text-white"
+              className="bg-gold hover:bg-gold/90 text-white"
             >
               {followUpSaving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
               Save follow-up
@@ -416,7 +416,7 @@ export function CrmClientDetail({ id, onBack }: CrmClientDetailProps) {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
-              <Send className="h-5 w-5 text-restnest-gold" />
+              <Send className="h-5 w-5 text-gold" />
               Proposal
             </CardTitle>
           </CardHeader>
@@ -455,7 +455,7 @@ export function CrmClientDetail({ id, onBack }: CrmClientDetailProps) {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
-            <MessageSquare className="h-5 w-5 text-restnest-gold" />
+            <MessageSquare className="h-5 w-5 text-gold" />
             Add note
           </CardTitle>
         </CardHeader>
@@ -516,7 +516,7 @@ export function CrmClientDetail({ id, onBack }: CrmClientDetailProps) {
             onClick={handleAddNote}
             disabled={noteSaving}
             size="sm"
-            className="bg-restnest-gold hover:bg-restnest-gold/90 text-white"
+            className="bg-gold hover:bg-gold/90 text-white"
           >
             {noteSaving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <MessageSquare className="h-4 w-4 mr-2" />}
             Add note
@@ -528,7 +528,7 @@ export function CrmClientDetail({ id, onBack }: CrmClientDetailProps) {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
-            <FileText className="h-5 w-5 text-restnest-gold" />
+            <FileText className="h-5 w-5 text-gold" />
             Activity history
           </CardTitle>
         </CardHeader>
@@ -815,7 +815,7 @@ function EditContactDialog({ open, client, onClose, onSaved }: EditContactDialog
             <Button
               onClick={handleSave}
               disabled={saving || !form.first_name.trim()}
-              className="bg-restnest-gold hover:bg-restnest-gold/90 text-white"
+              className="bg-gold hover:bg-gold/90 text-white"
             >
               {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
               Save changes

@@ -100,13 +100,13 @@ export function CrmToday({ onOpenClient }: CrmTodayProps) {
 
       {/* Start with this */}
       {startWith && (
-        <Card className="border-l-4 border-l-restnest-gold">
+        <Card className="border-l-4 border-l-gold">
           <CardContent className="p-5">
             <div className="flex items-start justify-between">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 mb-1">
-                  <CalendarCheck2 className="h-4 w-4 text-restnest-gold" />
-                  <span className="text-xs font-medium text-restnest-gold uppercase tracking-wider">Start with this</span>
+                  <CalendarCheck2 className="h-4 w-4 text-gold" />
+                  <span className="text-xs font-medium text-gold uppercase tracking-wider">Start with this</span>
                 </div>
                 <h3 className="font-semibold text-gray-900">{clientName(startWith)}</h3>
                 <div className="flex flex-wrap items-center gap-2 mt-1 text-sm text-gray-500">
@@ -132,7 +132,7 @@ export function CrmToday({ onOpenClient }: CrmTodayProps) {
               <Button
                 size="sm"
                 onClick={() => onOpenClient(startWith.id)}
-                className="bg-restnest-gold hover:bg-restnest-gold/90 text-white flex-shrink-0"
+                className="bg-gold hover:bg-gold/90 text-white flex-shrink-0"
               >
                 Open
               </Button>
@@ -145,7 +145,7 @@ export function CrmToday({ onOpenClient }: CrmTodayProps) {
       <Card>
         <CardContent className="p-6">
           <div className="flex gap-4 flex-wrap">
-            <div className="flex-1 min-w-64">
+            <div className="min-w-0 flex-1 basis-full sm:basis-64">
               <div className="relative">
                 <Search className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                 <Input

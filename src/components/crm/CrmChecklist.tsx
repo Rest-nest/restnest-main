@@ -328,7 +328,7 @@ export function CrmChecklist({ client, stage, onClientChange }: CrmChecklistProp
             <Button
               onClick={handleContinue}
               disabled={advancing || saving}
-              className="bg-restnest-gold hover:bg-restnest-gold/90 text-white"
+              className="bg-gold hover:bg-gold/90 text-white"
             >
               {advancing ? (
                 <>

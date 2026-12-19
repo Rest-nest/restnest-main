@@ -21,7 +21,7 @@ export function CrmScriptPanel({ stage }: CrmScriptPanelProps) {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-lg">
-          <MessageSquare className="h-5 w-5 text-restnest-gold" />
+          <MessageSquare className="h-5 w-5 text-gold" />
           {stage.scriptLabel}
         </CardTitle>
       </CardHeader>
