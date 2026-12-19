@@ -1,5 +1,33 @@
 # Changelog
 
+## 2026-12-19 01:40 UTC — P2 was asked for, could not run, and turned out to be about to migrate the database it was not supposed to touch
+
+The owner's instruction was to run P2 (the Worker deploy) before settling G4/`#147`. Two things came out of preparing it.
+
+**P2 cannot run yet, for one reason.** On the box: `wrangler whoami` → *"You are not authenticated"*, no token file, no `CLOUDFLARE*` variable in a login shell. `scripts/deploy-worker-prod.sh` prompts with hidden input, so the token is the owner's to type **on the box** — Workers + D1 + R2 scopes — never into chat and never into a command line where shell history would keep it. Nothing was worked around: no deploy, no migration, no secret write, production untouched.
+
+**The command this plan printed for P2 was unsafe.** It was `bash scripts/deploy-worker-prod.sh`, and unflagged its step 2 is `wrangler d1 migrations apply`, which takes *every* pending file. That line was written when the production D1 was empty, where "apply everything pending" equals "apply what I mean"; production's ledger now holds migrations 1–11 (`/tmp/crm-prod-preflight-v2-1797634854.log`) and the repo holds `0012_owner_crm.sql`, so P2 would have created `crm_clients`, `crm_agents` and `crm_agent_cities` as a side effect of shipping code — skipping the export that `scripts/crm-db-migrate-prod.sh` takes first and that is the only rollback artefact for CRM PII (`#143`). Written up as `#151`.
+
+**What changed in the script** (`80b4fb0`, then `3f5a74c`):
+
+| change | effect |
+| --- | --- |
+| `CRM_ONLY=1` → `SKIP_RESOURCES` + `SKIP_MIGRATIONS` + `SKIP_SECRETS` | P2 is code + probes; the schema keeps its own dump-first script |
+| step 2 lists pending migrations and **stops** unless `APPLY_MIGRATIONS=1` | an implicit schema write is no longer reachable by forgetting a flag |
+| the deploy writes to a 0600 `RUN_LOG` under a pre-deploy `deployments list`, and the version id is parsed from it | the rollback id survives the ssh session that made it, and prints as a ready command |
+| no id parseable → prints `deployments list`, never an id | a rollback line cannot cite a version that was never deployed |
+| `DNS_READY` defaults to **1** | the browser-facing origin is no longer an optional probe |
+
+That last row came from the same read: the three `content.restnest.ca` probes were gated behind `DNS_READY` **unset by default**, with a comment saying the record is created after G6b — a cutover milestone long past. So the origin the admin SPA actually uses, and the only one carrying the session cookie, was skippable, while `workers.dev` was mandatory: a deploy broken for users could print "all probes passed".
+
+**Rehearsal** (`.local/deploy-prod-h/`, gitignored: a stub `npx` logging every wrangler subcommand, a stub `curl` answering the probe layer) — **8 scenarios / 38 assertions / 0 failures**, `/tmp/deploy-prod-h-dns-31420.log` (local, 3,029 B, mtime 01:36 UTC, sha256 `4fb73506…`, rc=0) and `/root/scratch/deploy-prod-h-box-dns-20261219T013809Z.log` (box, Linux bash 5.2, 2,964 B, mtime 01:38 UTC, sha256 `88563a9b…`, rc=0). The assertions count **calls**, not sentences: `CRM_ONLY` must yield exactly one `deploy` and zero `d1 create`/`secret`/`migrations` lines; the pending-migrations scenario must yield zero of both; `dns0` must issue **zero** requests to `content.restnest.ca` while the default issues exactly three. Mutation control: guard deleted → the refusal scenario exits **rc=0 having deployed**, failing "no deploy happened got 1 want 0" (`/tmp/deploy-prod-h-mutation2-1797643899.log`, 622 B, 01:31 UTC) — so the stop, not the wording, is what is load-bearing.
+
+**Read-only re-verification against real production** (no token, `SKIP_DEPLOY=1`, so zero `npx wrangler` lines in the log): `/root/scratch/prod-worker-probes-dnsdefault-20261219T013832Z.log` — 2,806 B, mtime 01:38 UTC, sha256 `1220674b…`, rc=0, **24 probes / 0 failures**, ending `all probes passed`. The three new defaults pass on the live bundle: `content host serves worker health 200 {"ok":true,"service":"restnest-prod-api","environment":"production"}`, `content host admin read needs session 401 {"error":"unauthenticated"}`, `content host login open 401`. Its sha256 is **identical** to `/tmp/prod-worker-probes-dnshost-1797644004.log`, the run made an hour earlier by passing `DNS_READY=1` explicitly — `cmp` confirms byte-identical, which is the proof that the default now reproduces what only a flag used to produce.
+
+**Order, since P2 was asked for before P1.** `requireCrmUser` (`worker/src/index.ts:3853`) returns 401 from `getSessionUser` **before** any `crm_*` statement, so every anonymous request — all the gate sends, all a stranger can send — behaves the same with or without the schema, and P2-before-P1 keeps section C's 401 exit condition honest. A logged-in admin in that gap is the one difference: `crmAgentQuery` runs against a table that does not exist yet, which reads as an error rather than data and disappears when P1 runs. Survivable, but with one token session the safe order is still P1 → P2.
+
+**Not done, unchanged:** no deploy, no migration, no secret, no port into `/root/restnest-prod`, no DNS, no Supabase change. `/root/restnest-prod` is still `1f09ce7` with its 46 uncommitted paths. Docs updated in the same commit as this entry: plan §2 starting-state row, the whole P2 section, `KNOWN_ISSUES` `#151` and `#144`'s tail, `PROJECT_STATUS` stamp. **P2 now waits on one keystroke, not on work.**
+
 ## 2026-12-19 01:16 UTC — the production gate runs live for the first time: 23 correct failures, and two assertions that had to be rewritten
 
 `scripts/qa-crm-prod-check.sh` ran on the box against real production, read-only, with no Cloudflare token. Three times, because the first two runs each proved one of its own lines worthless:
