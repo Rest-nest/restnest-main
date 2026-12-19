@@ -223,3 +223,19 @@ already live>} with merge-duplicates — a no-op merge on an existing row — no
 
 Owner decision: hold the attempts reset. The three failed jobs stay failed; Monday's autopilot tick
 queues fresh jobs and the first publish lands then, on its own ADR-004 GO.
+
+
+## Execution record — D-023 claim applied (executed 2026-12-19)
+
+The bridge is live and fail-closed end to end: POST /auth/bridge with no token answers 400
+invalid_json, a wrong body shape answers token_required, and a garbage supabaseToken answers 403
+panel_denied — the last proving the Worker verified against Supabase with the anon key (the
+SUPABASE_ANON_KEY Worker secret is set) and only the claim check denied entry. The claim was applied
+through the GoTrue admin API by a staged script (/root/scratch/d023-claim.mjs) that reads the runner
+env at runtime and prints status/email/claim only: info@restnest.ca answered 200 with
+app_metadata.restnest_panel = super_admin (merged, so prior metadata survives). The production auth
+roster is four users — cavernacentral@gmail.com, beatricecaryl@gmail.com, accounting@restnest.ca,
+info@restnest.ca — and hudsonargollo@gmail.com is NOT in it (the D-021 roster predates the cutover).
+Owner decision: the panel claim stays on info@restnest.ca alone; no account is created for the
+gmail. The end-to-end proof is the owner opening Content Studio at admin.restnest.ca — the bridge
+mints the panel session from the Supabase login, so there is no sign-in card and no panel_denied.
