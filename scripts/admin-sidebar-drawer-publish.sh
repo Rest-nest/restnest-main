@@ -13,9 +13,11 @@
 # files on disk under the vhost root, plus two HTTP 200s for the entry chunk and the stylesheet the
 # index actually references.
 #
-# THE NEGATIVE CONTROL. The snapshot is checked for the absence of `.dashboard-sidebar.open` in the
-# stylesheet it is about to replace. If that rule is already in what is served, the repair is not new
-# and this script is publishing something else — so it reports that instead of claiming a fix.
+# THE NEGATIVE CONTROL. The snapshot's JS chunk is checked for the ABSENCE of the `&&"open"` argument
+# the patch inserts. If the chunk already carries it, the repair is not new and this script is
+# publishing something else — so it reports that instead of claiming a fix. The chunk, not the
+# stylesheet: .dashboard-sidebar.open has been compiled out of the owner's src/index.css all along, so
+# its presence in the CSS proves nothing about whether the component ever applies the class.
 #
 # DRY RUN IS THE DEFAULT, and it writes nothing but a snapshot. Without PUBLISH_GO=1 the patch script
 # runs in its own dry-run mode, so the owner's source tree is not touched either, and the steps that
