@@ -1,5 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { Award as AwardIcon, ArrowRight, CheckCircle2, Plus, ShieldCheck, X } from 'lucide-react';
 import type { PortalGuestProfile } from './PortalGuestDialog';
 import { supabase } from '../../lib/supabase';
 import { POINTS_PER_CAD, REDEEM_POINTS_PER_CAD, STAY_REDEMPTION_PERCENT } from '../../../restnest-nextjs/src/lib/guest-portal/reward-policy';
@@ -7,7 +7,7 @@ import { POINTS_PER_CAD, REDEEM_POINTS_PER_CAD, STAY_REDEMPTION_PERCENT } from '
 type Tab = 'Overview' | 'Rules' | 'Transactions' | 'Refunds' | 'Offers' | 'Support' | 'Integration';
 type Balance = { id: string; name: string; email: string; available: number; pending: number; reserved: number; member: boolean };
 type Award = { id: string; title: string; guestId: string; channel: string; eligibleCad: number; points: number; status: 'awarded' | 'pending' | 'ready' | 'excluded'; reason: string };
-type Movement = { id: string; reservation?: string | null; guestId: string; points: number; kind: string; note: string; at: string };
+type Movement = { actor?: string | null; id: string; reservation?: string | null; guestId: string; points: number; kind: string; note: string; at: string };
 type ProgrammeSettings = {
   version: number; earnRate: number; valuePer100: number; stayCap: number; serviceCap: number;
   awardDays: number; launchDate: string; commission: number; commissionBasis: 'before' | 'after';
@@ -124,6 +124,129 @@ function RewardModal({ label, onClose, children }: { label: string; onClose: () 
   );
 }
 
+function AddPointsDialog({ member, onClose, onAdded }: {
+  member: Balance;
+  onClose: () => void;
+  onAdded: (amount: number) => void;
+}) {
+  const [requestId] = useState(() => crypto.randomUUID());
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const [review, setReview] = useState(false);
+  const [category, setCategory] = useState('');
+  const [saved, setSaved] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (review || saved) heading.current?.focus();
+    else input.current?.focus();
+  }, [review, saved]);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState('');
+  const submitting = useRef(false);
+  const value = Number(amount);
+  const validAmount = /^[0-9]+$/.test(amount) && value >= 1 && value <= 1000000;
+  const valid = validAmount && !!reason.trim();
+  const title = saved ? 'Points added' : review ? 'Review points' : 'Add points';
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (submitting.current || saved || !valid) return;
+    if (!review) { setReview(true); return; }
+    submitting.current = true;
+    setBusy(true);
+    setFailure('');
+    try {
+      const { data, error } = await supabase.rpc('add_guest_reward_points', {
+        target_account: member.id, amount: value, reason: reason.trim(), request_id: requestId,
+      });
+      if (error?.code === '42501') return setFailure('Only administrators can add points.');
+      if (error?.code === 'P0002') return setFailure('This wallet is unavailable. Refresh Rewards.');
+      if (error || !data) throw new Error();
+      setSaved(true);
+      onAdded(value);
+    } catch {
+      setFailure('Could not confirm this credit. Retry here safely, or check Transactions before starting a new credit.');
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
+  return <RewardModal label={title} onClose={() => { if (!submitting.current) onClose(); }}>
+    <form onSubmit={submit} className={styles.pointsForm} aria-busy={busy}>
+      <header className="flex items-start justify-between gap-3">
+        <div>
+          <div className={styles.rewardsLabel}>
+            {saved ? <CheckCircle2 size={18} aria-hidden /> : <AwardIcon size={18} aria-hidden />}
+            RestNest Rewards
+          </div>
+          <h3 ref={heading} tabIndex={-1} className="outline-none">{title}</h3>
+        </div>
+        <button type="button" disabled={busy} onClick={onClose} aria-label="Close"
+          className="grid h-10 w-10 place-items-center rounded-full text-gray-600 hover:bg-gray-100"><X size={18} /></button>
+      </header>
+      <div className="break-words text-sm">
+        <strong>{member.name}</strong>
+        {member.name !== member.email && <p className="mt-1 text-gray-600">{member.email}</p>}
+      </div>
+      {saved ? <p role="status" className={styles.creditSuccess}>
+        <strong>+{points(value)} points</strong>
+        Recorded in Transactions and visible when the guest refreshes Rewards.
+      </p> : <dl className={styles.balanceSummary} aria-live="polite" aria-atomic="true">
+        <div><dt>Available</dt><dd>{points(member.available)}</dd></div>
+        <ArrowRight size={18} aria-hidden />
+        <div><dt>After credit</dt><dd>{points(member.available + (validAmount ? value : 0))}</dd></div>
+      </dl>}
+      {review ? <div className="text-sm">
+        <strong>Reason shown to guest</strong>
+        <p className="mt-1 whitespace-pre-wrap break-words text-gray-700">{reason.trim()}</p>
+      </div> : <>
+        <div>
+          <label htmlFor="credit-amount">Points to add</label>
+          <input id="credit-amount" ref={input} required inputMode="numeric" maxLength={7}
+            placeholder="Enter points" aria-describedby="credit-hint" aria-invalid={!!amount && !validAmount}
+            value={amount} onChange={event => setAmount(event.target.value)} />
+          <small id="credit-hint" className={amount && !validAmount ? 'text-red-700' : 'text-gray-600'}>
+            Enter a whole number from 1 to 1,000,000.
+          </small>
+        </div>
+        <div>
+          <label htmlFor="credit-reason">Reason</label>
+          <select id="credit-reason" required value={category} onChange={event => {
+            const choice = event.target.value;
+            setCategory(choice);
+            setReason(choice === 'Other' ? '' : choice);
+          }}>
+            <option disabled value="">Select a reason</option>
+            {['Goodwill', 'Compensation', 'Promotional bonus', 'Other'].map(choice =>
+              <option key={choice}>{choice}</option>)}
+          </select>
+          {category && <textarea required aria-label="Reason shown to guest" aria-describedby="credit-visibility"
+            placeholder="Enter a reason" rows={2} maxLength={200} value={reason}
+            onChange={event => setReason(event.target.value)} />}
+          <small id="credit-visibility" className="flex justify-between gap-2 text-gray-600">
+            The guest will see this reason.{category && <span>{reason.length}/200</span>}
+          </small>
+        </div>
+      </>}
+      {failure && <p role="alert" className="text-sm text-red-700">{failure}</p>}
+      <footer>
+        {saved ? <button type="button" className={styles.creditButton} onClick={onClose}>Done</button> : <>
+          <button type="button" className={secondary} disabled={busy}
+            onClick={review && !failure ? () => setReview(false) : onClose}>
+            {review && !failure ? 'Edit' : 'Cancel'}
+          </button>
+          <button type="submit" disabled={!valid || busy} className={styles.creditButton}>
+            {busy ? 'Saving...' : !review ? 'Review' : failure ? 'Retry' : `Add ${points(value)} points`}
+            {!review && <ArrowRight size={16} aria-hidden />}
+          </button>
+        </>}
+      </footer>
+    </form>
+  </RewardModal>;
+}
+
 function ProgrammeRules({ preview, draft, onChange, onSave }: {
   preview: boolean; draft: ProgrammeSettings; onChange: (next: ProgrammeSettings) => void; onSave: (event: FormEvent) => void;
 }) {
@@ -193,6 +316,7 @@ export function PortalRewards({ preview, guests, supportRequests, onOpenSupport,
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [liveRedemptions, setLiveRedemptions] = useState<LiveRedemption[]>([]);
+  const [recipient, setRecipient] = useState<Balance | null>(null);
   const [liveBalances, setLiveBalances] = useState<Balance[]>([]);
   const [liveMovements, setLiveMovements] = useState<Movement[]>([]);
   const [liveLoading, setLiveLoading] = useState(!preview);
@@ -208,7 +332,7 @@ export function PortalRewards({ preview, guests, supportRequests, onOpenSupport,
       supabase.from('guest_reward_redemptions').select(creditColumns).neq('status', 'requested').order('resolved_at', { ascending: false }).order('id').limit(100),
       supabase.from('guest_accounts').select('id,email'),
       supabase.from('guest_reward_wallets').select('account_id,balance,reserved'),
-      supabase.from('guest_reward_entries').select('id,account_id,points,kind,description,created_at,reservation_id').order('created_at', { ascending: false }).limit(200),
+      supabase.from('guest_reward_entries').select('id,account_id,points,kind,description,created_at,reservation_id,awarded_by').order('created_at', { ascending: false }).limit(200),
     ]).then(([pendingCredits, resolvedCredits, accounts, wallets, entries]) => {
       if (pendingCredits.error) throw pendingCredits.error;
       if (resolvedCredits.error) throw resolvedCredits.error;
@@ -225,7 +349,7 @@ export function PortalRewards({ preview, guests, supportRequests, onOpenSupport,
           const email = emails.get(wallet.account_id) || '';
           return { id: wallet.account_id, email, name: names.get(email.toLowerCase()) || email || 'Guest', available: Number(wallet.balance), pending: 0, reserved: Number(wallet.reserved), member: true };
         }));
-        setLiveMovements((entries.data || []).map(entry => ({ id: entry.id, reservation: entry.reservation_id, guestId: emails.get(entry.account_id) || entry.account_id, points: Number(entry.points), kind: entry.kind, note: entry.description, at: entry.created_at })));
+        setLiveMovements((entries.data || []).map(entry => ({ id: entry.id, actor: entry.awarded_by, reservation: entry.reservation_id, guestId: emails.get(entry.account_id) || entry.account_id, points: Number(entry.points), kind: entry.kind, note: entry.description, at: entry.created_at })));
       }
     }).catch(() => { if (!cancelled) setLoadError(true); })
       .finally(() => { if (!cancelled) setLiveLoading(false); });
@@ -344,7 +468,12 @@ export function PortalRewards({ preview, guests, supportRequests, onOpenSupport,
         ['Outstanding points', points(outstanding)], ['Estimated redemption cost', cad(preview ? outstanding * state.settings.valuePer100 / 100 : outstanding / REDEEM_POINTS_PER_CAD)],
         preview ? ['Pending awards', points(pending)] : ['Reserved points', points(members.reduce((sum, member) => sum + member.reserved, 0))], ['Open support', points(openSupport.length)],
       ].map(([label, value]) => <article key={label} className="restnest-card p-6"><p className="text-sm text-gray-500">{label}</p><strong className="mt-3 block font-serif text-3xl font-normal">{value}</strong></article>)}</div>
-      <section className="restnest-card p-6"><label className="block max-w-md text-sm">Search guests<input type="search" className="mt-2 w-full rounded-lg border border-gray-300 p-3" placeholder="Name or email" value={search} onChange={event => setSearch(event.target.value)} /></label><RewardPage key={search} rows={visibleMembers}>{page => <div className="mt-5 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-gray-50 [&_th]:p-3"><tr><th scope="col">Guest</th><th scope="col">Balance</th><th scope="col">Membership</th><th scope="col">Actions</th></tr></thead><tbody>{page.map(member => <tr key={member.id} className="border-b [&>td]:px-3 [&>td]:py-4"><td><strong>{member.name}</strong><p className="mt-1 text-xs text-gray-500">{member.email || 'Email unavailable'}</p></td><td>{points(member.available)} available<br />{preview && <>{points(member.pending)} pending<br /></>}{points(member.reserved)} reserved</td><td>{member.member ? 'Verified rewards account' : 'Not enrolled'}</td><td>{preview ? <div className="flex flex-wrap gap-2"><button type="button" className={secondary} onClick={() => { setAction({ kind: 'adjust', guestId: member.id }); setAmount(''); setReason(''); }}>Adjust points</button><button type="button" className={secondary} onClick={() => { setAction({ kind: 'hold', guestId: member.id }); setAmount(''); setReason(''); }}>Add hold</button>{member.reserved > 0 ? <button type="button" className={secondary} onClick={() => releaseHold(member)}>Release hold</button> : null}</div> : member.reserved > 0 ? <button type="button" className={secondary} onClick={() => { setCreditStatus('requested'); setTab('Refunds'); }}>Review points credits</button> : <span aria-label="No action available">—</span>}</td></tr>)}</tbody></table></div>}</RewardPage>{visibleMembers.length === 0 ? <p className="mt-4 text-sm text-gray-500">No rewards accounts match this search.</p> : null}</section></>}
+      <section className="restnest-card p-6"><label className="block max-w-md text-sm">Search guests<input type="search" className="mt-2 w-full rounded-lg border border-gray-300 p-3" placeholder="Name or email" value={search} onChange={event => setSearch(event.target.value)} /></label><RewardPage key={search} rows={visibleMembers}>{page => <div className="mt-5 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-gray-50 [&_th]:p-3"><tr><th scope="col">Guest</th><th scope="col">Balance</th><th scope="col">Membership</th><th scope="col">Actions</th></tr></thead><tbody>{page.map(member => <tr key={member.id} className="border-b [&>td]:px-3 [&>td]:py-4"><td><strong>{member.name}</strong><p className="mt-1 text-xs text-gray-500">{member.email || 'Email unavailable'}</p></td><td>{points(member.available)} available<br />{preview && <>{points(member.pending)} pending<br /></>}{points(member.reserved)} reserved</td><td>{member.member ? 'Verified rewards account' : 'Not enrolled'}</td><td>{preview ? <div className="flex flex-wrap gap-2"><button type="button" className={secondary} onClick={() => { setAction({ kind: 'adjust', guestId: member.id }); setAmount(''); setReason(''); }}>Adjust points</button><button type="button" className={secondary} onClick={() => { setAction({ kind: 'hold', guestId: member.id }); setAmount(''); setReason(''); }}>Add hold</button>{member.reserved > 0 ? <button type="button" className={secondary} onClick={() => releaseHold(member)}>Release hold</button> : null}</div> : <div className="flex flex-wrap gap-2">
+          {member.email && <button type="button" className={styles.creditButton} onClick={() => {
+            setNotice(''); setError(''); setRecipient(member);
+          }}><Plus size={15} aria-hidden />Add points</button>}
+          {member.reserved > 0 && <button type="button" className={secondary} onClick={() => { setCreditStatus('requested'); setTab('Refunds'); }}>Review points credits</button>}
+        </div>}</td></tr>)}</tbody></table></div>}</RewardPage>{visibleMembers.length === 0 ? <p className="mt-4 text-sm text-gray-500">No rewards accounts match this search.</p> : null}</section></>}
       <section className="restnest-card p-6"><h3 className="font-serif text-2xl">Booking awards</h3><p className="mt-2 text-sm text-gray-500">Only eligible accommodation cost earns points after the stay is completed. Taxes, fees and services are excluded. Replaying an awarded record does not add points again.</p>{preview ? <div className="mt-4 divide-y divide-gray-200">{state.awards.map(award => <article key={award.id} className="flex flex-wrap items-center justify-between gap-4 py-5"><div><h4 className="font-medium">{award.title} · {award.id}</h4><p className="mt-1 text-sm text-gray-600">{award.channel} · {cad(award.eligibleCad)} eligible · {points(award.points)} points</p><p className="mt-1 text-xs text-gray-500">{award.reason}</p></div><div className="flex flex-wrap gap-2"><button type="button" className={secondary} onClick={() => setInspected(award)}>Inspect / preview</button><button type="button" className={secondary} onClick={() => replayAward(award)}>Replay sync</button>{award.status === 'pending' ? <button type="button" className={primary} onClick={() => { setState(previous => ({ ...previous, awards: previous.awards.map(item => item.id === award.id ? { ...item, status: 'ready', reason: 'Completion simulated in this browser' } : item) })); setNotice('Ready for a single replay in this browser preview.'); }}>Simulate completed stay</button> : null}</div></article>)}</div> : <button type="button" className={`${secondary} mt-4`} onClick={() => { setTransactionSearch(''); setTransactionKind('earn'); setTab('Transactions'); }}>View posted awards</button>}</section>
     </> : null}
 
@@ -390,7 +519,7 @@ export function PortalRewards({ preview, guests, supportRequests, onOpenSupport,
                 <span className="break-all text-gray-600">{item.guestId}</span>
               </span>
             </summary>
-            <RewardFacts items={[['Reason', item.note], ...(item.reservation ? [['Booking', item.reservation] as [string, string]] : []), ['Transaction ID', item.id]]} />
+            <RewardFacts items={[['Reason', item.note], ...(item.actor ? [['Added by (admin ID)', item.actor] as [string, string]] : []), ...(item.reservation ? [['Booking', item.reservation] as [string, string]] : []), ['Transaction ID', item.id]]} />
           </details>)}</div> : <p className="py-4 text-sm text-gray-600">No transactions match these filters.</p>
         }</RewardPage>}
       </section>
@@ -514,6 +643,11 @@ export function PortalRewards({ preview, guests, supportRequests, onOpenSupport,
       </div>
     </RewardModal>}
 
+    {!preview && recipient && <AddPointsDialog member={recipient} onClose={() => setRecipient(null)}
+      onAdded={value => {
+        setNotice(`Added ${points(value)} points to ${recipient.email}. Recorded in Transactions.`);
+        setRefresh(previous => previous + 1);
+      }} />}
     {action ? <RewardModal label={action.kind === 'hold' ? 'Add points hold' : 'Adjust points'} onClose={() => setAction(null)}><form onSubmit={commitAction} className="space-y-4"><h3 className="font-serif text-2xl">{action.kind === 'hold' ? 'Add hold' : 'Adjust points'}</h3><label className="block text-sm">{action.kind === 'hold' ? 'Points to reserve' : 'Points to add or subtract'}<input autoFocus required type="number" step="1" min={action.kind === 'hold' ? 1 : -1000000} max={1000000} value={amount} onChange={event => setAmount(event.target.value)} className="mt-2 w-full rounded-lg border border-gray-300 p-3" /></label><label className="block text-sm">Reason<textarea required maxLength={200} value={reason} onChange={event => setReason(event.target.value)} className="mt-2 w-full rounded-lg border border-gray-300 p-3" /></label>{error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}<div className="flex justify-end gap-2"><button type="button" className={secondary} onClick={() => setAction(null)}>Cancel</button><button className={primary}>Save in preview</button></div></form></RewardModal> : null}
     {inspected ? <RewardModal label="Award preview" onClose={() => setInspected(null)}><h3 className="font-serif text-2xl">{inspected.title}</h3><dl className="mt-5 space-y-3 text-sm"><div><dt className="text-gray-500">Reference</dt><dd>{inspected.id}</dd></div><div><dt className="text-gray-500">Eligible spending</dt><dd>{cad(inspected.eligibleCad)}</dd></div><div><dt className="text-gray-500">Points</dt><dd>{points(inspected.points)}</dd></div><div><dt className="text-gray-500">Status</dt><dd>{inspected.reason}</dd></div></dl><button type="button" className={`${secondary} mt-6`} onClick={() => setInspected(null)}>Close</button></RewardModal> : null}
     <p className="text-xs text-gray-500">RestNest Hospitality · Amounts in CAD. {preview ? 'The sample rewards data is saved in this browser.' : 'Points are reconciled from eligible accommodation costs.'}</p>

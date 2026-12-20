@@ -93,3 +93,45 @@
   .workspace button, .workspace a { transition: none; }
   .requestChevron svg { transition: none; }
 }
+.pointsForm { display: grid; gap: 1rem; color: var(--text-primary); overflow-wrap: anywhere; }
+.pointsForm h3 { font: 600 2rem/1.1 'Cormorant Garamond', Georgia, serif; margin-top: .35rem; }
+.rewardsLabel { display: flex; align-items: center; gap: .4rem; text-transform: uppercase; letter-spacing: .13em; font-size: .67rem; font-weight: 700; color: #795f3c; }
+.rewardsLabel svg { color: var(--primary-hover); }
+.balanceSummary, .creditSuccess {
+  background: var(--text-primary); color: white; border-radius: .65rem;
+  border-inline-start: 4px solid var(--primary-color); padding: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.balanceSummary { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
+.balanceSummary dt { font-size: .75rem; color: #e0e5eb; }
+.balanceSummary dd, .creditSuccess strong { display: block; font-size: clamp(1rem, 4.6vw, 1.35rem); font-weight: 600; }
+.balanceSummary div:last-child { text-align: right; color: #ecd4b3; }
+.balanceSummary svg { color: #d2b792; flex-shrink: 0; }
+.creditSuccess { font-size: .875rem; }
+.creditSuccess strong { color: #ecd4b3; margin-bottom: .4rem; }
+.pointsForm label { display: block; font-size: .875rem; font-weight: 600; }
+.pointsForm :is(input, select, textarea) {
+  display: block; width: 100%; padding: .65rem .75rem; margin: .4rem 0;
+  border: 1px solid #bcc4cf; border-radius: .5rem; background-color: white; font-size: 1rem;
+}
+.pointsForm textarea { resize: vertical; }
+.pointsForm small { font-size: .75rem; }
+.pointsForm input[aria-invalid=true] { border-color: #b42318; }
+.pointsForm footer { display: flex; justify-content: flex-end; gap: .65rem; border-top: 1px solid var(--border-color); padding-top: 1rem; }
+.pointsForm footer button { min-height: 44px; font-size: .875rem; }
+.creditButton {
+  display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+  background: var(--text-primary); color: white; font-weight: 600; font-size: .875rem;
+  border-radius: .5rem; padding: .65rem 1rem; line-height: 1.4;
+}
+.creditButton svg { color: #e0c69f; }
+.creditButton:hover:enabled { background: #394555; }
+.creditButton:disabled { background: #e6e9ed; color: #566070; cursor: not-allowed; }
+.creditButton:disabled svg { color: inherit; }
+.pointsForm :is(button, input, select, textarea):focus-visible, .creditButton:focus-visible {
+  outline: 2px solid #87693f; outline-offset: 2px;
+}
+@media (max-width: 420px) {
+  .pointsForm footer .creditButton { flex: 1; padding-inline: .5rem; }
+  .balanceSummary { padding: .8rem .6rem; }
+}
