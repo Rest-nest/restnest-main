@@ -62,6 +62,43 @@ bad()  { printf '  [FAIL] %s\n' "$*"; FAILURES=$((FAILURES + 1)); }
 warn() { printf '  [note] %s\n' "$*"; }
 skip() { printf '  [skip] %s\n' "$*"; }
 
+# open_class_in <chunk-file> — prints yes, no, or absent.
+#
+# WHY THIS READS THE CHUNK AND NOT THE STYLESHEET. The repair is a class the component adds, so the
+# artefact that carries it is the JavaScript. `.dashboard-sidebar.open` has been in the built
+# stylesheet since before this work started: it is the owner's own rule in src/index.css, compiled
+# verbatim, and it is the rule that un-hides the drawer. Its presence says nothing about whether the
+# component ever applies the class — which is exactly what #157 is. Measured on the bundle served at
+# the time of writing (index-Bh8q7SZA.js): the anchor is followed by
+# `r?"translate-x-0":"-translate-x-full lg:translate-x-0",o?"lg:w-20":"lg:w-64"` and there is not one
+# `&&"open"` in any served chunk. So the window below the anchor is the control, and "absent" means
+# the chunk does not carry the sidebar at all.
+open_class_in() {
+  python3 - "$1" <<'PY'
+import sys, re
+p = sys.argv[1]
+try:
+    s = open(p, encoding='utf-8', errors='ignore').read()
+except OSError:
+    print('absent'); sys.exit(0)
+ANCHOR = 'dashboard-sidebar transition-all duration-300 ease-in-out lg:translate-x-0'
+i = s.find(ANCHOR)
+if i < 0:
+    print('absent'); sys.exit(0)
+print('yes' if re.search(r'&&\s*["\']open["\']', s[i:i + 260]) else 'no')
+PY
+}
+
+# find_chunk <dir> — the chunk that carries the sidebar's className anchor, or nothing.
+#
+# -s and not -q. `-q` suppresses -l's own output (measured: `grep -lqs <anchor> ./*.js` prints nothing
+# and exits 0 whether or not a chunk matched), so pairing them made this helper unable ever to return a
+# filename, and every step that reads a chunk then reported "chunk carrying the sidebar: none". -s keeps
+# stderr quiet without stealing stdout.
+find_chunk() {
+  grep -sl "dashboard-sidebar transition-all duration-300 ease-in-out lg:translate-x-0" "$1"/*.js 2>/dev/null | head -1
+}
+
 printf '=== admin-sidebar-drawer-publish  mode=%s  stamp=%s ===\n' \
   "$([ "$GO" = "1" ] && echo APPLY || echo 'DRY RUN (no writes to the vhost root)')" "$STAMP"
 printf 'self-check: this file is %s\n' "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
@@ -81,12 +118,21 @@ SERVED_CSS="$(ls -1 "$SERVED"/assets/index-*.css 2>/dev/null | head -1)"
 SERVED_JS="$(ls -1 "$SERVED"/assets/index-*.js 2>/dev/null | head -1)"
 printf '  entry stylesheet:   %s\n' "${SERVED_CSS:-none}"
 printf '  entry chunk:        %s\n' "${SERVED_JS:-none}"
-if [ -n "$SERVED_CSS" ]; then
-  if grep -qF '.dashboard-sidebar.open' "$SERVED_CSS"; then
-    warn "the stylesheet served TODAY already contains .dashboard-sidebar.open — the repair may already be live, or a different build is being served. The negative control in step 6 will report this rather than pass it."
-  else
-    ok "the stylesheet served today does not contain .dashboard-sidebar.open — the repair is new to this publish"
-  fi
+SERVED_CHUNK="$(find_chunk "$SERVED/assets")"
+printf '  chunk carrying the sidebar: %s\n' "${SERVED_CHUNK:-none}"
+if [ -n "$SERVED_CHUNK" ]; then
+  case "$(open_class_in "$SERVED_CHUNK")" in
+    yes)    warn "the bundle served TODAY already adds the open class — the repair may already be live. The negative control in step 7 reports that rather than passing it." ;;
+    no)     ok "the bundle served today does NOT add the open class — #157 is live, and the repair is new to this publish" ;;
+    absent) bad "no served chunk carries the sidebar's className anchor — this is not the bundle this script thinks it is" ;;
+  esac
+else
+  bad "no served chunk carries the sidebar's className anchor — /var/www is not serving this admin"
+fi
+# Their own stylesheet rule, recorded because it is the rule the fix depends on and a build must keep
+# shipping it. Its presence is expected and is not evidence of the repair; open_class_in() above is.
+if [ -n "$SERVED_CSS" ] && grep -qF '.dashboard-sidebar.open' "$SERVED_CSS"; then
+  ok "the served stylesheet carries their .dashboard-sidebar.open rule — expected, and not evidence of the repair"
 fi
 echo
 
@@ -112,28 +158,34 @@ echo
 
 # --- 3. the patch and its build ----------------------------------------------
 note "3. the patch and its build"
+# Found beside this file first and under SOURCE second, for the same reason the dead-class checker is:
+# on the box these scripts are run from /root/scratch, where SOURCE is the repo that holds them.
+PATCH_SH=""
+for cand in "$(cd "$(dirname "$0")" && pwd)/admin-sidebar-drawer-fix.sh" "$SOURCE/scripts/admin-sidebar-drawer-fix.sh"; do
+  if [ -f "$cand" ]; then PATCH_SH="$cand"; break; fi
+done
 if [ "$SKIP_PATCH" = "1" ]; then
   skip "the patch was not run (PUBLISH_SKIP_PATCH=1) — publishing whatever is already in $FIX"
   [ -d "$FIX/assets" ] && ok "a dist to publish exists: $FIX ($(find "$FIX" -type f | wc -l | tr -d ' ') files)" \
     || bad "PUBLISH_SKIP_PATCH=1 but there is no $FIX/assets — nothing to publish"
-elif [ ! -f "$SOURCE/scripts/admin-sidebar-drawer-fix.sh" ]; then
-  bad "$SOURCE/scripts/admin-sidebar-drawer-fix.sh is absent — the patch cannot be run, so nothing is published"
+elif [ -z "$PATCH_SH" ]; then
+  bad "no admin-sidebar-drawer-fix.sh beside this file and none under SOURCE=$SOURCE/scripts — the patch cannot be run, so nothing is published"
 else
   # The patch follows this script's own gate. A dry run must not write the owner's source tree, so
   # without PUBLISH_GO=1 the patch script runs in its own dry-run mode: same anchors, same controls,
   # no write. That leaves no dist for steps 4-7 to read, and those are reported as not evaluated
   # rather than silently skipped — a dry run that cannot see the publish half says so.
   if [ "$GO" = "1" ]; then
-    printf '  running scripts/admin-sidebar-drawer-fix.sh with DRAWER_GO=1 (this builds in a copy; it takes a minute)\n'
+    printf '  running %s with DRAWER_GO=1 (this builds in a copy; it takes a minute)\n' "$PATCH_SH"
     mkdir -p "$PLOGDIR" && chmod 700 "$PLOGDIR"
-    ( cd "$SOURCE" && TARGET="$TARGET" SOURCE="$SOURCE" SCRATCH="$SCRATCH" \
+    ( TARGET="$TARGET" SOURCE="$SOURCE" SCRATCH="$SCRATCH" \
         DRAWER_GO=1 DRAWER_BUILD="$BUILD" DRAWER_BACKUP="$BACKUP" DRAWER_LOG="$PLOGDIR" \
-        bash scripts/admin-sidebar-drawer-fix.sh ) 2>&1 | tee -a "$PLOG"
+        bash "$PATCH_SH" ) 2>&1 | tee -a "$PLOG"
   else
-    printf '  running scripts/admin-sidebar-drawer-fix.sh in DRY RUN — same anchors and controls, no write to %s\n' "$TARGET"
-    ( cd "$SOURCE" && TARGET="$TARGET" SOURCE="$SOURCE" SCRATCH="$SCRATCH" \
+    printf '  running %s in DRY RUN — same anchors and controls, no write to %s\n' "$PATCH_SH" "$TARGET"
+    ( TARGET="$TARGET" SOURCE="$SOURCE" SCRATCH="$SCRATCH" \
         DRAWER_BUILD="$BUILD" DRAWER_BACKUP="$BACKUP" DRAWER_LOG="$PLOGDIR" \
-        bash scripts/admin-sidebar-drawer-fix.sh ) 2>&1 | tee -a "$PLOG"
+        bash "$PATCH_SH" ) 2>&1 | tee -a "$PLOG"
   fi
   PATCH_RC=${PIPESTATUS[0]}
   if [ "$PATCH_RC" = "0" ]; then
@@ -162,15 +214,28 @@ note "4. the dist to publish"
   || bad "no index.html in the dist"
 FIX_CSS="$(ls -1 "$FIX"/assets/index-*.css 2>/dev/null | head -1)"
 FIX_JS="$(ls -1 "$FIX"/assets/index-*.js 2>/dev/null | head -1)"
-printf '  built stylesheet: %s\n' "${FIX_CSS:-none}"
-printf '  built entry:      %s\n' "${FIX_JS:-none}"
+FIX_CHUNK="$(find_chunk "$FIX/assets")"
+printf '  built stylesheet:    %s\n' "${FIX_CSS:-none}"
+printf '  built entry:         %s\n' "${FIX_JS:-none}"
+printf '  built sidebar chunk: %s\n' "${FIX_CHUNK:-none}"
 [ -n "$FIX_CSS" ] && [ -n "$FIX_JS" ] || bad "the dist has no index-*.css or index-*.js — refusing to publish a half-built bundle"
 if [ -n "$FIX_CSS" ]; then
-  if grep -qF '.dashboard-sidebar.open' "$FIX_CSS"; then
-    ok "the built stylesheet contains .dashboard-sidebar.open — the repair is in what would be served"
+  # Their stylesheet, which this patch never edits. Both rules have to survive the build or the
+  # drawer stays broken at <=1024px however correct the component is.
+  if grep -qF '.dashboard-sidebar.open' "$FIX_CSS" && grep -qF -- '--tw-translate-x: -100%' "$FIX_CSS"; then
+    ok "the built stylesheet still ships their .dashboard-sidebar.open rule and the base hide rule"
   else
-    bad "the built stylesheet does NOT contain .dashboard-sidebar.open — publishing this would not fix #157"
+    bad "the built stylesheet lost their .dashboard-sidebar.open rule or the base hide rule — publishing this would not fix #157"
   fi
+fi
+if [ -n "$FIX_CHUNK" ]; then
+  case "$(open_class_in "$FIX_CHUNK")" in
+    yes) ok "the built bundle adds the open class to the sidebar — the repair is in what would be served" ;;
+    no)  bad "the built bundle does NOT add the open class — publishing this would not fix #157" ;;
+    *)   bad "the built chunk carrying the anchor does not read as expected — the dist is not the admin bundle" ;;
+  esac
+else
+  bad "no built chunk carries the sidebar's className anchor — the dist is not the admin bundle"
 fi
 echo
 
@@ -250,21 +315,37 @@ EOFLIST
     bad "index.html references '${STYLESHEET:-nothing}' and the file is not on disk"
   fi
 
-  # The repair, read off the served stylesheet rather than off the build.
+  # The repair, read off the served chunk rather than off the build. The stylesheet is not evidence
+  # of it: their .dashboard-sidebar.open rule has been compiled out of src/index.css all along, and
+  # that rule is what un-hides the drawer — what was missing is the component applying the class.
   SERVED_NOW="$(ls -1 "$SERVED"/assets/index-*.css 2>/dev/null | head -1)"
-  if [ -n "$SERVED_NOW" ] && grep -qF '.dashboard-sidebar.open' "$SERVED_NOW"; then
-    ok "the stylesheet served now contains .dashboard-sidebar.open"
+  if [ -n "$SERVED_NOW" ] && grep -qF '.dashboard-sidebar.open' "$SERVED_NOW" && grep -qF -- '--tw-translate-x: -100%' "$SERVED_NOW"; then
+    ok "the served stylesheet still ships their .dashboard-sidebar.open rule and the base hide rule"
   else
-    bad "the stylesheet served now does NOT contain .dashboard-sidebar.open — #157 is still live"
+    bad "the served stylesheet lost one of the two rules the drawer depends on"
   fi
-  # The negative control reads the SNAPSHOT, not the path step 1 recorded: rsync --delete has just
-  # pruned that file out of the vhost root, so a control pointed at it would report "absent" for the
-  # wrong reason and would never be able to tell a new repair from a pre-existing one.
-  PRE="$(ls -1 "$SNAP"/assets/index-*.css 2>/dev/null | head -1)"
-  if [ -n "$PRE" ] && ! grep -qF '.dashboard-sidebar.open' "$PRE"; then
-    ok "negative control: the stylesheet in the snapshot ($PRE) does not contain it — the repair is new, not pre-existing"
+  SERVED_CHUNK_NOW="$(find_chunk "$SERVED/assets")"
+  if [ -n "$SERVED_CHUNK_NOW" ]; then
+    case "$(open_class_in "$SERVED_CHUNK_NOW")" in
+      yes) ok "the served bundle adds the open class to the sidebar ($(basename "$SERVED_CHUNK_NOW"))" ;;
+      no)  bad "the served bundle does NOT add the open class — #157 is still live" ;;
+      *)   bad "the served chunk carrying the anchor does not read as expected" ;;
+    esac
   else
-    skip "negative control not evaluated: ${PRE:-the snapshot holds no index-*.css} is absent or already carried the rule, so there is nothing to contrast the repair against"
+    bad "no served chunk carries the sidebar's className anchor"
+  fi
+  # The negative control reads the SNAPSHOT's chunk: rsync --delete has just pruned the pre-publish
+  # chunk out of the vhost root, so a control pointed at that path could only ever report "absent",
+  # which is not the same fact as "the repair is new".
+  PRE_CHUNK="$(find_chunk "$SNAP/assets")"
+  if [ -n "$PRE_CHUNK" ]; then
+    case "$(open_class_in "$PRE_CHUNK")" in
+      no)    ok "negative control: the chunk in the snapshot does NOT add the open class ($(basename "$PRE_CHUNK")) — the repair is new, not pre-existing" ;;
+      yes)   warn "negative control: the snapshot's chunk already added the open class — this publish did not introduce the repair" ;;
+      *)     skip "negative control not evaluated: the snapshot's chunk carries no className anchor, so there is nothing to contrast against" ;;
+    esac
+  else
+    skip "negative control not evaluated: the snapshot holds no chunk carrying the sidebar anchor"
   fi
   if grep -lqs "dashboard-sidebar" "$SERVED"/assets/*.js 2>/dev/null; then
     ok "positive control: the served chunks still contain the dashboard-sidebar component"
