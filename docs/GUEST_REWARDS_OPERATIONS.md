@@ -4,6 +4,24 @@ Coolify hosts staging only. Production runs on Plesk. Deploy this Guest Portal
 work from staging only after review; do not merge unrelated Guest Portal changes
 into the existing main production site.
 
+## Manual credits
+
+Apply `20261220010000_manual_guest_points.sql` before deploying the dashboard.
+Verify that the dashboard's `VITE_SUPABASE_URL` and the Guest App's
+`GUEST_SUPABASE_URL` (fallback `NEXT_PUBLIC_SUPABASE_URL`) reach the same
+rewards database. Build with `VITE_ENABLE_GUEST_PORTAL_OPERATIONS=true`.
+
+In Rewards → Overview, select an existing wallet by email and choose Add points.
+Admins and super admins can credit 1–1,000,000 whole points per operation.
+The reason appears in the guest's activity, so keep private notes out of it.
+Review the guest, amount and projected balance before confirming.
+
+Retry a network failure in the same dialog to reuse its request ID. If the
+dialog was closed, check Transactions before creating another credit. Confirm
+one adjustment with the admin ID and reason, then reload guest Rewards and
+verify the available balance increased once and reserved points stayed fixed.
+Manual entries have no reservation ID, so stay reconciliation skips them.
+
 ## Eligibility and reconciliation
 
 - Only confirmed, completed, fully paid CAD stays earn points.
