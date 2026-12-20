@@ -284,10 +284,21 @@ if [ -n "$ST" ]; then
 else
   printf '  [clean] %s\n' "$SIDEBAR_REL"
 fi
-MODE="$(stat -f '%Lp' "$TARGET/$SIDEBAR_REL" 2>/dev/null || stat -c '%a' "$TARGET/$SIDEBAR_REL" 2>/dev/null || echo '?')"
+# GNU stat's -f means "filesystem status", not "format": on Linux `stat -f '%Lp' file` prints a
+# filesystem dump and exits non-zero, so a BSD-first ordering appends that dump to $MODE here — the
+# line then reads as noise and the 0600 test below never matches, which silences the warning it is
+# supposed to raise. GNU form first, BSD form second, and anything that is not a bare octal is
+# reported as unknown rather than printed as though it were a mode. (Measured on the box: bash
+# 5.2.21 / GNU coreutils, /root/restnest-prod/src/components/admin/Sidebar.tsx.)
+MODE="$(stat -c '%a' "$TARGET/$SIDEBAR_REL" 2>/dev/null || stat -f '%Lp' "$TARGET/$SIDEBAR_REL" 2>/dev/null || echo '')"
+case "$MODE" in
+  '' | *[!0-7]*) MODE='?' ;;
+esac
 SIBLINGS="$(ls -l "$(dirname "$TARGET/$SIDEBAR_REL")" 2>/dev/null | awk 'NR > 1 && $NF != "Sidebar.tsx" && $1 ~ /^-/ {print $1; exit}')"
 printf '  file mode: %s (a sibling in the same directory reads %s)\n' "$MODE" "${SIBLINGS:-unknown}"
-if [ "$MODE" = "600" ]; then
+if [ "$MODE" = '?' ]; then
+  warn "file mode: not evaluated — neither 'stat -c' nor 'stat -f' returned a mode on this platform, so the 0600 note below is skipped rather than passed"
+elif [ "$MODE" = "600" ]; then
   warn "0600 came from the 10:12 UTC rollback restoring Sidebar.tsx from a 0600 backup with cp -p. It is cosmetic — builds run as root and the file is never served — and this script does not change it, because a mode change is not part of a bug repair. chmod 644 is the owner's call."
 fi
 echo
