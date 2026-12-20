@@ -11,6 +11,14 @@
 # It does NOT touch routing: App.tsx's `case 'owner-crm'` already renders CrmPanel, and the section
 # id stays 'owner-crm', so localStorage, deep links and the agent bounce logic are all unaffected.
 #
+# THE MOBILE DRAWER REPAIR IS NOT HERE ANY MORE. It used to be — this script carried both the emerald
+# section and the `isOpen && "open"` class that un-hides the <=1024px drawer — and when the section was
+# rolled back at 10:12 UTC on 2026-12-20 the bug repair went back with it (KNOWN_ISSUES #157, re-open).
+# That is D-026: a bug repair never travels inside a reversible design patch. The repair now lives in
+# scripts/admin-sidebar-drawer-fix.sh and publishes on its own. This script therefore *requires* it to
+# have landed: step 3 fails, naming that script, if the sidebar element does not already carry the
+# `open` class. The two patches touch different lines of the same file and do not collide.
+#
 # DRY RUN IS THE DEFAULT. Without SIDEBAR_GO=1 nothing is written. Writes also back the file up
 # byte-exact first and record a MANIFEST, because /root/restnest-prod carries the owner's own
 # uncommitted edits and `git checkout --` on it would destroy work.
@@ -96,6 +104,14 @@ if grep -qs "Handshake" "$TARGET/$SIDEBAR_REL"; then
 else
   warn "Sidebar.tsx does not mention Handshake — the patch will add the import itself"
 fi
+# D-026's gate. This patch used to carry the drawer repair as its own hunk; it does not any more, so
+# the repair has to have landed before this runs, or the design patch would silently ship a tree whose
+# mobile drawer still cannot open.
+if grep -qE 'isOpen[[:space:]]*&&[[:space:]]*["'"'"']open["'"'"']' "$TARGET/$SIDEBAR_REL"; then
+  ok "the sidebar element already carries the 'open' class — scripts/admin-sidebar-drawer-fix.sh has landed"
+else
+  bad "the sidebar element carries no 'open' class, so the <=1024px drawer cannot open (KNOWN_ISSUES #157). Run scripts/admin-sidebar-drawer-fix.sh first and re-run this — D-026 keeps a bug repair out of a reversible design patch."
+fi
 echo
 
 # --- 3. anchors: every insertion and removal point must be found exactly once -
@@ -172,8 +188,8 @@ note "5. plan"
 printf '  remove   the line  { name: %s, id: %s, icon: Handshake },  from crmItems\n' "'Owner CRM'" "'owner-crm'"
 printf '  insert   one block right after the navigation container opens: a bordered emerald button\n'
 printf '           (active: bg-emerald-600 text-white · idle: bg-white border-emerald-200 text-emerald-700)\n'
-printf '  add      isOpen && "open" to the sidebar element, because index.css hides the sidebar at\n'
-printf '           <=1024px unless the element carries the .open class (see note 5b below)\n'
+printf '  leave    the sidebar element'"'"'s className list alone — the mobile drawer repair\n'
+printf '           (isOpen && "open", KNOWN_ISSUES #157) is its own patch, already landed\n'
 printf '  keep     the section id %s, so App.tsx, localStorage and deep links are untouched\n' "'owner-crm'"
 printf '  build    in a copy %s (node_modules symlinked, the live tree is never built)\n' "$BUILD_DIR"
 printf '  controls built CSS must style every emerald class the block uses, and no chunk may use a\n'
@@ -181,13 +197,15 @@ printf '           colour class the stylesheet leaves unstyled (scripts/tw-dead-
 printf '  backups  %s (0600 file, 0700 dir) + MANIFEST\n' "$BACKUP_DIR"
 echo
 
-note "5b. the mobile drawer finding this patch also repairs"
-printf '  src/index.css (their file, untouched) hides the sidebar at <=1024px with\n'
+note "5b. the mobile drawer repair is a separate patch now (D-026)"
+printf '  src/index.css (their file, untouched by either script) hides the sidebar at <=1024px with\n'
 printf '  `.dashboard-sidebar { transform: translateX(-100%%) }` and un-hides it only via\n'
 printf '  `.dashboard-sidebar.open`. The component never added that class, so Header.tsx'\''s\n'
 printf '  lg:hidden Menu button (which sets sidebarOpen=true) could never open the drawer:\n'
-printf '  the utility `translate-x-0` loses to the later media-query rule. Adding `open`\n'
-printf '  when isOpen makes the drawer work; without it the 390px walk sees an empty page.\n'
+printf '  the utility `translate-x-0` loses to the later, unlayered media rule.\n'
+printf '  KNOWN_ISSUES #157. scripts/admin-sidebar-drawer-fix.sh adds `isOpen && "open"` by itself\n'
+printf '  and step 2 above refuses to run until that has landed, so the design patch cannot ship\n'
+printf '  without the repair and cannot be reverted without taking the repair down with it.\n'
 echo
 
 if [ "$GO" != "1" ]; then
@@ -221,9 +239,8 @@ src = open(p, encoding='utf-8').read()
 lines = src.split('\n')
 
 section_done = marker in src
-open_done = any('isOpen && "open",' in l for l in lines)
-if section_done and open_done:
-    print('  skipped: both hunks already applied'); sys.exit(0)
+if section_done:
+    print('  skipped: the section is already applied'); sys.exit(0)
 
 if not section_done:
   ENTRY = "  { name: 'Owner CRM', id: 'owner-crm', icon: Handshake },"
@@ -268,15 +285,9 @@ if not section_done:
   ''' % marker
   lines[at:at] = block.rstrip('\n').split('\n')
 
-if not open_done:
-    anchor = '        "dashboard-sidebar transition-all duration-300 ease-in-out lg:translate-x-0",'
-    hits = [i for i, l in enumerate(lines) if l == anchor]
-    assert len(hits) == 1, f'sidebar className anchor: expected 1, found {len(hits)}'
-    lines.insert(hits[0] + 1, '        isOpen && "open",')
-    print(f'  added isOpen && "open" after line {hits[0]+1} so the <=1024px drawer can open')
-
 open(p, 'w', encoding='utf-8').write('\n'.join(lines))
 print(f'  inserted the section at line {at+1} ({len(block.rstrip(chr(10)).split(chr(10)))} lines)')
+print('  left the sidebar element className list untouched — the drawer repair is its own patch')
 PY
 PATCH_RC=$?
 if [ "$PATCH_RC" = "0" ]; then ok "patch applied"; else bad "patch failed (rc=$PATCH_RC) — restore with SIDEBAR_RESTORE=$BACKUP_DIR"; fi
@@ -297,7 +308,12 @@ PY
 )"
   if [ "$ITEMS" = "4" ]; then ok "crmItems now has 4 entries (Owners, Guests, Bookings, Re-Engagement)"; else bad "crmItems has $ITEMS entries, expected 4"; fi
   if grep -qs "setActiveSection('owner-crm')" "$TARGET/$SIDEBAR_REL"; then ok "the new block sets the section id 'owner-crm'"; else bad "no setActiveSection('owner-crm') in the file"; fi
-  if grep -qs 'isOpen && "open",' "$TARGET/$SIDEBAR_REL"; then ok 'the sidebar element carries isOpen && "open" (the drawer can open at <=1024px)'; else bad 'no isOpen && "open" in the file — the mobile drawer stays hidden'; fi
+  # This patch no longer adds the drawer class; it only confirms the separate repair is still there.
+  if grep -qE 'isOpen[[:space:]]*&&[[:space:]]*["'"'"']open["'"'"']' "$TARGET/$SIDEBAR_REL"; then
+    ok "the drawer repair from scripts/admin-sidebar-drawer-fix.sh is still in place — this patch did not touch it"
+  else
+    bad "the drawer repair is gone from the file, and this patch should not remove it"
+  fi
 fi
 echo
 
@@ -352,14 +368,24 @@ else
           bad "UNSTYLED in the built CSS: $needle — the block would render without this colour"
         fi
       done
-      DEAD_OUT="$(cd "$SOURCE" && bash scripts/tw-dead-classes.sh "$BUILD_DIR/dist/assets" "$BUILT_CSS" 2>/dev/null)"
-      DEAD_RC=$?
-      if [ "$DEAD_RC" = "2" ]; then
-        warn "deadness control skipped: nothing to compare under $BUILD_DIR/dist/assets"
-      elif [ -z "$DEAD_OUT" ]; then
-        ok "deadness: 0 colour classes used by a chunk and unstyled by the built CSS"
+      # Same guard as scripts/admin-sidebar-drawer-fix.sh: a missing checker exits 127 with no output,
+      # and empty output is what the passing branch tests for, so without this the control would print
+      # "deadness: 0" for a box that never ran it.
+      DEAD_SH="$SOURCE/scripts/tw-dead-classes.sh"
+      if [ ! -f "$DEAD_SH" ]; then
+        warn "deadness control: not evaluated — $DEAD_SH is absent from SOURCE=$SOURCE. This block's whole point is that emerald-* compiles, so a missing checker is reported, not passed."
       else
-        bad "deadness: $(printf '%s' "$DEAD_OUT" | grep -c .) class(es) unstyled: $(printf '%s' "$DEAD_OUT" | tr '\n' ' ')"
+        DEAD_OUT="$(cd "$SOURCE" && bash scripts/tw-dead-classes.sh "$BUILD_DIR/dist/assets" "$BUILT_CSS" 2>/dev/null)"
+        DEAD_RC=$?
+        if [ "$DEAD_RC" = "2" ]; then
+          warn "deadness control skipped: nothing to compare under $BUILD_DIR/dist/assets"
+        elif [ "$DEAD_RC" != "0" ]; then
+          bad "deadness control exited $DEAD_RC — it did not complete, so nothing about dead classes is certified"
+        elif [ -z "$DEAD_OUT" ]; then
+          ok "deadness: 0 colour classes used by a chunk and unstyled by the built CSS"
+        else
+          bad "deadness: $(printf '%s' "$DEAD_OUT" | grep -c .) class(es) unstyled: $(printf '%s' "$DEAD_OUT" | tr '\n' ' ')"
+        fi
       fi
     else
       warn "CSS controls skipped: no index-*.css in the build"
