@@ -374,18 +374,48 @@ EOFLIST
     else bad "deadness: $(printf '%s' "$DEAD_OUT" | grep -c .) class(es) unstyled in what is served: $(printf '%s' "$DEAD_OUT" | tr '\n' ' ')"; fi
   fi
 
-  # HTTP, against the vhost locally and against the public hostname. A 200 on the index proves nginx
-  # still has a root and a cert; a 200 on the two hashed files proves the index's references resolve.
+  # HTTP. The loopback probe sends the production Host header over PLAIN HTTP, and nginx's port-80
+  # server block covering restnest.ca, www.restnest.ca and admin.restnest.ca is
+  #
+  #     listen 80; listen [::]:80; server_name restnest.ca www.restnest.ca admin.restnest.ca;
+  #     return 301 https://$host$request_uri;
+  #
+  # (measured with `nginx -T` on the box, 2026-12-21). So 301 to the HTTPS origin is the CORRECT
+  # answer to that probe, and this branch used to demand 200 — which made the 2026-12-21T114603Z
+  # publish end at "1 failure(s), published" with rc=1 while the publish itself was sound. A control
+  # that can only ever fail is worse than no control: it trains the operator to ignore a red exit
+  # status on a production block. What is worth asserting is that port 80 redirects to TLS and that
+  # the HTTPS origin answers 200 for the index and for both hashed files the index references.
+  #
+  # The Host header is load-bearing, not decoration: the same request without it answers 200 from a
+  # different default vhost on port 80, so dropping it would test the wrong server block.
   if [ "$SKIP_HTTP" = "1" ]; then
     skip "HTTP controls: not evaluated — PUBLISH_SKIP_HTTP=1, so nothing was asked of nginx or of admin.restnest.ca. A rehearsal on a fixture cannot prove a vhost answers, and hitting the public hostname from a rehearsal would be a production read that proves nothing."
   else
-    for u in "http://127.0.0.1/" "https://admin.restnest.ca/"; do
-      CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: admin.restnest.ca' --max-time 20 "$u" 2>/dev/null || echo 000)"
-      if [ "$CODE" = "200" ]; then ok "admin index HTTP 200 at $u"; else bad "admin index at $u answered $CODE"; fi
-    done
+    ORIGIN="https://admin.restnest.ca"
+    PROBE="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' -H "Host: admin.restnest.ca" --max-time 20 "http://127.0.0.1/" 2>/dev/null || echo '000 ')"
+    CODE="${PROBE%% *}"
+    REDIR="${PROBE#* }"
+    case "$CODE" in
+      301 | 302 | 307 | 308)
+        if [ "$REDIR" = "$ORIGIN/" ]; then
+          ok "port 80 for admin.restnest.ca redirects to TLS ($CODE -> $REDIR), which is what nginx's own return 301 is configured to do"
+        else
+          bad "port 80 redirected ($CODE) to '${REDIR:-nothing}' instead of $ORIGIN/ — the TLS redirect points somewhere else"
+        fi ;;
+      200)
+        ok "port 80 answered 200 for admin.restnest.ca"
+        warn "the TLS redirect did not fire on port 80, so this host is being served over plain HTTP. Not this publish's doing and not a reason to roll it back, but the vhost is worth a look." ;;
+      000)
+        bad "port 80 did not answer at all — curl could not connect, so nginx is down or not listening on this box" ;;
+      *)
+        bad "admin index at http://127.0.0.1/ with Host admin.restnest.ca answered $CODE" ;;
+    esac
+    CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: admin.restnest.ca' --max-time 20 "$ORIGIN/" 2>/dev/null || echo 000)"
+    if [ "$CODE" = "200" ]; then ok "admin index HTTP 200 at $ORIGIN/"; else bad "admin index at $ORIGIN/ answered $CODE"; fi
     for p in "$ENTRY" "$STYLESHEET"; do
       [ -n "$p" ] || continue
-      CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: admin.restnest.ca' --max-time 20 "https://admin.restnest.ca$p" 2>/dev/null || echo 000)"
+      CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: admin.restnest.ca' --max-time 20 "$ORIGIN$p" 2>/dev/null || echo 000)"
       if [ "$CODE" = "200" ]; then ok "$p HTTP 200"; else bad "$p answered $CODE"; fi
     done
   fi
