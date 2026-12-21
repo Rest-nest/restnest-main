@@ -481,16 +481,31 @@ echo
 
 # --- 8. what moved, and what did not -----------------------------------------
 note "8. result"
-printf '  source edit:  %s (%s -> %s lines)\n' "$SIDEBAR_REL" \
-  "$(grep -c '' "$BACKUP/Sidebar.tsx" 2>/dev/null || echo '?')" "$(grep -c '' "$TARGET/$SIDEBAR_REL" 2>/dev/null || echo '?')"
+if [ -f "$BACKUP/Sidebar.tsx" ]; then
+  printf '  source edit:  %s (%s -> %s lines)\n' "$SIDEBAR_REL" \
+    "$(grep -c '' "$BACKUP/Sidebar.tsx")" "$(grep -c '' "$TARGET/$SIDEBAR_REL")"
+else
+  printf '  source edit:  %s not evaluated — PUBLISH_SKIP_PATCH=1, so this script neither patched it nor backed it up\n' "$SIDEBAR_REL"
+fi
 printf '  served root:  %s (%s files now, %s before)\n' "$SERVED" \
   "$(find "$SERVED" -type f 2>/dev/null | wc -l | tr -d ' ')" "$SERVED_COUNT"
 printf '  snapshot:     %s\n' "$SNAP"
-printf '  publish log:  %s\n' "$PLOG"
-printf '  patch log:    %s\n' "$PLOGDIR"
+# PLOG and PLOGDIR are written only by step 3, so with PUBLISH_SKIP_PATCH=1 they are paths this script
+# would have used and never files. Naming them anyway would be naming an artefact that does not exist.
+if [ -f "$PLOG" ]; then printf '  publish log:  %s\n' "$PLOG"
+else printf '  publish log:  not written — PUBLISH_SKIP_PATCH=1, so step 3 never ran and there was nothing to append to it\n'
+fi
+if [ -d "$PLOGDIR" ]; then printf '  patch log:    %s\n' "$PLOGDIR"
+else printf '  patch log:    not written — same reason\n'
+fi
 printf '  NOT DONE:     no nginx reload, no service restart, no git commit, no push to RestNestHQ/restnest (D-016)\n'
 printf '  STILL TRUE:   the <=1024px drawer has not been seen to open in a browser. The proof of that is\n'
 printf '                a rendered walk at 390px, which belongs to P5 and is not something this script claims.\n'
+if [ "$EXPECT_SECTION" = "1" ]; then
+  printf '  ALSO TRUE:     the emerald section has not been looked at in a browser either. These controls\n'
+  printf '                prove the eight classes are styled and that owner-crm reaches the bundle; they\n'
+  printf '                cannot prove it looks right. That is the owner walk, at 1440, 768 and 390.\n'
+fi
 echo
 printf 'admin-sidebar-drawer-publish: %s failure(s), %s\n' "$FAILURES" "$([ "$GO" = "1" ] && echo published || echo 'dry run')"
 exit "$((FAILURES > 0 ? 1 : 0))"
