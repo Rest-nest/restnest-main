@@ -554,7 +554,7 @@ printf '  STILL TRUE:   the <=1024px drawer has not been seen to open in a brows
 printf '                a rendered walk at 390px, which belongs to P5 and is not something this script claims.\n'
 if [ "$EXPECT_SECTION" = "1" ]; then
   printf '  ALSO TRUE:     the emerald section has not been looked at in a browser either. These controls\n'
-  printf '                prove the eight classes are styled and that owner-crm reaches the bundle; they\n'
+  printf '                prove the eight classes are styled and that the section class string reaches the bundle; they\n'
   printf '                cannot prove it looks right. That is the owner walk, at 1440, 768 and 390.\n'
 fi
 echo
