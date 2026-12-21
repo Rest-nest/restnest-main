@@ -78,6 +78,9 @@ BACKUP="${PUBLISH_BACKUP:-$SCRATCH/sidebar-drawer-backup-$STAMP}"
 PLOGDIR="${PUBLISH_LOG_DIR:-$SCRATCH/drawer-publish-log-$STAMP}"
 PLOG="${PUBLISH_LOG:-$SCRATCH/drawer-publish-$STAMP.log}"
 SIDEBAR_REL="src/components/admin/Sidebar.tsx"
+# The active-state class list the Owner CRM section block emits verbatim, in the shape the minifier
+# leaves it in a chunk. See the note above section_controls for why this and not 'owner-crm'.
+SECTION_NEEDLE="bg-emerald-600 border-emerald-600 text-white shadow-sm"
 FIX="$BUILD/dist"
 FAILURES=0
 
@@ -137,6 +140,16 @@ find_chunk() {
 # This is opt-in (PUBLISH_EXPECT_SECTION=1) because the drawer repair publishes without it: the section
 # is a different change with a different proof obligation, and a control that runs when its subject
 # was never asked for would report a failure that means nothing.
+# WHY THE POSITIVE CONTROL READS THE CLASS STRING AND NOT 'owner-crm'. 'owner-crm' is the section ID,
+# and it is in the bundle whether or not the section is: App.tsx routes `case 'owner-crm'`, so the
+# string ships with the CRM port from P4. Measured on the live vhost on 2026-12-21 (index-DV5K5dsA.js,
+# the drawer-only build): `grep -l owner-crm` matched 1 chunk with 2 occurrences, while
+# `grep -lF "bg-emerald-600 border-emerald-600 text-white shadow-sm"` matched 0. A needle that is
+# already satisfied by the tree being repaired cannot fail, so it was not a control at all — it was a
+# green light that would have stayed green with the section missing. The class string below is the
+# active-state list the section block emits verbatim (scripts/admin-sidebar-owner-section.sh, the
+# `"bg-emerald-600 border-emerald-600 text-white shadow-sm"` arm of its ternary), minified into the
+# chunk as one string literal, and measured absent from the live bundle.
 section_controls() {
   local css="$1" chunks="$2" label="$3"
   local cls needle hit
@@ -153,11 +166,11 @@ section_controls() {
       bad "UNSTYLED in the $label CSS: $needle — the Owner CRM section would render without this colour"
     fi
   done
-  hit="$(grep -sl 'owner-crm' "$chunks"/*.js 2>/dev/null | head -1)"
+  hit="$(grep -slF "$SECTION_NEEDLE" "$chunks"/*.js 2>/dev/null | head -1)"
   if [ -n "$hit" ]; then
-    ok "positive control: 'owner-crm' reaches the $label bundle ($(basename "$hit"))"
+    ok "positive control: the section's class string reaches the $label bundle ($(basename "$hit"))"
   else
-    bad "positive control FAILED: no $label chunk mentions owner-crm — the section is not in what would be served"
+    bad "positive control FAILED: no $label chunk carries '$SECTION_NEEDLE' — the section markup is not in what would be served"
   fi
 }
 

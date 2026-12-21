@@ -390,10 +390,17 @@ else
     else
       warn "CSS controls skipped: no index-*.css in the build"
     fi
-    if grep -lqs "owner-crm" "$BUILD_DIR"/dist/assets/*.js 2>/dev/null; then
-      ok "positive control: 'owner-crm' reaches the built bundle"
+    # The positive control reads the block's own class string, not the section id. 'owner-crm' is in
+    # the bundle whether or not this section exists — App.tsx routes `case 'owner-crm'`, so the string
+    # ships with the CRM port from P4 — which makes it a needle the tree already satisfies. Measured on
+    # the live vhost on 2026-12-21 (the drawer-only build, index-DV5K5dsA.js): `owner-crm` matched 1
+    # chunk with 2 occurrences, this class string matched 0. A control that cannot fail is not a
+    # control, so the needle is the active-state list this block emits verbatim.
+    SECTION_NEEDLE="bg-emerald-600 border-emerald-600 text-white shadow-sm"
+    if grep -lqsF "$SECTION_NEEDLE" "$BUILD_DIR"/dist/assets/*.js 2>/dev/null; then
+      ok "positive control: the section's class string reaches the built bundle"
     else
-      bad "positive control FAILED: no built chunk mentions owner-crm"
+      bad "positive control FAILED: no built chunk carries '$SECTION_NEEDLE' — the section markup is not in the build"
     fi
   else
     warn "controls skipped: no built assets to read"
