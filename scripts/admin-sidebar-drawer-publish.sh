@@ -13,6 +13,12 @@
 # files on disk under the vhost root, plus two HTTP 200s for the entry chunk and the stylesheet the
 # index actually references.
 #
+# WHICH OF THOSE HOLDS WHEN THE SERVED ROOT IS A FIXTURE. The byte-identity check is about $SERVED and
+# so it holds for a rehearsal. The two HTTP 200s are about the PUBLIC hostname, and a fixture's hashed
+# filenames were never published there — so when $SERVED is not the root the hostname serves, those two
+# probes are named-skipped instead of run, and the index probe is re-worded as box health. Setting
+# PUBLISH_PROD_SERVED to the fixture path makes the hostname probes run against it.
+#
 # THE NEGATIVE CONTROL. The snapshot's JS chunk is checked for the ABSENCE of the `&&"open"` argument
 # the patch inserts. If the chunk already carries it, the repair is not new and this script is
 # publishing something else — so it reports that instead of claiming a fix. The chunk, not the
@@ -37,6 +43,10 @@
 # usage:  PUBLISH_GO=1 bash scripts/admin-sidebar-drawer-publish.sh
 # knobs:  PUBLISH_SKIP_PATCH=1  publish a dist that already exists (rehearsal, and re-publishes)
 #         PUBLISH_SERVED=…      vhost root to write (fixtures only; production default below)
+#         PUBLISH_PROD_SERVED=… what counts as "the root the hostname serves", for the HTTP controls
+#                               only. Defaults to /var/www/restnest-prod-admin. A rehearsal whose
+#                               fixture IS the root should set this to the fixture path, so the asset
+#                               probes run against it instead of being named-skipped.
 #         PUBLISH_EXPECT_SECTION=1  the dist carries the Owner CRM sidebar section, so the eight classes
 #                                   that block names are proven styled in the built CSS and again in the
 #                                   served CSS, and 'owner-crm' is proven to reach a chunk (steps 4b/7b).
@@ -46,7 +56,12 @@ set -uo pipefail
 TARGET="${TARGET:-/root/restnest-prod}"
 SOURCE="${SOURCE:-/root/restnest-main}"
 SCRATCH="${SCRATCH:-/root/scratch}"
-SERVED="${PUBLISH_SERVED:-/var/www/restnest-prod-admin}"
+# The vhost root that https://admin.restnest.ca serves on this box (read off `nginx -T`, 2026-12-21).
+# It is a variable and not a literal because the HTTP controls below compare $SERVED against it, and a
+# rehearsal has to be able to say "this fixture IS the root the hostname serves" without writing to
+# /var/www. That is what PUBLISH_PROD_SERVED is for — see the knob list above.
+PROD_SERVED="${PUBLISH_PROD_SERVED:-/var/www/restnest-prod-admin}"
+SERVED="${PUBLISH_SERVED:-$PROD_SERVED}"
 GO="${PUBLISH_GO:-0}"
 SKIP_PATCH="${PUBLISH_SKIP_PATCH:-0}"
 SKIP_HTTP="${PUBLISH_SKIP_HTTP:-0}"
@@ -467,12 +482,35 @@ EOFLIST
         bad "admin index at http://127.0.0.1/ with Host admin.restnest.ca answered $CODE" ;;
     esac
     CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: admin.restnest.ca' --max-time 20 "$ORIGIN/" 2>/dev/null || echo 000)"
-    if [ "$CODE" = "200" ]; then ok "admin index HTTP 200 at $ORIGIN/"; else bad "admin index at $ORIGIN/ answered $CODE"; fi
-    for p in "$ENTRY" "$STYLESHEET"; do
-      [ -n "$p" ] || continue
-      CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: admin.restnest.ca' --max-time 20 "$ORIGIN$p" 2>/dev/null || echo 000)"
-      if [ "$CODE" = "200" ]; then ok "$p HTTP 200"; else bad "$p answered $CODE"; fi
-    done
+    if [ "$SERVED" = "$PROD_SERVED" ]; then
+      if [ "$CODE" = "200" ]; then ok "admin index HTTP 200 at $ORIGIN/"; else bad "admin index at $ORIGIN/ answered $CODE"; fi
+    else
+      # The index answers 200 whatever is on disk, so against a fixture this is a box-health reading
+      # and not a reading about this run. It is kept because "nginx and TLS are up" is worth knowing
+      # before you go publish for real — and it is worded so nobody mistakes it for a proof.
+      if [ "$CODE" = "200" ]; then
+        ok "box health, not this publish: $ORIGIN/ answered 200 — nginx and TLS are up. This run wrote to $SERVED, so it says nothing about whether those files were published."
+      else
+        bad "admin index at $ORIGIN/ answered $CODE — and this run wrote to $SERVED, not to $PROD_SERVED, so the vhost was already in that state before the run"
+      fi
+    fi
+    # The asset probes ask the public hostname for files BY HASHED NAME, and those names are read from
+    # index.html under $SERVED. When $SERVED is the root the hostname serves, they are the names nginx
+    # answers with and a 404 is a real defect. When $SERVED is a scratch fixture — which is what a
+    # rehearsal points this script at — the hashes were invented by the fixture build and exist nowhere
+    # on the public hostname, so the probe can only ever answer 404. Measured: the section rehearsal of
+    # 2026-12-21T120433Z ended at rc=1 with "[FAIL] /assets/index-C8YDLnFR.js answered 404" for a
+    # publish that was sound and left production byte-identical before and after. Same lesson as the
+    # port-80 probe above: a control that can only fail is worse than no control.
+    if [ "$SERVED" != "$PROD_SERVED" ]; then
+      skip "asset probes: not evaluated — the served root is $SERVED, not the root $ORIGIN serves ($PROD_SERVED), so ${ENTRY:-the entry chunk} and ${STYLESHEET:-the stylesheet} are hashes this run invented and never published to the hostname"
+    else
+      for p in "$ENTRY" "$STYLESHEET"; do
+        [ -n "$p" ] || continue
+        CODE="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: admin.restnest.ca' --max-time 20 "$ORIGIN$p" 2>/dev/null || echo 000)"
+        if [ "$CODE" = "200" ]; then ok "$p HTTP 200"; else bad "$p answered $CODE"; fi
+      done
+    fi
   fi
 else
   bad "the served assets are unreadable after the publish — the controls below cannot run"
