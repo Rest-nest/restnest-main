@@ -37,6 +37,10 @@
 # usage:  PUBLISH_GO=1 bash scripts/admin-sidebar-drawer-publish.sh
 # knobs:  PUBLISH_SKIP_PATCH=1  publish a dist that already exists (rehearsal, and re-publishes)
 #         PUBLISH_SERVED=…      vhost root to write (fixtures only; production default below)
+#         PUBLISH_EXPECT_SECTION=1  the dist carries the Owner CRM sidebar section, so the eight classes
+#                                   that block names are proven styled in the built CSS and again in the
+#                                   served CSS, and 'owner-crm' is proven to reach a chunk (steps 4b/7b).
+#                                   Off by default: the drawer repair publishes without it.
 set -uo pipefail
 
 TARGET="${TARGET:-/root/restnest-prod}"
@@ -46,6 +50,10 @@ SERVED="${PUBLISH_SERVED:-/var/www/restnest-prod-admin}"
 GO="${PUBLISH_GO:-0}"
 SKIP_PATCH="${PUBLISH_SKIP_PATCH:-0}"
 SKIP_HTTP="${PUBLISH_SKIP_HTTP:-0}"
+# Set to 1 when the dist carries the Owner CRM sidebar section rather than (or as well as) the drawer
+# repair, so the eight emerald classes and the section id are proven in the built bundle and again in
+# what is served. Off by default: the drawer repair publishes without it.
+EXPECT_SECTION="${PUBLISH_EXPECT_SECTION:-0}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 SNAP="${PUBLISH_SNAP:-$SCRATCH/admin-before-drawer-$STAMP}"
 BUILD="${PUBLISH_BUILD:-$SCRATCH/sidebar-drawer-build-$STAMP}"
@@ -99,6 +107,43 @@ PY
 # stderr quiet without stealing stdout.
 find_chunk() {
   grep -sl "dashboard-sidebar transition-all duration-300 ease-in-out lg:translate-x-0" "$1"/*.js 2>/dev/null | head -1
+}
+
+# section_controls <css> <chunks-dir> <label> — the proof that the Owner CRM sidebar section is in the
+# bundle, run against the built dist before the publish and against the served files after it.
+#
+# WHY THE CSS IS CHECKED CLASS BY CLASS. That is the #147 trap: an undefined colour token still emits
+# the class name and no rule, so the block renders in whatever it inherits and the sidebar looks
+# "unstyled" rather than broken. The needles are fixed strings because Tailwind escapes the variant
+# colon — `hover:bg-emerald-50` lands in the stylesheet as `.hover\:bg-emerald-50:hover`, which a plain
+# `.hover:bg-emerald-50` needle would not find. Same eight classes and same method as step 10 of
+# scripts/admin-sidebar-owner-section.sh, so the two scripts prove the same thing the same way.
+#
+# This is opt-in (PUBLISH_EXPECT_SECTION=1) because the drawer repair publishes without it: the section
+# is a different change with a different proof obligation, and a control that runs when its subject
+# was never asked for would report a failure that means nothing.
+section_controls() {
+  local css="$1" chunks="$2" label="$3"
+  local cls needle hit
+  if [ -z "$css" ]; then
+    skip "section controls: not evaluated — no index-*.css under $label to read the eight classes against"
+    return
+  fi
+  for cls in bg-emerald-600 border-emerald-600 text-white bg-white border-emerald-200 text-emerald-700 'hover:bg-emerald-50' shadow-sm; do
+    needle=".$cls"
+    needle="${needle//:/\\:}"
+    if grep -qF "$needle" "$css"; then
+      ok "styled in the $label CSS: $needle"
+    else
+      bad "UNSTYLED in the $label CSS: $needle — the Owner CRM section would render without this colour"
+    fi
+  done
+  hit="$(grep -sl 'owner-crm' "$chunks"/*.js 2>/dev/null | head -1)"
+  if [ -n "$hit" ]; then
+    ok "positive control: 'owner-crm' reaches the $label bundle ($(basename "$hit"))"
+  else
+    bad "positive control FAILED: no $label chunk mentions owner-crm — the section is not in what would be served"
+  fi
 }
 
 printf '=== admin-sidebar-drawer-publish  mode=%s  stamp=%s ===\n' \
@@ -239,6 +284,10 @@ if [ -n "$FIX_CHUNK" ]; then
 else
   bad "no built chunk carries the sidebar's className anchor — the dist is not the admin bundle"
 fi
+if [ "$EXPECT_SECTION" = "1" ]; then
+  note "4b. the Owner CRM section, because PUBLISH_EXPECT_SECTION=1"
+  section_controls "$FIX_CSS" "$FIX/assets" built
+fi
 echo
 
 # --- 5. the delete-guard: nothing pruned that this build did not create -------
@@ -349,10 +398,16 @@ EOFLIST
   else
     skip "negative control not evaluated: the snapshot holds no chunk carrying the sidebar anchor"
   fi
+  # `-q` with `-l` here is deliberate: this one wants an exit status, not a filename, so -q suppressing
+  # -l's output is the point. (find_chunk above wants the filename and therefore uses -s alone.)
   if grep -lqs "dashboard-sidebar" "$SERVED"/assets/*.js 2>/dev/null; then
     ok "positive control: the served chunks still contain the dashboard-sidebar component"
   else
     bad "positive control FAILED: no served chunk mentions dashboard-sidebar"
+  fi
+  if [ "$EXPECT_SECTION" = "1" ]; then
+    note "7b. the Owner CRM section in what is actually served, because PUBLISH_EXPECT_SECTION=1"
+    section_controls "$SERVED_NOW" "$SERVED/assets" served
   fi
 
   # The dead-class checker is looked for beside this file first and under SOURCE second, because this
