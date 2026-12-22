@@ -20,7 +20,7 @@ const navigation = [
   { name: 'Properties', id: 'properties', icon: Building },
   { name: 'Amenities', id: 'amenities', icon: Sparkles },
   { name: 'Blog', id: 'blog', icon: PenSquare },
-  { name: 'Content Automation', id: 'content', icon: FileText },
+  { name: 'Content Automation', id: 'content', icon: FileText, adminOnly: true },
   { name: 'Experiences', id: 'experiences', icon: MapPin },
   { name: 'Inquiries', id: 'inquiries', icon: MessageCircle },
   { name: 'SEO Manager', id: 'seo', icon: Settings },

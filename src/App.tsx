@@ -35,7 +35,12 @@ const CrmPanel = lazy(() => import('@/components/crm/CrmPanel').then((module) =>
 export type AdminRole = 'super_admin' | 'admin';
 
 // Sections only visible to super admins; everything else is open to all logins.
-const SUPER_ADMIN_ONLY_SECTIONS = ['accounting', 'users'];
+// 'content' is here because D-022 settles it: "the Content Automation section on the production
+// admin SPA is visible to super_admin only". Until now the rule lived only in that decision row —
+// the constant carried accounting/users, so a plain `admin` login could open /admin/content by
+// setting localStorage.activeSection, and the sidebar showed the entry to them as well. Both
+// halves are gated here: this constant refuses the route, Sidebar.tsx's adminOnly hides the entry.
+const SUPER_ADMIN_ONLY_SECTIONS = ['accounting', 'users', 'content'];
 
 // Sections Owner CRM agents can access; anything else bounces them to 'today'.
 const AGENT_SECTIONS = ['today', 'clients'];
