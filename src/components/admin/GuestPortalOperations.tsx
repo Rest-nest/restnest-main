@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, RotateCcw, Search } from 'lucide-react';
+import { bookingOptions, stayOptions, displayStatus, filterBookings, type BookingFilter, type StayFilter } from './bookingFilters';
 import { supabase } from '../../lib/supabase';
 import { useBookings } from '../../hooks/useBookings';
 import { hostawayTransferRequest } from '../../services/hostawayService';
@@ -35,16 +36,6 @@ const paymentLabels: Record<Booking['payment_status'], string> = {
   paid: 'Paid in full',
   refunded: 'Refunded',
 };
-const bookingStatusFilters = [
-  ['all', 'All'],
-  ['upcoming', 'Upcoming'],
-  ['in-house', 'In-house'],
-  ['past', 'Past'],
-  ['cancelled', 'Cancelled'],
-  ['inquiry', 'Inquiries'],
-  ['tentative', 'Tentative'],
-] as const;
-type BookingFilter = typeof bookingStatusFilters[number][0] | 'awaiting-confirmation';
 type TransferResolution = 'received' | 'cancelled';
 type TransferAction = { booking: PortalBookingRow; resolution: TransferResolution };
 
@@ -154,7 +145,9 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   const [previewEdits, setPreviewEdits] = useState<Record<string, Partial<PortalBookingRow>>>({});
   const [demo] = useState(import.meta.env.VITE_ENABLE_GUEST_PORTAL_OPERATIONS !== 'true');
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<BookingFilter>('all');
+  const [bookingFilter, setBookingFilter] = useState<BookingFilter>('all');
+  const [stayFilter, setStayFilter] = useState<StayFilter>('all');
+  const bookingSelect = useRef<HTMLSelectElement>(null);
   const [bookingPage, setBookingPage] = useState(1);
   const [bookingPageSize, setBookingPageSize] = useState(10);
   const [guestPage, setGuestPage] = useState(1);
@@ -253,20 +246,17 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     setNotice(demo ? 'Booking updated in the local preview.' : 'RestNest booking updated. This does not change the Hostaway reservation.');
   }
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  const statusOf = (row: PortalBookingRow) => {
-    if (row.status === 'cancelled' || row.status === 'lost') return 'cancelled';
-    if (row.hostawayStatus === 'inquiry') return 'inquiry';
-    if (row.status === 'tentative') return 'tentative';
-    return row.end <= today ? 'past' : row.start > today ? 'upcoming' : 'in-house';
-  };
-  const bookingSearch = search.trim().toLowerCase();
-  const matchingBookings = rows.filter(row => `${row.guest} ${row.email} ${row.home} ${row.number} ${row.hostawayId ?? ''}`.toLowerCase().includes(bookingSearch));
-  const inquiryCount = matchingBookings.filter(row => statusOf(row) === 'inquiry').length;
-  const awaitingConfirmation = demo ? [] : matchingBookings.filter(isPendingTransfer);
-  const awaitingConfirmationSelected = filter === 'awaiting-confirmation';
-  const visible = awaitingConfirmationSelected
-    ? awaitingConfirmation
-    : matchingBookings.filter(row => filter === 'all' || statusOf(row) === filter);
+  const statusOf = (row: PortalBookingRow) => displayStatus(row, today);
+  const { visible, bookingCounts, stayCounts } = filterBookings(
+    rows, today, search, bookingFilter, stayFilter, row => !demo && isPendingTransfer(row),
+  );
+  const filtersActive = bookingFilter !== 'all' || stayFilter !== 'all' || Boolean(search);
+  function resetFilters() {
+    setBookingFilter('all');
+    setStayFilter('all');
+    setSearch('');
+    bookingSelect.current?.focus();
+  }
   const bookingPageCount = Math.max(1, Math.ceil(visible.length / bookingPageSize));
   const currentBookingPage = Math.min(bookingPage, bookingPageCount);
   const bookingStart = (currentBookingPage - 1) * bookingPageSize;
@@ -294,7 +284,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
 
   useEffect(() => {
     setBookingPage(1);
-  }, [search, filter, demo, bookingPageSize]);
+  }, [search, bookingFilter, stayFilter, demo, bookingPageSize]);
 
   useEffect(() => {
     setGuestPage(1);
@@ -369,29 +359,41 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     {notice ? <p role="status" className="border-l-2 border-[#667085] bg-gray-50 p-3 text-sm">{notice}</p> : null}
     {busy || (!demo && loading) ? <p role="status" className="text-sm">Loading…</p> : null}
     {section === 'Today' ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[['Guests in house', rows.filter(row => statusOf(row) === 'in-house').length], ['Arrivals today', rows.filter(row => row.start === today && !['cancelled', 'lost'].includes(row.status)).length], ['Departures today', rows.filter(row => row.end === today && !['cancelled', 'lost'].includes(row.status)).length], ['Open requests', requests.filter(item => item.status !== 'resolved').length]].map(([label, value]) => <article className="restnest-card p-6" key={label}><p className="text-sm text-gray-500">{label}</p><p className="mt-3 text-3xl font-light">{value}</p></article>)}</div> : null}
-    {section === 'Today' || section === 'Bookings' ? <section ref={bookingTableTop} className="restnest-card scroll-mt-6 p-6" aria-label={section === 'Bookings' ? 'Booking results' : undefined}>
-      {section === 'Bookings' ? <div className="mb-4 flex flex-wrap items-end gap-x-6 gap-y-3">
-        <div role="group" aria-label="Filter bookings" className="flex min-w-0 grow basis-[42rem] flex-wrap gap-2">
-          {bookingStatusFilters.map(([value, label]) => <button
-            key={value}
-            type="button"
-            className={filter === value ? styles.filterActive : styles.filterButton}
-            aria-pressed={filter === value}
-            onClick={() => setFilter(value)}
-          >{label}{value === 'inquiry' ? <span className={styles.filterCount}>{inquiryCount}</span> : null}</button>)}
-          {!demo ? <button
-            type="button"
-            className={awaitingConfirmationSelected ? styles.filterActive : styles.filterButton}
-            aria-pressed={awaitingConfirmationSelected}
-            onClick={() => setFilter('awaiting-confirmation')}
-          >
-            Awaiting confirmation <span className={styles.filterCount}>{awaitingConfirmation.length}</span>
-          </button> : null}
-        </div>
-        <label className="block w-full text-sm sm:w-72">
-          Search bookings
-          <input type="search" className={`mt-1.5 min-h-10 ${field}`} placeholder="Guest, email, home or reservation" value={search} onChange={event => setSearch(event.target.value)} />
+    {section === 'Today' || section === 'Bookings' ? <section ref={bookingTableTop} className={`restnest-card scroll-mt-6 p-6 ${styles.bookingResults}`} aria-label={section === 'Bookings' ? 'Booking results' : undefined}>
+      {section === 'Bookings' ? <div className={styles.filterBar} role="group" aria-label="Filter bookings">
+        <label>
+          Booking status
+          <span>
+            <select ref={bookingSelect} value={bookingFilter} data-active={bookingFilter !== 'all'}
+              onChange={event => setBookingFilter(event.target.value as BookingFilter)}>
+              {bookingOptions.map(([value, label]) => demo && value === 'awaiting-confirmation' ? null :
+                <option key={value} value={value}>{label} ({bookingCounts[value]})</option>)}
+            </select>
+            <ChevronDown aria-hidden="true" />
+          </span>
         </label>
+        <label>
+          Stay status
+          <span>
+            <select value={stayFilter} data-active={stayFilter !== 'all'}
+              onChange={event => setStayFilter(event.target.value as StayFilter)}>
+              {stayOptions.map(([value, label]) =>
+                <option key={value} value={value}>{label} ({stayCounts[value]})</option>)}
+            </select>
+            <ChevronDown aria-hidden="true" />
+          </span>
+        </label>
+        {filtersActive && <button type="button" onClick={resetFilters}>
+          <RotateCcw size={15} aria-hidden="true" /> Reset filters
+        </button>}
+        <label className={styles.bookingSearch}>
+          Search bookings
+          <span>
+            <Search aria-hidden="true" />
+            <input type="search" placeholder="Guest, email, home or reservation" value={search} onChange={event => setSearch(event.target.value)} />
+          </span>
+        </label>
+        <span role="status" className="sr-only">{visible.length} matching bookings</span>
       </div> : <div className="mb-5 flex flex-wrap justify-between gap-4">
         <h2 className="text-2xl font-light">On your radar</h2>
         <p className="self-end text-sm text-gray-500">Next 5 active reservations</p>
@@ -459,7 +461,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
       </div>
       {displayedBookings.length === 0 ? <p className="py-5 text-sm text-gray-500">{section === 'Today'
         ? 'No active reservations need attention.'
-        : awaitingConfirmationSelected && !bookingSearch
+        : bookingFilter === 'awaiting-confirmation' && stayFilter === 'all' && !search.trim()
           ? 'No e-transfers are awaiting confirmation.'
           : 'No bookings match these filters.'}</p> : null}{section === 'Bookings' && visible.length > 0 ? <div className={styles.pagination}><p className={styles.paginationSummary}>Showing <strong>{bookingStart + 1}–{Math.min(bookingStart + bookingPageSize, visible.length)}</strong> of <strong>{visible.length}</strong> bookings</p><label className={styles.pageSize}>Rows per page<select value={bookingPageSize} onChange={event => setBookingPageSize(Number(event.target.value))}>{[10, 25, 50].map(size => <option key={size} value={size}>{size}</option>)}</select></label><nav className={styles.pageControls} aria-label="Booking pages"><button type="button" disabled={currentBookingPage === 1} onClick={() => goToBookingPage(currentBookingPage - 1)}>Previous</button>{bookingPages.map((page, index) => <span key={page} className={styles.pageItem}>{index > 0 && page - bookingPages[index - 1] > 1 ? <span className={styles.ellipsis} aria-hidden="true">…</span> : null}<button type="button" aria-label={`Page ${page}`} aria-current={page === currentBookingPage ? 'page' : undefined} onClick={() => goToBookingPage(page)}>{page}</button></span>)}<button type="button" disabled={currentBookingPage === bookingPageCount} onClick={() => goToBookingPage(currentBookingPage + 1)}>Next</button></nav></div> : null}</section> : null}
     {section === 'Homes' ? <><PortalHomes preview={demo} /><button type="button" className={secondary} disabled={import.meta.env.VITE_ENABLE_GUEST_GUIDES !== 'true'} onClick={onGuides}>Open shared content manager</button></> : null}

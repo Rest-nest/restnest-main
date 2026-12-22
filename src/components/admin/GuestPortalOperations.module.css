@@ -39,10 +39,68 @@
   @apply rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm text-gray-800 shadow-sm hover:bg-gray-50 disabled:opacity-50;
 }
 .workspace dl:not(.balanceSummary) > div { padding: 1rem; background: #f8fafc; border: 1px solid var(--portal-line); border-radius: 9px; }
-.filterButton, .filterActive { min-height: 40px; padding: .5rem .85rem; border: 1px solid var(--portal-line); border-radius: 8px; background: #fff; color: #475467; font-size: .8125rem; font-weight: 500; }
-.filterButton:hover { background: #f3f4f6; }
-.filterActive { border-color: #667085; background: #f3f4f6; color: #344054; }
-.filterCount { display: inline-block; min-width: 1.35rem; margin-inline-start: .35rem; border-radius: 999px; padding: .1rem .35rem; background: #faf5e9; color: #765818; font-size: .75rem; text-align: center; font-variant-numeric: tabular-nums; }
+.bookingResults { container-type: inline-size; }
+.filterBar {
+  display: grid;
+  grid-template-columns: 16rem 12rem 1fr minmax(18rem, 21rem);
+  gap: 1rem;
+  align-items: end;
+  margin-bottom: 1.25rem;
+  font-size: .875rem;
+  color: #344054;
+}
+.filterBar label { min-width: 0; font-weight: 500; }
+.filterBar label span { position: relative; display: block; margin-top: .4rem; }
+.filterBar label svg {
+  position: absolute;
+  top: 50%;
+  right: .8rem;
+  transform: translateY(-50%);
+  width: 1rem;
+  height: 1rem;
+  color: #667085;
+  pointer-events: none;
+}
+.filterBar .bookingSearch svg { left: .8rem; right: auto; }
+.bookingSearch { grid-column: 4; }
+.filterBar select, .filterBar input {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  padding: 0 .875rem;
+  border: 1px solid #d0d5dd;
+  background: white;
+  color: #1d2939;
+  font: inherit;
+  font-weight: 400;
+}
+.filterBar input { padding-left: 2.35rem; }
+.filterBar select { appearance: none; cursor: pointer; padding-right: 2.25rem; }
+.filterBar select[data-active='true'] { background: #f8fafc; border-color: #667085; font-weight: 500; }
+.filterBar select:hover, .filterBar input:hover { border-color: #98a2b3; }
+.filterBar :is(select, input):focus,
+.pageSize select:focus,
+.pointsForm :is(input, select, textarea):focus {
+  @apply outline-none ring-2 ring-[#667085];
+}
+.filterBar button {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  padding: 0 .5rem;
+  justify-self: start;
+  white-space: nowrap;
+  color: #475467;
+}
+.filterBar button:hover { color: #1d2939; background: #f3f4f6; }
+@container (max-width: 58rem) {
+  .filterBar { grid-template-columns: minmax(16rem, 1fr) minmax(11rem, 1fr) 8rem; gap: .75rem; }
+  .bookingSearch { grid-column: 1 / -1; }
+}
+@container (max-width: 38rem) {
+  .filterBar { grid-template-columns: minmax(0, 1fr); }
+  .filterBar button { grid-row: 4; justify-self: end; }
+}
 .pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; padding: 1rem .25rem .25rem; color: #667085; }
 .paginationSummary { min-width: 180px; font-size: .8125rem; }
 .paginationSummary strong { color: #344054; font-weight: 600; }
@@ -116,11 +174,12 @@
 .pointsForm label { display: block; font-size: .875rem; font-weight: 600; }
 .pointsForm :is(input, select, textarea) {
   display: block; width: 100%; padding: .65rem .75rem; margin: .4rem 0;
-  border: 1px solid #bcc4cf; border-radius: .5rem; background-color: white; font-size: 1rem;
+  border: 1px solid #d0d5dd; border-radius: .5rem; background-color: white; font-size: 1rem;
 }
 .pointsForm textarea { resize: vertical; }
 .pointsForm small { font-size: .75rem; }
 .pointsForm input[aria-invalid=true] { border-color: #b42318; }
+.pointsForm input[aria-invalid=true]:focus { @apply ring-[#b42318]; }
 .pointsForm footer { display: flex; justify-content: flex-end; gap: .65rem; border-top: 1px solid var(--border-color); padding-top: 1rem; }
 .pointsForm footer button { min-height: 44px; font-size: .875rem; }
 .creditButton {
@@ -132,7 +191,7 @@
 .creditButton:hover:enabled { background: #394555; }
 .creditButton:disabled { background: #e6e9ed; color: #566070; cursor: not-allowed; }
 .creditButton:disabled svg { color: inherit; }
-.pointsForm :is(button, input, select, textarea):focus-visible, .creditButton:focus-visible {
+.pointsForm button:focus-visible, .creditButton:focus-visible {
   outline: 2px solid #87693f; outline-offset: 2px;
 }
 @media (max-width: 420px) {
