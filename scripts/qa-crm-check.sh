@@ -226,12 +226,27 @@ check() { # <label> <expected> <actual>
 req() { # <label> <expected-codes-regex> <curl args...> -> status in $CODE, body in $BODY
   local label="$1" expected="$2"; shift 2
   if [[ -n "$SKIP_REASON" ]]; then printf '  [skip] %-44s %s\n' "$label" "$SKIP_REASON"; SKIPPED=$((SKIPPED + 1)); CODE=000; return; fi
+  # Empty the body file before the call. `curl -o` only overwrites it when a response
+  # arrives, so when a request never gets one the file still holds the PREVIOUS probe's
+  # JSON and the FAIL line below prints it as though it were this request's answer. On
+  # 2026-12-22 one transport failure on POST /crm/clients/:id/status produced two [FAIL]
+  # lines reading {"error":"closed_reason_required"} — the body of the 422 probe directly
+  # before it — and the second reported "got closed_reason_required want unknown_status",
+  # which reads as a Worker that refuses to validate its status enum and is not one. The
+  # guard is crm.mjs planStatusChange, and crm.test.mjs asserts 'archived' against it.
+  : > "$BODY"
   CODE=$(curl -s -m 25 -o "$BODY" -w '%{http_code}' "$@") || CODE=000
   [[ "$CODE" =~ ^[0-9]{3}$ ]] || CODE=000
   if [[ "$CODE" =~ ^($expected)$ ]]; then
     printf '  [ok  ] %-44s %s\n' "$label" "$CODE"
   else
-    printf '  [FAIL] %-44s %s (want %s) %.90s\n' "$label" "$CODE" "$expected" "$(head -c 512 "$BODY" | LC_ALL=C tr -cd ' -~')"
+    # 000 is curl receiving nothing, not a status the Worker chose. Say so on the line
+    # instead of letting an empty or stale body stand in for an answer.
+    if [[ "$CODE" == 000 ]]; then
+      printf '  [FAIL] %-44s %s (want %s) no HTTP response, curl received nothing\n' "$label" "$CODE" "$expected"
+    else
+      printf '  [FAIL] %-44s %s (want %s) %.90s\n' "$label" "$CODE" "$expected" "$(head -c 512 "$BODY" | LC_ALL=C tr -cd ' -~')"
+    fi
     FAILED=$((FAILED + 1))
   fi
 }
@@ -784,8 +799,19 @@ check 'error is invalid_city' invalid_city "$(jv error)"
 api 'no cities at all is refused' 400 POST /admin/crm/agents \
   "{\"display_name\":\"QA Empty $RUN_ID\",\"email\":\"qa-crm-empty-$RUN_ID@restnest.local\",\"cities\":[]}"
 check 'error is cities_required' cities_required "$(jv error)"
+# The pattern this used to run was LIKE 'qa-crm-%-$RUN_ID@restnest.local', and the qa
+# admin minted in section C is qa-crm-admin-$RUN_ID@restnest.local — it matches, so the
+# count came back 1 on a run where the Worker created nothing at all and the gate read
+# that as an orphan user row. handleAdminCreateCrmAgent cannot produce one: it returns
+# 400 from validateAgentBody and 409 from the first-call clash check ahead of the
+# INSERT INTO users, so all three refusals above exit before any write. Name the three
+# addresses those calls actually used, and keep a control that proves the diagnosis
+# instead of asserting it in a comment — the admin row must still be findable, so a 0
+# there means the run lost its admin rather than the Worker being clean.
 check 'and no user was created by the refused calls' 0 \
-  "$(scalar "SELECT count(*) FROM users WHERE email LIKE 'qa-crm-%-$RUN_ID@restnest.local'")"
+  "$(scalar "SELECT count(*) FROM users WHERE email IN ('qa-crm-clash-$RUN_ID@restnest.local','qa-crm-bad-$RUN_ID@restnest.local','qa-crm-empty-$RUN_ID@restnest.local')")"
+check 'the qa admin row exists, which is what the old LIKE was counting' 1 \
+  "$(scalar "SELECT count(*) FROM users WHERE email = 'qa-crm-admin-$RUN_ID@restnest.local'")"
 api 'an admin registers an agent' 201 POST /admin/crm/agents \
   "{\"display_name\":\"QA Agent $RUN_ID\",\"email\":\"qa-crm-agent-$RUN_ID@restnest.local\",\"cities\":[{\"city\":\"Vancouver\"}]}"
 QA_AGENT_ID="$(jv agent.id)"
