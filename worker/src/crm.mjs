@@ -639,8 +639,13 @@ export function validateAgentBody(body) {
   const cities = []
   const seen = new Set()
   for (const entry of rawCities) {
-    const city = typeof entry === 'string' ? entry : entry?.city
-    if (typeof city !== 'string' || !CITY_OPTIONS.includes(city.trim())) return bad('invalid_city')
+    const raw = typeof entry === 'string' ? entry : entry?.city
+    if (typeof raw !== 'string') return bad('invalid_city')
+    // Stored trimmed, for the same reason as validatePhotographerBody: the queue
+    // lookup matches crm_agent_cities.city against crm_clients.city verbatim, so a
+    // padded name would pass validation and then never route an enquiry.
+    const city = raw.trim()
+    if (!CITY_OPTIONS.includes(city)) return bad('invalid_city')
     if (seen.has(city)) return bad('duplicate_city')
     seen.add(city)
     const isFirstCall = typeof entry === 'object' && entry !== null ? Boolean(entry.is_first_call) : false
@@ -693,6 +698,407 @@ export function agentListQuery() {
             ORDER BY a.display_name ASC`,
     params: [],
   }
+}
+
+// ---------------------------------------------------------------------------
+// Full-journey additions (2026-12-21): the photographer directory the Team view
+// manages, and the aggregation behind GET /crm/overview (Sales overview).
+// Both stay pure so scripts/crm.test.mjs can drive them directly; the handlers in
+// index.ts only authenticate, read parameters and run SQL.
+// ---------------------------------------------------------------------------
+
+/** Column limits for crm_photographers (worker/migrations/0013_owner_crm_photographers.sql). */
+export const PHOTOGRAPHER_LIMITS = {
+  name: CRM_LIMITS.displayName,
+  email: CRM_LIMITS.email,
+  phone: CRM_LIMITS.phone,
+  notes: CRM_LIMITS.freeText,
+}
+
+/** How much of the pipeline the overview is allowed to read in one request. The
+ *  staging dataset is a few hundred rows; the cap exists so a runaway call cannot
+ *  turn an admin page load into a full-table scan. */
+export const OVERVIEW_LIMITS = {
+  clients: 2000,
+  activities: 40,
+  attention: 50,
+  perAgent: 10,
+}
+
+/**
+ * Follow-up bucket for a next_action_due date, on calendar days: the column is a
+ * DATE, so comparing instants would make a due date flip at midnight UTC.
+ * Same four buckets the /crm/clients `due` filter and steps.ts use.
+ */
+export function dueBucket(due, today) {
+  if (!due) return 'none'
+  const value = String(due).slice(0, 10)
+  if (!DATE_RE.test(value)) return 'none'
+  if (value < today) return 'overdue'
+  if (value === today) return 'today'
+  const weekEnd = new Date(`${today}T00:00:00Z`)
+  weekEnd.setUTCDate(weekEnd.getUTCDate() + 7)
+  return value <= weekEnd.toISOString().slice(0, 10) ? 'week' : 'none'
+}
+
+/**
+ * Validate a photographer body (POST, and PATCH with { partial: true }).
+ * `cities` accepts the same shapes validateAgentBody does — bare strings or
+ * {city} objects — because the Team view sends strings and an admin editing by
+ * hand may not. Unknown cities are refused rather than dropped: a typo must not
+ * quietly store a photographer nobody can ever see.
+ */
+export function validatePhotographerBody(body, { partial = false } = {}) {
+  const bad = (error) => ({ ok: false, error })
+  const values = {}
+
+  if (body.name !== undefined || !partial) {
+    const name = typeof body.name === 'string' ? body.name.trim() : ''
+    if (!name) return bad('missing_name')
+    if (name.length > PHOTOGRAPHER_LIMITS.name) return bad('name_too_long')
+    values.name = name
+  }
+
+  if (body.email !== undefined) {
+    const email = body.email === null ? '' : String(body.email).trim().toLowerCase()
+    if (email && !EMAIL_RE.test(email)) return bad('invalid_email')
+    if (email.length > PHOTOGRAPHER_LIMITS.email) return bad('email_too_long')
+    values.email = email || null
+  }
+
+  if (body.phone !== undefined) {
+    const phone = body.phone === null ? '' : String(body.phone).trim()
+    if (phone.length > PHOTOGRAPHER_LIMITS.phone) return bad('phone_too_long')
+    values.phone = phone || null
+  }
+
+  if (body.notes !== undefined) {
+    const notes = body.notes === null ? '' : String(body.notes).trim()
+    if (notes.length > PHOTOGRAPHER_LIMITS.notes) return bad('notes_too_long')
+    values.notes = notes || null
+  }
+
+  if (body.cities !== undefined || !partial) {
+    const rawCities = Array.isArray(body.cities) ? body.cities : []
+    if (rawCities.length > CITY_OPTIONS.length) return bad('too_many_cities')
+    const cities = []
+    const seen = new Set()
+    for (const entry of rawCities) {
+      const raw = typeof entry === 'string' ? entry : entry?.city
+      if (typeof raw !== 'string') return bad('invalid_city')
+      const city = raw.trim()
+      if (!CITY_OPTIONS.includes(city)) return bad('invalid_city')
+      // Stored trimmed: photographersForCity compares the column against
+      // crm_clients.city verbatim, so " Whistler" would validate and then never
+      // match a client in Whistler.
+      if (seen.has(city)) return bad('duplicate_city')
+      seen.add(city)
+      cities.push(city)
+    }
+    values.cities = cities
+  }
+
+  if (body.is_active !== undefined) values.is_active = Boolean(body.is_active)
+
+  return { ok: true, values }
+}
+
+/** GET /admin/crm/photographers — active first, then by name. */
+export function photographerListQuery({ activeOnly = false } = {}) {
+  return {
+    sql: `SELECT id, name, email, phone, cities, notes, is_active, created_at, updated_at
+            FROM crm_photographers
+           ${activeOnly ? 'WHERE is_active = 1' : ''}
+           ORDER BY is_active DESC, name ASC`,
+    params: [],
+  }
+}
+
+export function photographerInsertStatement({ id, values, now }) {
+  return {
+    sql: `INSERT INTO crm_photographers (id, name, email, phone, cities, notes, is_active, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    params: [
+      id,
+      values.name,
+      values.email ?? null,
+      values.phone ?? null,
+      JSON.stringify(values.cities ?? []),
+      values.notes ?? null,
+      values.is_active === false ? 0 : 1,
+      now,
+      now,
+    ],
+  }
+}
+
+/** PATCH builder: only whitelisted, already-validated columns are set. */
+export function photographerUpdateStatement(values, id, now) {
+  const sets = []
+  const params = []
+  const columns = { name: 'name', email: 'email', phone: 'phone', notes: 'notes' }
+  for (const [key, column] of Object.entries(columns)) {
+    if (values[key] !== undefined) { sets.push(`${column} = ?`); params.push(values[key]) }
+  }
+  if (values.cities !== undefined) { sets.push('cities = ?'); params.push(JSON.stringify(values.cities)) }
+  if (values.is_active !== undefined) { sets.push('is_active = ?'); params.push(values.is_active ? 1 : 0) }
+  if (!sets.length) return { ok: false, error: 'nothing_to_update' }
+  sets.push('updated_at = ?')
+  params.push(now, id)
+  return { ok: true, sql: `UPDATE crm_photographers SET ${sets.join(', ')} WHERE id = ?`, params }
+}
+
+/**
+ * The photographer set for one client's city, used by the Photography step. An
+ * empty list is a real state, not an error — the directory starts empty, and the
+ * stage copy tells the agent to ask the admin for the city list.
+ */
+export function photographersForCity(photographers, city) {
+  return (photographers ?? []).filter((p) => {
+    if (!p.is_active) return false
+    const list = parseCityList(p.cities)
+    return list.includes(city)
+  })
+}
+
+/**
+ * The city names in a stored list, whatever shape it arrived in: crm_photographers
+ * keeps a JSON array of names, crm_agent_cities keeps JSON of {city, is_first_call}
+ * objects, and a request body may carry a real array of strings. All three mean the
+ * same list here; anything unparseable is empty rather than an exception, because a
+ * malformed column must not take the whole overview page down.
+ */
+export function parseCityList(raw) {
+  let list = raw
+  if (typeof raw === 'string') {
+    if (!raw) return []
+    try {
+      list = JSON.parse(raw)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(list)) return []
+  return list
+    .map((entry) => (typeof entry === 'string' ? entry : entry?.city))
+    .filter((city) => typeof city === 'string' && city.trim())
+    .map((city) => city.trim())
+}
+
+/** Scoped recent activity rows for the overview feed. The join to crm_clients is
+ *  what lets clientScopeClause apply to activities at all — an activity has no
+ *  city of its own, so an agent must never see one for a client they cannot open. */
+export function overviewActivitiesQuery({ scope, limit = OVERVIEW_LIMITS.activities }) {
+  const where = [`a.entity_type = 'crm_client'`]
+  const params = []
+  if (scope?.clause) { where.push(scope.clause); params.push(...scope.params) }
+  return {
+    sql: `SELECT a.id, a.entity_id, a.activity_type, a.subject, a.description, a.created_at,
+                 a.follow_up_date, a.created_by,
+                 c.first_name, c.last_name, c.city, c.agent_id, ag.display_name AS agent_name
+            FROM activities a
+            JOIN crm_clients c ON c.id = a.entity_id
+            LEFT JOIN crm_agents ag ON ag.id = c.agent_id
+           WHERE ${where.join(' AND ')}
+           ORDER BY a.created_at DESC LIMIT ?`,
+    params: [...params, limit],
+  }
+}
+
+/** The clients the overview aggregates: every scoped row, soonest-due first. */
+export function overviewClientsQuery({ scope, limit = OVERVIEW_LIMITS.clients }) {
+  const where = []
+  const params = []
+  if (scope?.clause) { where.push(scope.clause); params.push(...scope.params) }
+  return {
+    sql: `SELECT c.*, a.display_name AS agent_name
+            FROM crm_clients c LEFT JOIN crm_agents a ON a.id = c.agent_id
+           ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+           ORDER BY (c.next_action_due IS NULL), c.next_action_due ASC, c.updated_at DESC
+           LIMIT ?`,
+    params: [...params, limit],
+  }
+}
+
+const SALES_STAGES = ['new', 'contact', 'review', 'visit', 'proposal']
+const LAUNCH_STAGES = ['photography', 'website', 'hostaway', 'live']
+
+function displayName(row) {
+  return [row.first_name, row.last_name].filter(Boolean).join(' ').trim() || '(unnamed)'
+}
+
+/**
+ * The Sales overview payload, computed from rows the handler already scoped.
+ *
+ * Every definition below is the one the reference prototype labels, stated here
+ * so the numbers are auditable rather than vibes:
+ *   working_toward_sale  status active or later — "Active and follow-up-later owners"
+ *   proposals_with_owners stage proposal and the proposal has reached the owner
+ *   signed_clients       reached 'signed' or beyond, by stage OR by status won
+ *     signed_launching   of those, not yet live — "N getting ready to launch"
+ *     signed_live        stage live
+ *   overdue_follow_ups   a due date in the past on a still-active client
+ *   with_preparer        stage proposal, the brief is out with the preparer
+ *   ready_to_send        stage proposal, returned and not yet sent to the owner
+ *   close_rate           won ÷ decisions, where a decision is a proposal that
+ *                        reached the owner or a client that has since won/closed
+ * Pure, so a wrong definition shows up as a failing assertion, not a page that
+ * merely looks plausible.
+ */
+export function buildOverview({ clients = [], agents = [], activities = [], today, cityOptions = CITY_OPTIONS }) {
+  const isSigned = (row) => row.status === 'won' || LAUNCH_STAGES.includes(row.stage) || row.stage === 'signed'
+  const isActivePipeline = (row) => row.status === 'active' || row.status === 'later'
+
+  const metrics = {
+    working_toward_sale: 0,
+    proposals_with_owners: 0,
+    signed_clients: 0,
+    signed_launching: 0,
+    signed_live: 0,
+    overdue_follow_ups: 0,
+  }
+  const attention = []
+  const pipelineCounts = Object.fromEntries(SALES_STAGES.map((s) => [s, 0]))
+  const launchCounts = Object.fromEntries(LAUNCH_STAGES.map((s) => [s, 0]))
+  const sources = new Map()
+  const byCity = Object.fromEntries(
+    cityOptions.map((city) => [city, { total: 0, working_toward_sale: 0, proposals_with_owners: 0, signed_clients: 0, overdue_follow_ups: 0 }]),
+  )
+  let withPreparer = 0
+  let readyToSend = 0
+  let decisions = 0
+  let won = 0
+
+  for (const row of clients) {
+    const bucket = dueBucket(row.next_action_due, today)
+    const atStage = row.stage
+    if (isActivePipeline(row)) metrics.working_toward_sale += 1
+    if (atStage === 'proposal' && row.proposal_sent) metrics.proposals_with_owners += 1
+    if (isSigned(row)) {
+      metrics.signed_clients += 1
+      if (atStage === 'live') metrics.signed_live += 1
+      else metrics.signed_launching += 1
+    }
+    if (bucket === 'overdue' && row.status === 'active') metrics.overdue_follow_ups += 1
+    if (SALES_STAGES.includes(atStage)) pipelineCounts[atStage] += 1
+    if (LAUNCH_STAGES.includes(atStage)) launchCounts[atStage] += 1
+
+    if (atStage === 'proposal') {
+      if (row.proposal_status === 'sent' || row.proposal_status === 'waiting') withPreparer += 1
+      if (row.proposal_status === 'ready' && !row.proposal_sent) readyToSend += 1
+    }
+    if (row.proposal_sent || row.status === 'won' || row.status === 'closed') decisions += 1
+    if (row.status === 'won') won += 1
+
+    // "Needs attention" is the same population the Today view's first chip counts:
+    // due today or overdue, still active. Sorted overdue-first by the SQL order,
+    // so the slice keeps the most urgent.
+    if ((bucket === 'overdue' || bucket === 'today') && row.status === 'active') {
+      attention.push({
+        id: row.id,
+        name: displayName(row),
+        city: row.city,
+        agent_name: row.agent_name ?? null,
+        stage: atStage,
+        next_action: row.next_action ?? null,
+        due: row.next_action_due ? String(row.next_action_due).slice(0, 10) : null,
+        bucket,
+      })
+    }
+
+    const source = row.source || 'unknown'
+    sources.set(source, (sources.get(source) ?? 0) + 1)
+
+    const city = byCity[row.city]
+    if (city) {
+      city.total += 1
+      if (isActivePipeline(row)) city.working_toward_sale += 1
+      if (atStage === 'proposal' && row.proposal_sent) city.proposals_with_owners += 1
+      if (isSigned(row)) city.signed_clients += 1
+      if (bucket === 'overdue' && row.status === 'active') city.overdue_follow_ups += 1
+    }
+  }
+
+  return {
+    total_clients: clients.length,
+    capped: clients.length >= OVERVIEW_LIMITS.clients,
+    today,
+    metrics,
+    needs_attention: attention.slice(0, OVERVIEW_LIMITS.attention),
+    attention_total: attention.length,
+    pipeline: {
+      stages: SALES_STAGES.map((id) => ({ id, count: pipelineCounts[id] })),
+      with_preparer: withPreparer,
+      ready_to_send: readyToSend,
+      decisions,
+      won,
+      close_rate: decisions > 0 ? Math.round((won / decisions) * 100) : null,
+    },
+    launch: LAUNCH_STAGES.map((id) => ({ id, count: launchCounts[id] })),
+    agents: agentRollups({ clients, agents, activities, today }),
+    activity: (activities ?? []).map((row) => ({
+      id: row.id,
+      client_id: row.entity_id,
+      client_name: [row.first_name, row.last_name].filter(Boolean).join(' ').trim() || '(deleted client)',
+      city: row.city ?? null,
+      agent_name: row.agent_name ?? null,
+      type: row.activity_type,
+      subject: row.subject ?? null,
+      description: row.description ?? null,
+      created_at: row.created_at ?? null,
+    })),
+    sources: [...sources.entries()].map(([source, count]) => ({ source, count }))
+      .sort((a, b) => b.count - a.count),
+    by_city: byCity,
+  }
+}
+
+/**
+ * "Who is working on what": one card per active agent, counted from the same
+ * scoped rows the metrics use so an admin's overview and an agent's own numbers
+ * cannot disagree. `latest` is the agent's most recent activity, which is what
+ * the prototype prints under "Latest:".
+ */
+export function agentRollups({ clients = [], agents = [], activities = [], today }) {
+  return (agents ?? [])
+    .filter((agent) => agent.is_active === undefined || Boolean(agent.is_active))
+    .map((agent) => {
+      const own = clients.filter((row) => row.agent_id === agent.id)
+      const latest = (activities ?? []).find((row) => row.agent_id === agent.id || row.agent_name === agent.display_name)
+      return {
+        id: agent.id,
+        display_name: agent.display_name,
+        email: agent.email ?? null,
+        cities: parseCityList(agent.cities),
+        in_progress: own.filter((row) => row.status === 'active').length,
+        signed: own.filter((row) => row.status === 'won' || row.stage === 'signed' || LAUNCH_STAGES.includes(row.stage)).length,
+        overdue: own.filter((row) => dueBucket(row.next_action_due, today) === 'overdue' && row.status === 'active').length,
+        upcoming: own.filter((row) => {
+          const bucket = dueBucket(row.next_action_due, today)
+          return (bucket === 'today' || bucket === 'week') && row.status === 'active'
+        }).length,
+        latest: latest
+          ? {
+              id: latest.id,
+              client_id: latest.entity_id,
+              client_name: [latest.first_name, latest.last_name].filter(Boolean).join(' ').trim() || null,
+              type: latest.activity_type,
+              subject: latest.subject ?? null,
+              created_at: latest.created_at ?? null,
+            }
+          : null,
+        next_client: own
+          .filter((row) => row.status === 'active')
+          .sort((a, b) => String(a.next_action_due ?? '9999').localeCompare(String(b.next_action_due ?? '9999')))
+          .slice(0, OVERVIEW_LIMITS.perAgent)
+          .map((row) => ({
+            id: row.id,
+            name: displayName(row),
+            stage: row.stage,
+            due: row.next_action_due ? String(row.next_action_due).slice(0, 10) : null,
+          })),
+      }
+    })
 }
 
 /** Stamp a workflow with the stage's completion time (forward moves only). */

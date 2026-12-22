@@ -98,6 +98,9 @@ import {
   activityInsert,
   agentCitiesQuery,
   agentListQuery,
+  // Aliased: index.ts already imports a buildOverview from analytics-overview.mjs
+  // for the content dashboard, and the two must not be confused at a call site.
+  buildOverview as buildCrmOverview,
   CITY_OPTIONS,
   clientInsertStatement,
   clientPatchStatement,
@@ -112,12 +115,21 @@ import {
   NOTE_TYPES,
   ownersInsertStatement,
   ownerByEmailQuery,
+  OVERVIEW_LIMITS,
+  overviewActivitiesQuery,
+  overviewClientsQuery,
+  parseCityList,
+  photographerInsertStatement,
+  photographerListQuery,
+  photographerUpdateStatement,
+  photographersForCity,
   planStageChange,
   planStatusChange,
   routeForCity,
   setFirstCallStatements,
   validateAgentBody,
   validateOwnerEnquiry,
+  validatePhotographerBody,
 } from './crm.mjs'
 import type { Actor, ActivityResult, ClientRow } from './crm.mjs'
 import {
@@ -4511,6 +4523,145 @@ async function handleAdminSetCrmRouting(context: RouteContext, city: string): Pr
   return json({ ok: true, city, agent_id: agentId }, 200, headers)
 }
 
+// --- Owner CRM: Sales overview + the photographer directory ---------------------------
+// The arithmetic lives in crm.mjs (buildCrmOverview, agentRollups) so every definition is
+// auditable under node --test. These handlers authenticate, read parameters and run SQL
+// and nothing else, which is the rule the rest of the CRM routes already follow.
+
+/** crm_photographers rows: JSON city column and 0/1 flag shaped the way the SPA reads. */
+function photographerRowToApi(row: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!row) return null
+  return { ...row, cities: parseCityList(row.cities), is_active: Boolean(Number(row.is_active)) }
+}
+
+async function handleCrmOverview(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  // Admin-only on purpose. The per-agent cards name every agent working a city, which
+  // is a team view rather than a personal one; the SPA hides the tab from agents, and a
+  // direct call gets 403 instead of a quietly narrowed dataset nobody asked for.
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const city = context.url.searchParams.get('city') ?? ''
+  if (city && !CITY_OPTIONS.includes(city)) return json({ error: 'invalid_city' }, 400, headers)
+  const limit = boundedInt(context.url.searchParams.get('limit'), OVERVIEW_LIMITS.clients, 1, OVERVIEW_LIMITS.clients)
+  const activityLimit = boundedInt(context.url.searchParams.get('activity_limit'), OVERVIEW_LIMITS.activities, 1, 200)
+  const today = new Date().toISOString().slice(0, 10)
+  const scope = clientScopeClause({ isAdmin: true, agentId: null, cities: [] })
+  try {
+    const clientQuery = overviewClientsQuery({ scope, limit })
+    const activityQuery = overviewActivitiesQuery({ scope, limit: activityLimit })
+    const agentQuery = agentListQuery()
+    const clients = await context.db.all<Record<string, unknown>>(clientQuery.sql, clientQuery.params)
+    const activities = await context.db.all<Record<string, unknown>>(activityQuery.sql, activityQuery.params)
+    const agents = await context.db.all<Record<string, unknown>>(agentQuery.sql, agentQuery.params)
+    // A city filter narrows every number on the page, the per-city block included, so
+    // the payload always describes one population instead of two.
+    const inCity = (rows: Record<string, unknown>[]) => (city ? rows.filter((row) => row.city === city) : rows)
+    const overview = buildCrmOverview({ clients: inCity(clients), agents, activities: inCity(activities), today })
+    return json({ ...overview, city: city || null }, 200, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+}
+
+/** The agent-facing read: who can shoot in this client's city. Active rows only. */
+async function handleCrmPhotographers(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const gate = await requireCrmUser(context)
+  if (gate instanceof Response) return gate
+  const city = context.url.searchParams.get('city') ?? ''
+  if (city && !CITY_OPTIONS.includes(city)) return json({ error: 'invalid_city' }, 400, headers)
+  const query = photographerListQuery({ activeOnly: true })
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(query.sql, query.params)
+    const photographers = rows.map((row) => photographerRowToApi(row)).filter(Boolean) as Record<string, unknown>[]
+    // Filtering after the read, not in SQL: `cities` is a JSON column and the directory
+    // is a dozen rows, so a JSON1 predicate would buy nothing and cost a dialect
+    // assumption. photographersForCity is the same rule the step UI applies.
+    return json({ photographers: city ? photographersForCity(photographers, city) : photographers }, 200, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+}
+
+async function handleAdminCrmPhotographers(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const query = photographerListQuery({ activeOnly: context.url.searchParams.get('active_only') === '1' })
+  try {
+    const rows = await context.db.all<Record<string, unknown>>(query.sql, query.params)
+    return json({ photographers: rows.map((row) => photographerRowToApi(row)) }, 200, headers)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+}
+
+async function handleAdminCreateCrmPhotographer(context: RouteContext): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const validated = validatePhotographerBody(body)
+  if (!validated.ok) return json({ error: validated.error ?? 'invalid' }, 400, headers)
+  const id = crypto.randomUUID()
+  const statement = photographerInsertStatement({ id, values: validated.values!, now: nowIso() })
+  try {
+    await context.db.run(statement.sql, statement.params)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+  const row = await context.db.first<Record<string, unknown>>('SELECT * FROM crm_photographers WHERE id = ? LIMIT 1', [id])
+  return json({ photographer: photographerRowToApi(row) }, 201, headers)
+}
+
+async function handleAdminUpdateCrmPhotographer(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const existing = await context.db.first<{ id: string }>('SELECT id FROM crm_photographers WHERE id = ? LIMIT 1', [id])
+  if (!existing) return json({ error: 'not_found' }, 404, headers)
+  let body: Record<string, unknown>
+  try {
+    body = await readJson(context.request)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, headers)
+  }
+  const validated = validatePhotographerBody(body, { partial: true })
+  if (!validated.ok) return json({ error: validated.error ?? 'invalid' }, 400, headers)
+  const plan = photographerUpdateStatement(validated.values!, id, nowIso())
+  if (!plan.ok) return json({ error: plan.error ?? 'nothing_to_update' }, 400, headers)
+  try {
+    await context.db.run(plan.sql!, plan.params!)
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+  const row = await context.db.first<Record<string, unknown>>('SELECT * FROM crm_photographers WHERE id = ? LIMIT 1', [id])
+  return json({ photographer: photographerRowToApi(row) }, 200, headers)
+}
+
+async function handleAdminDeleteCrmPhotographer(context: RouteContext, id: string): Promise<Response> {
+  const headers = corsHeaders(context.request, context.env)
+  const admin = await requireAdminUser(context)
+  if (admin instanceof Response) return admin
+  const existing = await context.db.first<{ id: string }>('SELECT id FROM crm_photographers WHERE id = ? LIMIT 1', [id])
+  if (!existing) return json({ error: 'not_found' }, 404, headers)
+  // Hard delete, because nothing references the row: a client stores its photo folder as
+  // a workflow answer (free text), so retiring a directory entry cannot orphan or
+  // rewrite a client. Deactivating is what the Team toggle does instead.
+  try {
+    await context.db.run('DELETE FROM crm_photographers WHERE id = ?', [id])
+  } catch (error) {
+    return databaseLimitResponse(headers, error, { detail: false }) ?? json({ error: 'internal_error' }, 500, headers)
+  }
+  return json({ ok: true }, 200, headers)
+}
+
 async function handleCreateOwnerEnquiry(context: RouteContext): Promise<Response> {
   const headers = corsHeaders(context.request, context.env)
   const allowed = await checkRateLimit(context.db, `owner-enquiry:ip:${await sha256Hex(requestIp(context.request))}`, 10, 10 * 60)
@@ -4963,6 +5114,19 @@ export default {
       if (url.pathname === '/admin/crm/routing' && request.method === 'GET') return await handleAdminCrmRouting(context)
       if (url.pathname.startsWith('/admin/crm/routing/') && request.method === 'PUT') {
         return await handleAdminSetCrmRouting(context, decodeURIComponent(url.pathname.replace('/admin/crm/routing/', '')))
+      }
+      // Sales overview and the photographer directory. Both literals come before the
+      // /crm/clients/ prefix match above can never reach them, and neither path has a
+      // suffix route, so no id can be mistaken for a segment.
+      if (url.pathname === '/crm/overview' && request.method === 'GET') return await handleCrmOverview(context)
+      if (url.pathname === '/crm/photographers' && request.method === 'GET') return await handleCrmPhotographers(context)
+      if (url.pathname === '/admin/crm/photographers' && request.method === 'GET') return await handleAdminCrmPhotographers(context)
+      if (url.pathname === '/admin/crm/photographers' && request.method === 'POST') return await handleAdminCreateCrmPhotographer(context)
+      if (url.pathname.startsWith('/admin/crm/photographers/') && request.method === 'PATCH') {
+        return await handleAdminUpdateCrmPhotographer(context, decodeURIComponent(url.pathname.replace('/admin/crm/photographers/', '')))
+      }
+      if (url.pathname.startsWith('/admin/crm/photographers/') && request.method === 'DELETE') {
+        return await handleAdminDeleteCrmPhotographer(context, decodeURIComponent(url.pathname.replace('/admin/crm/photographers/', '')))
       }
 
       if (url.pathname.startsWith('/admin/rows/')) {

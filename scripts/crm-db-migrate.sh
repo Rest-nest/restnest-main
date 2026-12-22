@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Apply the Owner CRM schema (worker/migrations/0012_owner_crm.sql) to the
-# *staging* D1 database and read the schema back, so the Owner CRM module is
+# Apply the Owner CRM schema (worker/migrations/0012_owner_crm.sql and
+# 0013_owner_crm_photographers.sql) to the *staging* D1 database and read the
+# schema back, so the Owner CRM module is
 # known to have its tables before the Worker routes are deployed. Production is
 # never a target: the database is hard-coded to restnest-staging and a name that
 # looks like production is refused.
@@ -16,14 +17,14 @@
 # Why not `wrangler d1 migrations apply`: restnest-staging was populated from a
 # Supabase export and 0001-0007 were never recorded in wrangler's d1_migrations
 # table, so `migrations apply` would replay 0001 and abort. This script runs the
-# file by name; 0012 is idempotent (CREATE … IF NOT EXISTS) and safe to re-run.
+# file by name; both files are idempotent (CREATE … IF NOT EXISTS) and safe to re-run.
 # Same contract as scripts/content-db-migrate.sh.
 set -euo pipefail
 
 WORKER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../worker" && pwd)"
 DATABASE="${STAGING_D1:-restnest-staging}"
-MIGRATIONS=("$WORKER_DIR/migrations/0012_owner_crm.sql")
-TABLES=(crm_agents crm_agent_cities crm_clients)
+MIGRATIONS=("$WORKER_DIR/migrations/0012_owner_crm.sql" "$WORKER_DIR/migrations/0013_owner_crm_photographers.sql")
+TABLES=(crm_agents crm_agent_cities crm_clients crm_photographers)
 FAILED=0
 
 if [[ "${DATABASE,,}" == *prod* || "${DATABASE,,}" == *"restnest-ca"* ]]; then
@@ -105,6 +106,12 @@ FIRST_CALL_SQL=$(d1 "SELECT sql FROM sqlite_master WHERE type='index' AND name='
 check 'first-call uniqueness is a partial index' 1 \
   "$(printf '%s' "$FIRST_CALL_SQL" | grep -q 'WHERE' && echo 1 || echo 0)"
 printf '  index: %s\n' "${FIRST_CALL_SQL:0:150}"
+
+# 0013 lands the photographer directory the Team view manages. Asserted by name
+# rather than by raising the index count above, so a failure says which migration
+# did not land instead of reporting a number nobody can read.
+PHOTO_INDEX=$(d1 "SELECT count(*) AS n FROM sqlite_master WHERE type='index' AND name='idx_crm_photographers_active'" | head -1)
+check '0013 photographer index exists' 1 "$([[ "${PHOTO_INDEX:-0}" -ge 1 ]] && echo 1 || echo 0)"
 
 # ACR: the enum columns are constrained on the real database, not just in the
 # migration text. The first version of this probe was an UPDATE of a nonexistent

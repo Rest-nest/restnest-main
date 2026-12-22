@@ -31,8 +31,8 @@ test('every name in crm-steps.d.mts exists on the module', () => {
 })
 
 test('the definition is versioned and complete', () => {
-  assert.equal(pipeline.version, 1)
-  assert.equal(steps.PIPELINE_VERSION, 1)
+  assert.equal(pipeline.version, 2)
+  assert.equal(steps.PIPELINE_VERSION, 2)
   assert.equal(pipeline.stages.length, 10)
   const ids = pipeline.stages.map((s) => s.id)
   assert.equal(new Set(ids).size, ids.length, 'stage ids must be unique')
@@ -54,13 +54,38 @@ test('the definition is versioned and complete', () => {
   }
 })
 
-test('stage order and the Phase 1 cut', () => {
+test('stage order, the phase marker, and what the product exposes', () => {
   assert.deepEqual(steps.STAGE_ORDER, pipeline.stages.map((s) => s.id))
-  assert.deepEqual(steps.PHASE_1_STAGES, ['new', 'contact', 'review', 'visit', 'proposal', 'signed'])
-  assert.deepEqual(steps.VISIBLE_STAGES, steps.PHASE_1_STAGES)
-  // Phase 2 stages exist in the file but are not visible to the Phase 1 UI.
+  assert.equal(steps.STAGE_ORDER.length, 10)
+  assert.deepEqual(steps.PHASE_1_STAGES, ['new', 'contact', 'review', 'visit', 'proposal', 'signed'],
+    'phase stays the authoring-release marker, not a visibility switch')
+  // 2026-12-21: the full journey ships, so VISIBLE_STAGES is STAGE_ORDER. It was
+  // PHASE_1_STAGES while the four launch stages were deferred.
+  assert.deepEqual(steps.VISIBLE_STAGES, steps.STAGE_ORDER)
   assert.deepEqual(pipeline.stages.filter((s) => s.phase === 2).map((s) => s.id),
-    ['photography', 'website', 'hostaway', 'live'])
+    ['photography', 'website', 'hostaway', 'live'],
+    'the launch stages still carry their authoring-phase label')
+})
+
+// The SPA derives its own stage list from the same JSON, in a file this test
+// cannot import (TypeScript). Pin the rule textually so the two visibility
+// definitions cannot drift apart unnoticed — the failure mode is a Step filter
+// that silently offers six of the ten stages.
+test('src/lib/crm/steps.ts exposes every stage, as the Worker does', () => {
+  const srcPath = join(here, '..', '..', 'src', 'lib', 'crm', 'steps.ts')
+  const src = readFileSync(srcPath, 'utf8')
+  assert.match(src, /export const VISIBLE_STAGES: PipelineStage\[\] = STAGES\b/,
+    'VISIBLE_STAGES must be the whole journey, not a phase filter')
+})
+
+test('every stage gates on real work', () => {
+  // No stage may pass on an empty workflow: that was true of signed and all four
+  // launch stages until 2026-12-21, which let a client skip the entire launch.
+  for (const s of pipeline.stages) {
+    assert.ok(s.tasks.some((t) => t.required), `${s.id} has no required task`)
+    const gate = steps.completionGate(s.id, {})
+    assert.equal(gate.ok, false, `${s.id} passes its own gate with nothing done`)
+  }
 })
 
 test('stage lookup and neighbours', () => {

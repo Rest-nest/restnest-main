@@ -100,6 +100,124 @@ export interface AgentBodyResult {
   error?: string
 }
 
+/** A crm_photographers row as stored (cities still JSON text). */
+export interface PhotographerRow {
+  id: string
+  name: string
+  email: string | null
+  phone: string | null
+  cities: string
+  notes: string | null
+  is_active: number
+  created_at: string
+  updated_at: string
+}
+
+export interface PhotographerBodyResult {
+  ok: boolean
+  values?: {
+    name?: string
+    email?: string | null
+    phone?: string | null
+    notes?: string | null
+    cities?: string[]
+    is_active?: boolean
+  }
+  error?: string
+}
+
+export interface PhotographerUpdateResult {
+  ok: boolean
+  sql?: string
+  params?: unknown[]
+  error?: string
+}
+
+export type DueBucketName = 'overdue' | 'today' | 'week' | 'none'
+
+/** One agent's card in the Sales overview. */
+export interface OverviewAgent {
+  id: string
+  display_name: string
+  email: string | null
+  cities: string[]
+  in_progress: number
+  signed: number
+  overdue: number
+  upcoming: number
+  latest: {
+    id: string
+    client_id: string | null
+    client_name: string | null
+    type: string
+    subject: string | null
+    created_at: string | null
+  } | null
+  next_client: { id: string; name: string; stage: string; due: string | null }[]
+}
+
+export interface OverviewClientRef {
+  id: string
+  name: string
+  city: string
+  agent_name: string | null
+  stage: string
+  next_action: string | null
+  due: string | null
+  bucket: DueBucketName
+}
+
+export interface OverviewStageCount {
+  id: string
+  count: number
+}
+
+/** The GET /crm/overview payload, shaped by buildOverview. */
+export interface OverviewPayload {
+  total_clients: number
+  capped: boolean
+  today: string
+  metrics: {
+    working_toward_sale: number
+    proposals_with_owners: number
+    signed_clients: number
+    signed_launching: number
+    signed_live: number
+    overdue_follow_ups: number
+  }
+  needs_attention: OverviewClientRef[]
+  attention_total: number
+  pipeline: {
+    stages: OverviewStageCount[]
+    with_preparer: number
+    ready_to_send: number
+    decisions: number
+    won: number
+    close_rate: number | null
+  }
+  launch: OverviewStageCount[]
+  agents: OverviewAgent[]
+  activity: {
+    id: string
+    client_id: string | null
+    client_name: string
+    city: string | null
+    agent_name: string | null
+    type: string
+    subject: string | null
+    description: string | null
+    created_at: string | null
+  }[]
+  sources: { source: string; count: number }[]
+  by_city: Record<string, {
+    total: number
+    working_toward_sale: number
+    proposals_with_owners: number
+    signed_clients: number
+    overdue_follow_ups: number
+  }>
+}
+
 export interface ActivityResult {
   ok: boolean
   sql?: string
@@ -181,6 +299,56 @@ export declare function clientRowToApi(row: Record<string, unknown> | null): Rec
 export declare function crmAgentQuery(userId: string): Statement
 export declare function agentCitiesQuery(agentId: string): Statement
 export declare function agentListQuery(): Statement
+
+export declare const PHOTOGRAPHER_LIMITS: Record<string, number>
+export declare const OVERVIEW_LIMITS: {
+  clients: number
+  activities: number
+  attention: number
+  perAgent: number
+}
+export declare function dueBucket(due: string | null | undefined, today: string): DueBucketName
+export declare function validatePhotographerBody(
+  body: Record<string, unknown>,
+  options?: { partial?: boolean },
+): PhotographerBodyResult
+export declare function photographerListQuery(options?: { activeOnly?: boolean }): Statement
+export declare function photographerInsertStatement(options: {
+  id: string
+  values: Record<string, unknown>
+  now: string
+}): Statement
+export declare function photographerUpdateStatement(
+  values: Record<string, unknown>,
+  id: string,
+  now: string,
+): PhotographerUpdateResult
+export declare function photographersForCity(
+  photographers: readonly Partial<PhotographerRow>[] | null | undefined,
+  city: string,
+): Partial<PhotographerRow>[]
+export declare function parseCityList(raw: unknown): string[]
+export declare function overviewActivitiesQuery(options: {
+  scope: { clause: string; params: unknown[] }
+  limit?: number
+}): Statement
+export declare function overviewClientsQuery(options: {
+  scope: { clause: string; params: unknown[] }
+  limit?: number
+}): Statement
+export declare function buildOverview(options: {
+  clients: Record<string, any>[]
+  agents: Record<string, any>[]
+  activities: Record<string, any>[]
+  today: string
+  cityOptions?: readonly string[]
+}): OverviewPayload
+export declare function agentRollups(options: {
+  clients: Record<string, any>[]
+  agents: Record<string, any>[]
+  activities: Record<string, any>[]
+  today: string
+}): OverviewAgent[]
 export declare function markStageCompleted(workflowJson: unknown, stageId: string, nowIso: string): unknown
 export declare function completionGate(stageId: string, workflowJson: unknown): { ok: boolean; missing: GateMissing; error?: string }
 export declare function stageById(id: string): unknown

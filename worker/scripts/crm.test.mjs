@@ -1,6 +1,7 @@
 // Rules of the Owner CRM: field coercion, city scoping, stage gating, status
-// transitions, the owners-link, the public enquiry validator and the query
-// builders — run against node:sqlite with the real migrations (0001 + 0012).
+// transitions, the owners-link, the public enquiry validator, the photographer
+// directory and the overview aggregation — run against node:sqlite with the
+// real migrations (0001 + 0012 + 0013).
 // Run: node --test scripts/crm.test.mjs   (from worker/)
 
 import assert from 'node:assert/strict'
@@ -11,6 +12,7 @@ import * as crm from '../src/crm.mjs'
 
 const INITIAL = readFileSync(new URL('../migrations/0001_initial.sql', import.meta.url), 'utf8')
 const OWNER_CRM = readFileSync(new URL('../migrations/0012_owner_crm.sql', import.meta.url), 'utf8')
+const PHOTOGRAPHERS = readFileSync(new URL('../migrations/0013_owner_crm_photographers.sql', import.meta.url), 'utf8')
 const NOW = '2026-12-18T12:00:00.000Z'
 const TODAY = '2026-12-18'
 const WEEK_END = '2026-12-25'
@@ -19,6 +21,7 @@ function db() {
   const database = new DatabaseSync(':memory:')
   database.exec(INITIAL)
   database.exec(OWNER_CRM)
+  database.exec(PHOTOGRAPHERS)
   return database
 }
 
@@ -95,20 +98,31 @@ const WHISTLER_AGENT = { isAdmin: false, agentId: 'a1', cities: ['Whistler'] }
 
 // --- the contract file must not drift ---------------------------------------
 
-const DECLARED = [
-  'EMAIL_RE', 'CRM_LIMITS', 'CRM_ACTIVITY_TYPES', 'NOTE_TYPES', 'PROPOSAL_STATUSES',
-  'CITY_OPTIONS', 'GOAL_OPTIONS', 'PROPERTY_TYPE_OPTIONS', 'SITUATION_OPTIONS',
-  'TIMING_OPTIONS', 'STATUS_OPTIONS', 'CLIENT_WRITABLE_FIELDS',
-  'coerceClientField', 'coerceClientFields', 'clientPatchStatement', 'clientInsertStatement',
-  'clientScopeClause', 'listClientsQuery',
-  'firstCallAgentQuery', 'routeForCity', 'setFirstCallStatements', 'planStageChange',
-  'planStatusChange', 'planOwnersLink', 'ownersInsertStatement', 'ownerByEmailQuery',
-  'activityInsert', 'splitName', 'isHoneypotFilled', 'validateOwnerEnquiry',
-  'validateAgentBody', 'clientRowToApi', 'crmAgentQuery', 'agentCitiesQuery', 'agentListQuery',
-  'markStageCompleted', 'completionGate', 'stageById', 'stageIndex',
-]
+// crm.d.mts is hand-written next to a hand-written module, so the guard parses
+// the contract instead of restating it in a list that can go stale. Both
+// directions are checked: a declared name the module does not export, and an
+// export the contract never mentions.
+const CONTRACT = readFileSync(new URL('../src/crm.d.mts', import.meta.url), 'utf8')
+const DECLARED = [...CONTRACT.matchAll(/^export declare (?:const|function|var|class) ([A-Za-z_$][\w$]*)/gm)]
+  .map((match) => match[1])
+  .sort()
+const EXPORTED = Object.keys(crm).sort()
+
+test('the contract parser finds the exports it must find', () => {
+  // Without this, an unparseable contract file would make the two guards below
+  // pass on an empty list — a check that cannot fail is not a check.
+  for (const name of ['coerceClientField', 'listClientsQuery', 'buildOverview', 'validatePhotographerBody']) {
+    assert.ok(DECLARED.includes(name), `parser missed ${name} (declared: ${DECLARED.length})`)
+  }
+})
+
 test('every name in crm.d.mts exists on the module', () => {
   for (const name of DECLARED) assert.ok(name in crm, `missing export: ${name}`)
+})
+
+test('every module export is declared in crm.d.mts', () => {
+  const undeclared = EXPORTED.filter((name) => !DECLARED.includes(name))
+  assert.deepEqual(undeclared, [], `undeclared exports: ${undeclared.join(', ')}`)
 })
 
 // --- field coercion ----------------------------------------------------------
@@ -561,6 +575,304 @@ test('agent queries read back what was seeded', () => {
   assert.equal(list[0].user_email, 'agent@restnest.ca')
   const parsed = JSON.parse(list[0].cities)
   assert.deepEqual(parsed.map((c) => c.city).sort(), ['Sunshine Coast', 'Whistler'])
+})
+
+// --- photographer directory ----------------------------------------------------------
+
+const LATER = '2026-12-19T09:00:00.000Z'
+
+function photographer(database, id, body = {}) {
+  const result = crm.validatePhotographerBody({ name: `Studio ${id}`, cities: ['Whistler'], ...body })
+  assert.equal(result.ok, true, `fixture refused: ${result.error}`)
+  run(database, crm.photographerInsertStatement({ id, values: result.values, now: NOW }))
+  return id
+}
+
+test('validatePhotographerBody normalizes what the directory can use', () => {
+  const ok = crm.validatePhotographerBody({
+    name: '  Lakeshore Studio  ',
+    email: ' Book@Example.CA ',
+    phone: ' 250-555-0100 ',
+    notes: ' prefers morning shoots ',
+    cities: [' Whistler ', { city: 'Kelowna' }],
+  })
+  assert.equal(ok.ok, true)
+  assert.deepEqual(ok.values, {
+    name: 'Lakeshore Studio',
+    email: 'book@example.ca',
+    phone: '250-555-0100',
+    notes: 'prefers morning shoots',
+    cities: ['Whistler', 'Kelowna'],
+  }, 'cities store trimmed, because photographersForCity matches them against crm_clients.city verbatim')
+  assert.deepEqual(crm.validatePhotographerBody({ name: 'Solo' }).values.cities, [], 'no cities is storable, just invisible')
+  assert.equal(crm.validatePhotographerBody({ name: 'Solo', is_active: false }).values.is_active, false)
+  assert.equal(crm.validatePhotographerBody({ name: 'Solo' }).values.is_active, undefined, 'absent means the column default, not false')
+})
+
+test('validatePhotographerBody refuses what would strand a row', () => {
+  const bad = (body, error) => {
+    const result = crm.validatePhotographerBody(body)
+    assert.equal(result.ok, false, `${JSON.stringify(body)} was accepted`)
+    assert.equal(result.error, error)
+  }
+  bad({}, 'missing_name')
+  bad({ name: '   ' }, 'missing_name')
+  bad({ name: 'x'.repeat(crm.PHOTOGRAPHER_LIMITS.name + 1) }, 'name_too_long')
+  bad({ name: 'A', email: 'nope' }, 'invalid_email')
+  bad({ name: 'A', email: `${'a'.repeat(crm.PHOTOGRAPHER_LIMITS.email)}@example.ca` }, 'email_too_long')
+  bad({ name: 'A', phone: '1'.repeat(crm.PHOTOGRAPHER_LIMITS.phone + 1) }, 'phone_too_long')
+  bad({ name: 'A', notes: 'x'.repeat(crm.PHOTOGRAPHER_LIMITS.notes + 1) }, 'notes_too_long')
+  bad({ name: 'A', cities: ['Narnia'] }, 'invalid_city')
+  bad({ name: 'A', cities: ['Whistler', ' Whistler'] }, 'duplicate_city')
+  bad({ name: 'A', cities: ['Vancouver', 'Whistler', 'Kelowna', 'Sunshine Coast', 'Other', 'Whistler'] }, 'too_many_cities')
+  bad({ name: 'A', cities: [{ nope: 1 }] }, 'invalid_city')
+
+  // PATCH: only what was sent is validated, and nothing sent is not an error here —
+  // photographerUpdateStatement is what refuses an empty UPDATE.
+  assert.deepEqual(crm.validatePhotographerBody({}, { partial: true }), { ok: true, values: {} })
+  assert.deepEqual(crm.validatePhotographerBody({ is_active: false }, { partial: true }).values, { is_active: false },
+    'a partial body must not gain the POST defaults')
+  assert.equal(crm.validatePhotographerBody({ name: '  ' }, { partial: true }).error, 'missing_name')
+  assert.equal(crm.validatePhotographerBody({ cities: ['Narnia'] }, { partial: true }).error, 'invalid_city')
+})
+
+test('the photographer table stores, lists and updates what the statements write', () => {
+  const database = db()
+  // Subject absent first: an empty directory is the real starting state, not a fault.
+  assert.deepEqual(all(database, crm.photographerListQuery()), [])
+
+  photographer(database, 'p1', { cities: ['Whistler'], notes: 'morning shoots' })
+  photographer(database, 'p2', { name: 'Zeta Studio', cities: ['Vancouver'], is_active: false })
+  photographer(database, 'p3', { name: 'Ann Studio', cities: ['Whistler', 'Kelowna'] })
+
+  const rows = all(database, crm.photographerListQuery())
+  assert.deepEqual(rows.map((r) => r.name), ['Ann Studio', 'Studio p1', 'Zeta Studio'], 'active first, then by name')
+  assert.deepEqual(all(database, crm.photographerListQuery({ activeOnly: true })).map((r) => r.id), ['p3', 'p1'],
+    'the retired row drops out and the name order holds')
+  assert.equal(rows.find((r) => r.id === 'p2').is_active, 0)
+  assert.equal(rows.find((r) => r.id === 'p1').email, null, 'an omitted email stays NULL, not an empty string')
+  assert.deepEqual(crm.parseCityList(rows.find((r) => r.id === 'p3').cities), ['Whistler', 'Kelowna'])
+  assert.throws(() => run(database, crm.photographerInsertStatement({ id: 'p2', values: { name: 'dupe' }, now: NOW })),
+    undefined, 'id is the primary key')
+
+  const plan = crm.photographerUpdateStatement(
+    { name: 'Renamed', cities: ['Kelowna'], is_active: false, notes: null, created_at: '1999-01-01', evil: 1 },
+    'p1', LATER)
+  assert.equal(plan.ok, true)
+  assert.doesNotMatch(plan.sql, /created_at|evil/, 'only whitelisted columns reach the SQL')
+  run(database, plan)
+  const updated = first(database, { sql: 'SELECT * FROM crm_photographers WHERE id = ?', params: ['p1'] })
+  assert.equal(updated.name, 'Renamed')
+  assert.equal(updated.is_active, 0)
+  assert.equal(updated.notes, null)
+  assert.deepEqual(crm.parseCityList(updated.cities), ['Kelowna'])
+  assert.equal(updated.updated_at, LATER, 'the touch column moves')
+  assert.equal(updated.created_at, NOW, 'the original does not')
+
+  // Subject absent: an update with nothing to set is refused, not run.
+  const empty = crm.photographerUpdateStatement({}, 'p1', LATER)
+  assert.equal(empty.ok, false)
+  assert.equal(empty.error, 'nothing_to_update')
+  assert.equal(empty.sql, undefined, 'a refused plan carries no statement to run')
+})
+
+test('parseCityList survives every stored shape', () => {
+  assert.deepEqual(crm.parseCityList('["Whistler"]'), ['Whistler'])
+  assert.deepEqual(crm.parseCityList(['Whistler', ' Kelowna ']), ['Whistler', 'Kelowna'])
+  assert.deepEqual(crm.parseCityList('[{"city":"Vancouver","is_first_call":true}]'), ['Vancouver'],
+    'the agent-shape objects still name a city')
+  assert.deepEqual(crm.parseCityList(null), [])
+  assert.deepEqual(crm.parseCityList('[]'), [])
+  assert.deepEqual(crm.parseCityList(''), [])
+  assert.deepEqual(crm.parseCityList('{oops'), [])
+  assert.deepEqual(crm.parseCityList('{"city":"Whistler"}'), [], 'an object is not a list')
+  assert.deepEqual(crm.parseCityList('["", "  ", 7, null]'), [])
+  assert.deepEqual(crm.parseCityList(42), [])
+})
+
+test('photographersForCity offers only usable rows, and empty is a state', () => {
+  const rows = [
+    { id: 'p1', name: 'Match', is_active: 1, cities: '["Whistler"]' },
+    { id: 'p2', name: 'Other city', is_active: 1, cities: '["Kelowna"]' },
+    { id: 'p3', name: 'Retired', is_active: 0, cities: '["Whistler"]' },
+    { id: 'p4', name: 'Broken', is_active: 1, cities: '{not json' },
+    { id: 'p5', name: 'Objects', is_active: 1, cities: '[{"city":"Whistler"}]' },
+  ]
+  assert.deepEqual(crm.photographersForCity(rows, 'Whistler').map((r) => r.id), ['p1', 'p5'])
+  assert.deepEqual(crm.photographersForCity(rows, 'Narnia'), [])
+  assert.deepEqual(crm.photographersForCity([], 'Whistler'), [])
+  assert.deepEqual(crm.photographersForCity(null, 'Whistler'), [], 'a missing directory degrades to empty')
+})
+
+test('dueBucket compares calendar days, not instants', () => {
+  assert.equal(crm.dueBucket('2026-12-17', TODAY), 'overdue')
+  assert.equal(crm.dueBucket('2026-12-18', TODAY), 'today')
+  assert.equal(crm.dueBucket('2026-12-22', TODAY), 'week')
+  assert.equal(crm.dueBucket('2026-12-25', TODAY), 'week', 'today + 7 days is still inside the week')
+  assert.equal(crm.dueBucket('2026-12-26', TODAY), 'none')
+  assert.equal(crm.dueBucket('2026-12-18T23:30:00.000Z', TODAY), 'today')
+  assert.equal(crm.dueBucket('2026-12-18T23:30:00.000Z', '2026-12-19'), 'overdue', 'a due date does not flip at midnight UTC')
+  assert.equal(crm.dueBucket(null, TODAY), 'none')
+  assert.equal(crm.dueBucket('', TODAY), 'none')
+  assert.equal(crm.dueBucket('soon', TODAY), 'none', 'a junk date reads as unscheduled, not as overdue')
+})
+
+// --- sales overview ------------------------------------------------------------------
+
+const OVERVIEW_ROWS = [
+  ['c1', { first_name: 'Priya', last_name: 'Sharma', stage: 'new', status: 'active', city: 'Whistler', agent_id: 'a1', source: 'website', next_action_due: '2026-12-17', next_action: 'Call back' }],
+  ['c2', { first_name: 'Marcus', last_name: 'Lee', stage: 'contact', status: 'active', city: 'Whistler', agent_id: 'a1', source: 'referral', next_action_due: TODAY }],
+  ['c3', { first_name: 'Elena', last_name: 'Diaz', stage: 'review', status: 'active', city: 'Whistler', agent_id: 'a1', source: 'instagram', next_action_due: '2026-12-22' }],
+  ['c4', { first_name: 'Tom', last_name: 'Baker', stage: 'visit', status: 'later', city: 'Vancouver', agent_id: 'a2', source: 'website', next_action_due: '2027-01-10' }],
+  ['c5', { first_name: 'Nadia', last_name: 'Ali', stage: 'proposal', status: 'active', city: 'Whistler', agent_id: 'a1', source: 'website', proposal_sent: 1, proposal_status: 'sent' }],
+  ['c6', { first_name: 'Grace', last_name: 'Chen', stage: 'proposal', status: 'active', city: 'Vancouver', agent_id: 'a2', source: 'referral', proposal_status: 'ready' }],
+  ['c7', { first_name: 'Omar', last_name: 'Farah', stage: 'proposal', status: 'active', city: 'Whistler', agent_id: 'a1', source: 'website', proposal_status: 'waiting' }],
+  ['c8', { first_name: 'Isabella', last_name: 'Rossi', stage: 'signed', status: 'won', city: 'Whistler', agent_id: 'a1', source: 'instagram', signed_at: '2026-12-15' }],
+  ['c9', { first_name: 'Liam', last_name: 'Novak', stage: 'photography', status: 'won', city: 'Kelowna', agent_id: 'a3', source: 'website' }],
+  ['c10', { first_name: 'Sofia', last_name: 'Ruiz', stage: 'live', status: 'won', city: 'Kelowna', agent_id: 'a3', source: 'referral' }],
+]
+
+function overviewDb() {
+  const database = db()
+  agent(database, 'a1', 'u1', [['Whistler', 1]])
+  agent(database, 'a2', 'u2', [['Vancouver', 0]])
+  agent(database, 'a3', 'u3', [['Kelowna', 0]])
+  for (const [id, overrides] of OVERVIEW_ROWS) client(database, id, overrides)
+  const activity = (id, entityId, subject, now) =>
+    run(database, crm.activityInsert({ id, entityId, activityType: 'note', subject, createdBy: 'u1', now }))
+  activity('act1', 'c1', 'Call back about pricing', NOW)
+  activity('act2', 'c9', 'Shoot booked', LATER)
+  activity('act3', 'c4', 'Site visit done', NOW)
+  return database
+}
+
+test('the overview queries read only the rows the actor may open', () => {
+  const database = overviewDb()
+  const admin = crm.clientScopeClause(ADMIN)
+  assert.equal(admin.clause, '', 'admin scope adds no WHERE term')
+  const clients = all(database, crm.overviewClientsQuery({ scope: admin }))
+  assert.equal(clients.length, OVERVIEW_ROWS.length)
+  assert.equal(clients[0].id, 'c1', 'soonest due first, so the attention list is already ordered')
+  assert.equal(clients[0].agent_name, 'Agent a1', 'the rollups need the display name in the same read')
+
+  const acts = all(database, crm.overviewActivitiesQuery({ scope: admin }))
+  assert.deepEqual(acts.map((a) => a.subject), ['Shoot booked', 'Call back about pricing', 'Site visit done'], 'newest first')
+
+  // Subject absent: the same queries under a city-scoped actor. An activity has no
+  // city of its own, which is why the join exists at all.
+  const scope = crm.clientScopeClause(WHISTLER_AGENT)
+  const scoped = all(database, crm.overviewClientsQuery({ scope }))
+  assert.deepEqual([...new Set(scoped.map((c) => c.city))], ['Whistler'])
+  assert.equal(scoped.length, 6)
+  assert.deepEqual(all(database, crm.overviewActivitiesQuery({ scope })).map((a) => a.subject), ['Call back about pricing'])
+  assert.deepEqual(all(database, crm.overviewActivitiesQuery({ scope: crm.clientScopeClause({}) })).map((a) => a.subject), [],
+    'a session with no agent and no admin flag sees nothing')
+  // The cap is real SQL, not a slice: ask for two and the database returns two.
+  assert.equal(all(database, crm.overviewActivitiesQuery({ scope: admin, limit: 2 })).length, 2)
+})
+
+test('buildOverview counts what the Sales overview labels', () => {
+  const database = overviewDb()
+  const clients = all(database, crm.overviewClientsQuery({ scope: crm.clientScopeClause(ADMIN) }))
+  const activities = all(database, crm.overviewActivitiesQuery({ scope: crm.clientScopeClause(ADMIN) }))
+  const overview = crm.buildOverview({ clients, agents: all(database, crm.agentListQuery()), activities, today: TODAY })
+
+  assert.deepEqual(overview.metrics, {
+    working_toward_sale: 7,
+    proposals_with_owners: 1,
+    signed_clients: 3,
+    signed_launching: 2,
+    signed_live: 1,
+    overdue_follow_ups: 1,
+  })
+  assert.deepEqual(overview.pipeline.stages, [
+    { id: 'new', count: 1 }, { id: 'contact', count: 1 }, { id: 'review', count: 1 },
+    { id: 'visit', count: 1 }, { id: 'proposal', count: 3 },
+  ])
+  assert.deepEqual(
+    { with_preparer: overview.pipeline.with_preparer, ready_to_send: overview.pipeline.ready_to_send,
+      decisions: overview.pipeline.decisions, won: overview.pipeline.won, close_rate: overview.pipeline.close_rate },
+    { with_preparer: 2, ready_to_send: 1, decisions: 4, won: 3, close_rate: 75 })
+  assert.deepEqual(overview.launch, [
+    { id: 'photography', count: 1 }, { id: 'website', count: 0 }, { id: 'hostaway', count: 0 }, { id: 'live', count: 1 },
+  ], 'the four launch stages, including the empty ones the page still prints')
+
+  assert.deepEqual(overview.needs_attention.map((c) => c.id), ['c1', 'c2'], 'overdue before due-today')
+  assert.equal(overview.attention_total, 2)
+  assert.deepEqual(overview.needs_attention.map((c) => c.name), ['Priya Sharma', 'Marcus Lee'])
+  assert.deepEqual(
+    { stage: overview.needs_attention[0].stage, due: overview.needs_attention[0].due, next: overview.needs_attention[0].next_action },
+    { stage: 'new', due: '2026-12-17', next: 'Call back' })
+
+  assert.deepEqual(overview.sources, [{ source: 'website', count: 5 }, { source: 'referral', count: 3 }, { source: 'instagram', count: 2 }],
+    'busiest source first')
+  assert.deepEqual(overview.by_city.Whistler,
+    { total: 6, working_toward_sale: 5, proposals_with_owners: 1, signed_clients: 1, overdue_follow_ups: 1 })
+  assert.deepEqual(Object.keys(overview.by_city), crm.CITY_OPTIONS, 'every city has a row, even the unused ones')
+  assert.deepEqual(overview.by_city['Sunshine Coast'],
+    { total: 0, working_toward_sale: 0, proposals_with_owners: 0, signed_clients: 0, overdue_follow_ups: 0 })
+
+  assert.equal(overview.activity.length, 3)
+  assert.equal(overview.activity[0].client_name, 'Liam Novak', 'newest first, and a joined name rather than an id')
+  assert.equal(overview.activity[0].client_id, 'c9')
+  // act1 and act3 share a timestamp, so only their membership is promised here.
+  assert.deepEqual([...overview.activity.map((a) => a.client_name).sort()],
+    ['Liam Novak', 'Priya Sharma', 'Tom Baker'])
+  assert.deepEqual(
+    Object.fromEntries(overview.activity.map((a) => [a.client_name, `${a.city}/${a.agent_name}`])),
+    { 'Liam Novak': 'Kelowna/Agent a3', 'Priya Sharma': 'Whistler/Agent a1', 'Tom Baker': 'Vancouver/Agent a2' })
+})
+
+test('buildOverview on an empty pipeline reports zeros, not undefined', () => {
+  const empty = crm.buildOverview({ clients: [], agents: [], activities: [], today: TODAY })
+  assert.equal(empty.total_clients, 0)
+  assert.equal(empty.capped, false)
+  assert.deepEqual(empty.metrics, {
+    working_toward_sale: 0, proposals_with_owners: 0, signed_clients: 0,
+    signed_launching: 0, signed_live: 0, overdue_follow_ups: 0,
+  })
+  assert.equal(empty.pipeline.close_rate, null, 'no decisions means no rate, not 0%')
+  assert.deepEqual(empty.needs_attention, [])
+  assert.deepEqual(empty.sources, [])
+  assert.deepEqual(empty.agents.map((a) => a.id), [])
+  assert.equal(Object.keys(empty.by_city).length, crm.CITY_OPTIONS.length)
+})
+
+test('agentRollups gives each active agent their own numbers', () => {
+  const database = overviewDb()
+  const scope = crm.clientScopeClause(ADMIN)
+  const clients = all(database, crm.overviewClientsQuery({ scope }))
+  const activities = all(database, crm.overviewActivitiesQuery({ scope }))
+  const agents = all(database, crm.agentListQuery())
+  const rollups = crm.agentRollups({ clients, agents, activities, today: TODAY })
+  assert.deepEqual(rollups.map((a) => a.id), ['a1', 'a2', 'a3'])
+
+  const [a1] = rollups
+  assert.equal(a1.display_name, 'Agent a1')
+  assert.deepEqual(a1.cities, ['Whistler'], 'the JSON column arrives as names, not objects')
+  assert.deepEqual({ in_progress: a1.in_progress, signed: a1.signed, overdue: a1.overdue, upcoming: a1.upcoming },
+    { in_progress: 5, signed: 1, overdue: 1, upcoming: 2 })
+  assert.deepEqual(a1.next_client.map((c) => c.id), ['c1', 'c2', 'c3', 'c5', 'c7'], 'unscheduled last')
+  assert.deepEqual(a1.next_client[0], { id: 'c1', name: 'Priya Sharma', stage: 'new', due: '2026-12-17' })
+  assert.deepEqual(
+    { type: a1.latest.type, subject: a1.latest.subject, client_name: a1.latest.client_name },
+    { type: 'note', subject: 'Call back about pricing', client_name: 'Priya Sharma' })
+
+  const a3 = rollups.find((a) => a.id === 'a3')
+  assert.deepEqual({ in_progress: a3.in_progress, signed: a3.signed, overdue: a3.overdue }, { in_progress: 0, signed: 2, overdue: 0 })
+  assert.deepEqual(a3.next_client, [], 'won owners are not work in progress')
+  assert.equal(a3.latest.subject, 'Shoot booked')
+
+  // Subject absent: a retired agent drops out, and an agent with no activity still
+  // gets a card with latest null rather than a missing key.
+  database.prepare('UPDATE crm_agents SET is_active = 0 WHERE id = ?').run('a2')
+  const after = crm.agentRollups({ clients, agents: all(database, crm.agentListQuery()), activities, today: TODAY })
+  assert.deepEqual(after.map((a) => a.id), ['a1', 'a3'], 'the Team view counts the people still working')
+  const quiet = crm.agentRollups({ clients: [], agents: [{ id: 'a9', display_name: 'Quiet', cities: [] }], activities: [], today: TODAY })
+  assert.deepEqual(quiet, [{
+    id: 'a9', display_name: 'Quiet', email: null, cities: [], in_progress: 0, signed: 0, overdue: 0,
+    upcoming: 0, latest: null, next_client: [],
+  }])
 })
 
 // --- row shaping ---------------------------------------------------------------------

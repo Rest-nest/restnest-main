@@ -213,12 +213,48 @@ test('the admin sites ask for the detail and the public ones do not', () => {
   const detailTrue = (INDEX_TS.match(/databaseLimitResponse\(headers, error, \{ detail: true \}\)/g) || []).length
   const detailFalse = (INDEX_TS.match(/databaseLimitResponse\(headers, error, \{ detail: false \}\)/g) || []).length
   // 3 admin `query_failed` fallbacks + contentError(); 7 public sites + the router
-  // catch-all + the 14 Owner CRM sites (the session-gated /crm/* and /admin/crm/*
-  // handlers and the public /api/owner-enquiries). Every CRM site hides the D1
-  // detail — agents are a weaker role than admins and the enquiry is anonymous —
-  // while the real text still reaches the platform log inside databaseLimitResponse.
+  // catch-all + the 20 Owner CRM sites (the session-gated /crm/* and /admin/crm/*
+  // handlers and the public /api/owner-enquiries). The last six are the Sales
+  // overview and the photographer directory added with the full-journey build —
+  // handleCrmOverview, handleCrmPhotographers and the four /admin/crm/photographers
+  // handlers — each one re-checked to sit behind requireAdminUser or requireCrmUser.
+  // Every CRM site hides the D1 detail — agents are a weaker role than admins and the
+  // enquiry is anonymous — while the real text still reaches the platform log inside
+  // databaseLimitResponse.
   assert.equal(detailTrue, 4, 'the admin-side call count changed; re-check that each is behind a session')
-  assert.equal(detailFalse, 22, 'the public-side call count changed; re-check the guard test above')
+  assert.equal(detailFalse, 28, 'the public-side call count changed; re-check the guard test above')
+})
+
+test('the overview and directory handlers sit behind a session gate', () => {
+  // The comment above claims each new CRM handler is gated. A comment is not a check: this
+  // file exists because a claim like that went stale once already. Slice each handler out of
+  // the source and assert the gate that actually runs in it.
+  const names = [
+    'handleCrmOverview',
+    'handleCrmPhotographers',
+    'handleAdminCrmPhotographers',
+    'handleAdminCreateCrmPhotographer',
+    'handleAdminUpdateCrmPhotographer',
+    'handleAdminDeleteCrmPhotographer',
+  ]
+  const bodies = {}
+  for (const name of names) {
+    const start = INDEX_TS.indexOf(`async function ${name}(`)
+    assert.notEqual(start, -1, `${name} is no longer in worker/src/index.ts`)
+    const next = INDEX_TS.indexOf('\nasync function', start + 1)
+    bodies[name] = INDEX_TS.slice(start, next === -1 ? undefined : next)
+    assert.match(bodies[name], /^\s*const (admin|gate) = await require\w+\(context\)/m, `${name} has no session gate`)
+  }
+  // Who may read what: the overview names every agent in the company, so it stays admin-only
+  // (the SPA hides the tab, a direct call must 403); the agent-facing directory read takes any
+  // CRM session; every write needs an admin.
+  assert.match(bodies.handleCrmOverview, /await requireAdminUser\(context\)/)
+  assert.equal(/requireAdminUser/.test(bodies.handleCrmPhotographers), false,
+    'the agent-facing read must not require an admin')
+  assert.match(bodies.handleCrmPhotographers, /await requireCrmUser\(context\)/)
+  for (const name of names.filter((n) => n !== 'handleCrmPhotographers')) {
+    assert.match(bodies[name], /await requireAdminUser\(context\)/, `${name} must need an admin`)
+  }
 })
 
 test('the router catch-all writes the log line its comment promised', () => {

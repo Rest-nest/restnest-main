@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "cities": [
     "Vancouver",
     "Whistler",
@@ -440,7 +440,23 @@
           "a": "The admin can see all cities. Agents with access to the property’s city can see the record, and the responsible agent remains recorded."
         }
       ],
-      "tasks": [],
+      "tasks": [
+        {
+          "id": "agreement_on_file",
+          "label": "Confirm the signed agreement reference and date are recorded",
+          "required": true
+        },
+        {
+          "id": "launch_planned",
+          "label": "Agree the launch sequence and target live date with the owner",
+          "required": true
+        },
+        {
+          "id": "photographer_chosen",
+          "label": "Choose the city photographer for the shoot",
+          "required": false
+        }
+      ],
       "answers": []
     },
     {
@@ -470,8 +486,37 @@
           "a": "Contact the photographer and confirm the booking separately, then record the agreed details here."
         }
       ],
-      "tasks": [],
-      "answers": []
+      "tasks": [
+        {
+          "id": "photographer_confirmed",
+          "label": "Choose a city photographer and confirm their availability",
+          "required": true
+        },
+        {
+          "id": "shoot_agreed",
+          "label": "Agree the shoot date, owner access, and photo delivery",
+          "required": true
+        },
+        {
+          "id": "photos_received",
+          "label": "Receive and review the edited photo set",
+          "required": true
+        }
+      ],
+      "answers": [
+        {
+          "id": "photo_folder",
+          "label": "Approved photo folder link",
+          "hint": "Save the folder link the website listing and the Hostaway listing will both use.",
+          "required": true
+        },
+        {
+          "id": "shoot_notes",
+          "label": "Shoot notes · optional",
+          "hint": "Record access arrangements, home preparation, or anything the photographer still needs.",
+          "required": false
+        }
+      ]
     },
     {
       "id": "website",
@@ -500,8 +545,37 @@
           "a": "Use the approved folder recorded in Photography. The same set should support the Hostaway listing."
         }
       ],
-      "tasks": [],
-      "answers": []
+      "tasks": [
+        {
+          "id": "photos_uploaded",
+          "label": "Upload the approved photos to the website backend",
+          "required": true
+        },
+        {
+          "id": "details_entered",
+          "label": "Enter the description, rooms, amenities, and property details",
+          "required": true
+        },
+        {
+          "id": "page_published",
+          "label": "Publish the listing and check the public page on desktop and mobile",
+          "required": true
+        }
+      ],
+      "answers": [
+        {
+          "id": "website_url",
+          "label": "Published RestNest listing URL",
+          "hint": "Add the public page address after checking it on desktop and mobile.",
+          "required": true
+        },
+        {
+          "id": "launch_notes",
+          "label": "Launch notes · optional",
+          "hint": "Anything the Hostaway setup should carry over from this listing.",
+          "required": false
+        }
+      ]
     },
     {
       "id": "hostaway",
@@ -530,8 +604,37 @@
           "a": "The CRM records the work. Listing creation and channel publishing happen in Hostaway."
         }
       ],
-      "tasks": [],
-      "answers": []
+      "tasks": [
+        {
+          "id": "hostaway_created",
+          "label": "Create the Hostaway listing with the approved photos and details",
+          "required": true
+        },
+        {
+          "id": "settings_checked",
+          "label": "Check prices, fees, taxes, booking rules, owner stays, and calendar sync",
+          "required": true
+        },
+        {
+          "id": "otas_recorded",
+          "label": "Connect the selected OTAs and record each listing’s status",
+          "required": true
+        }
+      ],
+      "answers": [
+        {
+          "id": "hostaway_id",
+          "label": "Hostaway property ID",
+          "hint": "Save the listing ID so the launch references stay with this client.",
+          "required": true
+        },
+        {
+          "id": "channel_status",
+          "label": "Channel status for each selected OTA",
+          "hint": "Note which channels are live and which are submitted or waiting for approval.",
+          "required": false
+        }
+      ]
     },
     {
       "id": "live",
@@ -560,8 +663,37 @@
           "a": "Continue those in RestNest’s existing operational systems. This workspace covers winning the client and launching the listing."
         }
       ],
-      "tasks": [],
-      "answers": []
+      "tasks": [
+        {
+          "id": "launch_confirmed",
+          "label": "Confirm photography, website publication, and Hostaway setup are complete",
+          "required": true
+        },
+        {
+          "id": "references_saved",
+          "label": "Keep the photo folder, website URL, Hostaway ID, and channel statuses on this record",
+          "required": true
+        },
+        {
+          "id": "handoff_done",
+          "label": "Hand the property to the normal management and property-care process",
+          "required": true
+        }
+      ],
+      "answers": [
+        {
+          "id": "live_date",
+          "label": "Date the property went live",
+          "hint": "Record the completion date the owner is told.",
+          "required": true
+        },
+        {
+          "id": "owner_message",
+          "label": "Launch message sent to the owner",
+          "hint": "Note what the owner was told about reporting and management.",
+          "required": false
+        }
+      ]
     }
   ]
 }

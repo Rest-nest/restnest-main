@@ -20,24 +20,29 @@
 //
 // Gate rule: a client may advance OUT of a stage only when every required
 // task in that stage is done and every required answer is confirmed. Optional
-// items never block. The 'signed' stage is terminal for Phase 1 and carries
-// no items, so its gate is trivially satisfied.
+// items never block. Every one of the ten stages now carries required items,
+// including 'signed', so no stage's gate is trivially satisfied any more.
 
 import pipelineJson from '../../src/lib/crm/pipeline.json' with { type: 'json' }
 
 /** Bumped only when pipeline.json's shape changes in a breaking way. */
 export const PIPELINE_VERSION = pipelineJson.version
 
-/** Every stage id, in journey order. Phase 2 stages are included — the SPA
- *  hides them, the Worker still accepts them so a client can never be moved
- *  into a stage the definition does not know. */
+/** Every stage id, in journey order — the full ten-step journey, which both the
+ *  Worker and (since 2026-12-21) the SPA expose. The Worker accepts any id the
+ *  definition knows, so a client can never be moved into an unknown stage. */
 export const STAGE_ORDER = pipelineJson.stages.map((s) => s.id)
 
-/** The stages the Phase 1 UI exposes (new → … → signed). */
-export const PHASE_1_STAGES = pipelineJson.stages.filter((s) => s.phase === 1).map((s) => s.id)
+/** The stages authored in the Phase 1 build (new → … → signed). Kept as
+ *  provenance only: `phase` records which release wrote a stage's copy, not
+ *  which stages the product shows. Nothing in the Worker branches on it. */
+export const PHASE_1_STAGES = pipelineJson.stages.filter((s) => s.phase === 1).map((s) => (s.id))
 
-/** Stages a client may currently occupy, in order. */
-export const VISIBLE_STAGES = [...PHASE_1_STAGES]
+/** Stages a client may currently occupy, in order. Since the 2026-12-21
+ *  full-journey build the whole ten-step journey is exposed, so this is
+ *  STAGE_ORDER — mirrored by VISIBLE_STAGES in src/lib/crm/steps.ts, and pinned
+ *  equal to it by scripts/crm-steps.test.mjs so the two sides cannot drift. */
+export const VISIBLE_STAGES = [...STAGE_ORDER]
 
 /** Option lists validated on POST /api/owner-enquiries and the manual-add form. */
 export const CITY_OPTIONS = pipelineJson.cities
