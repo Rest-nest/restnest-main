@@ -501,7 +501,10 @@ printf '{"email":"%s","password":"%s"}' "$QA_ADMIN_EMAIL" "$QA_ADMIN_PASS" > "$T
 req 'admin login' 200 -c "$ADMIN_JAR" -H 'Content-Type: application/json' -H "Origin: $SAME_ORIGIN" \
   -X POST --data "@$TMP/login-admin.json" "$WORKER/auth/login"
 rm -f "$TMP/login-admin.json"
-unset QA_ADMIN_PASS ADMIN_HASH
+# QA_ADMIN_PASS and ADMIN_HASH stay in scope until the origin login in the next block:
+# a browser's first call is the login itself, and it has to be made through $SITE to
+# produce a cookie that belongs to $SITE. Both are random/derived values that are never
+# printed, so holding them a few dozen lines longer costs nothing.
 
 JAR="$ADMIN_JAR"
 api 'GET /auth/me as the admin' 200 GET /auth/me
@@ -540,11 +543,48 @@ check 'every city has a routing entry' 5 "$(jlen cities)"
 printf '  the routing queue holds %s client(s) needing an owner\n' "$(jlen needs_assignment)"
 
 echo "==> C. the call a browser makes, through the real origin"
-# The exact URL the Today and Sales overview views fetch, with a real session and the
-# real Origin. This is the request that came back as index.html at 200 text/html on
-# 2026-12-22 while every Worker-origin probe above was green.
+# A browser's first call is the login, and it goes to the origin, not to the Worker: the
+# admin SPA at https://staging.restnest.ca posts /auth/login to its own host and nginx
+# proxies it. The session cookie the Worker sets carries **no Domain attribute**
+# (worker/src/auth-utils.mjs:84-96), so it is host-only and a browser files it under
+# staging.restnest.ca — which is why the SPA works through this proxy at all.
+#
+# curl's jar is strict in exactly the same way in the other direction, and that is what
+# broke the first run of this block (#172). $ADMIN_JAR above was filled by a login at
+# $WORKER, so its cookie is scoped to restnest-staging-api.restnest.workers.dev and curl
+# refuses to send it to staging.restnest.ca. Measured on the box with two hand-made jars
+# holding the same fake token: the workers.dev jar produced **no Cookie header at all**
+# and a 401, the staging jar produced "> Cookie: restnest_session=..." and reached the
+# handler. The product was never at fault; the probe was carrying a cookie to a host it
+# does not belong to, and the Worker's 401 was the correct answer to a request with no
+# credentials. So this block logs in through $SITE with its own jar, and prints both
+# jars' scopes rather than leaving the mechanism to be inferred from a status code.
+ORIGIN_ADMIN_JAR="$TMP/origin-admin.cookie"
+printf '{"email":"%s","password":"%s"}' "$QA_ADMIN_EMAIL" "$QA_ADMIN_PASS" > "$TMP/login-admin-origin.json"
+reqct 'origin POST /auth/login as the admin' 200 'application/json' \
+  -c "$ORIGIN_ADMIN_JAR" -H 'Content-Type: application/json' -H "Origin: $SAME_ORIGIN" \
+  -X POST --data "@$TMP/login-admin-origin.json" "$SITE/auth/login"
+rm -f "$TMP/login-admin-origin.json"
+unset QA_ADMIN_PASS ADMIN_HASH
+# The two programs live in variables so the rehearsal harness can extract these exact
+# bytes rather than a copy of them: a rehearsal that re-types the assertion it is meant
+# to falsify proves nothing about the script that runs.
+ORIGIN_COOKIE_PROG='$6 == "restnest_session" && $1 ~ /(^|\.)staging\.restnest\.ca$/ {print 1; exit}'
+WORKER_COOKIE_PROG='$6 == "restnest_session" && $1 ~ /(^|\.)restnest-staging-api\.restnest\.workers\.dev$/ {print 1; exit}'
+check 'the origin jar is scoped to the origin host' 1 \
+  "$(awk -F'\t' "$ORIGIN_COOKIE_PROG" "$ORIGIN_ADMIN_JAR" 2>/dev/null)"
+check 'the Worker jar is scoped to the Worker host, not the origin' 1 \
+  "$(awk -F'\t' "$WORKER_COOKIE_PROG" "$ADMIN_JAR" 2>/dev/null)"
+# The control that separates the two ways this block can go red. If /auth/me answers 200
+# through the origin, the cookie travelled and everything below it is about /crm/*; if
+# /auth/me is 401, the session never made the trip and the line after it proves nothing
+# about the CRM route. Without it, a 401 here is ambiguous between the vhost and the jar.
+reqct 'origin GET /auth/me with that session' 200 'application/json' \
+  -b "$ORIGIN_ADMIN_JAR" -H "Origin: $SAME_ORIGIN" -X GET "$SITE/auth/me"
+# The exact URL the Today and Sales overview views fetch. This is the request that came
+# back as index.html at 200 text/html while every Worker-origin probe was green (#170).
 reqct 'origin GET /crm/clients as the admin' 200 'application/json' \
-  -b "$ADMIN_JAR" -H "Origin: $SAME_ORIGIN" -X GET "$SITE/crm/clients?status=active&order=due&limit=100"
+  -b "$ORIGIN_ADMIN_JAR" -H "Origin: $SAME_ORIGIN" -X GET "$SITE/crm/clients?status=active&order=due&limit=100"
 ORIGIN_TOTAL="$(jv total)"
 check 'and it returns client rows, not a shell' 1 \
   "$([[ -n "$ORIGIN_TOTAL" && "$ORIGIN_TOTAL" =~ ^[0-9]+$ && "$ORIGIN_TOTAL" -gt 0 ]] && echo 1 || echo 0)"
