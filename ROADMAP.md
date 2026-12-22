@@ -1,7 +1,7 @@
 # RestNest Implementation Roadmap
 
 **Version:** 1.1.0  
-**Status:** Updated 2026-12-01: ADR-007 accepted for staging D1 implementation; production cutover remains approval-gated.
+**Status:** Updated 2026-12-22 15:04 UTC: their three `RestNestHQ` guest-portal commits are synced into this lineage with authorship intact and content parity measured (`--diff-filter=D` = 0), D-022's super_admin-only Content Automation rule is enforced and browser-walked (`3c0664f`, D-033), and the staging bundle that carries Owner CRM + Content Automation + Analytics is published and hash-gated (`20261222T145136Z`, disk == edge). Per-feature readiness is in `CHANGELOG.md`/`KNOWN_ISSUES.md`: automation and analytics are ready on staging, analytics ships empty values and one dead panel, and all three are blocked in production by the same thing — the Plesk vhost proxies neither `/admin/*` nor `/crm/*` and `restnest.ca/owners` is 404 (`#179`). **Production publication stays owner-gated** (D-013/D-031: the overlay gate must print `OVERLAY GATE PASS` before any write, `GO=PROD-OVERLAY-GO` required). ADR-007 remains accepted for staging D1 implementation.
 
 ## Phase 0 — Access, inventory and baseline
 
