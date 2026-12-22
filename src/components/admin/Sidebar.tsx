@@ -44,6 +44,15 @@ const ownerCrmItems: { name: string; id: string; icon: typeof Users; adminOnly?:
   { name: 'Team', id: 'team', icon: UsersRound, adminOnly: true },
 ];
 
+// How many main-navigation entries stay above the Owner CRM group. The owner's call on
+// 2026-12-22 — "move the owner item below analytics" — puts it after Dashboard and
+// Analytics, superseding the lead position D-026 gave the section. The 390x844 measurement
+// that justified first place (Today at y=708, Team at 852, i.e. below the fold) is
+// re-measured by the walk rather than trusted: with the disclosure closed by default the
+// group costs one row, and when open it costs five, so the position that mattered for the
+// phone was the one this line now controls.
+const OWNER_CRM_AFTER = 2;
+
 export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, role = 'super_admin' }: SidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [crmExpanded, setCrmExpanded] = useState(false);
@@ -61,6 +70,120 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
   const crmNavItems = ownerCrmItems.filter((item) => !item.adminOnly || role === 'super_admin');
   const ownerCrmActive = crmNavItems.some((item) => item.id === activeSection);
   const showOwnerCrmItems = ownerCrmExpanded ?? ownerCrmActive;
+
+  // One button shape for the main navigation, mapped twice so the Owner CRM group can be
+  // placed between the two halves instead of above or below all of them.
+  const navButton = (item: { name: string; id: string; icon: typeof Users }) => {
+    const Icon = item.icon;
+    return (
+      <button
+        key={item.name}
+        onClick={() => {
+          setActiveSection(item.id);
+          if (window.innerWidth < 1024) setIsOpen(false);
+        }}
+        className={cn(
+          "sidebar-item w-full",
+          activeSection === item.id && "active",
+          isCollapsed && "lg:justify-center lg:px-2"
+        )}
+        title={isCollapsed ? item.name : undefined}
+      >
+        <Icon className={cn("h-5 w-5 flex-shrink-0", !isCollapsed && "mr-3")} />
+        {!isCollapsed && <span>{item.name}</span>}
+      </button>
+    );
+  };
+
+  // The Owner CRM group, in whichever shape the column is in. Built once so its placement is
+  // a single decision — keeping a labelled copy and a rail copy side by side in the tree is
+  // how a position change ends up applied to one of them.
+  const ownerCrmGroup = isCollapsed ? (
+    <div className="space-y-2">
+      <button
+        type="button"
+        onClick={() => setOwnerCrmExpanded(!showOwnerCrmItems)}
+        aria-expanded={showOwnerCrmItems}
+        aria-controls="owner-crm-nav-rail"
+        className={cn(
+          "sidebar-item w-full lg:justify-center lg:px-2",
+          ownerCrmActive && "active"
+        )}
+        title="Owner CRM"
+      >
+        {/* text-gold goes on the icon, not the button: `.sidebar-item` is an unlayered rule
+            in index.css:114, so it outranks a Tailwind utility on the same element — its
+            `text-gray-600` would have won. The icon is a child, so its own colour beats the
+            inherited one. */}
+        <CalendarCheck2 className="h-5 w-5 text-gold" />
+      </button>
+      {showOwnerCrmItems && (
+        <div id="owner-crm-nav-rail" className="space-y-2">
+          {crmNavItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setActiveSection(item.id);
+                  if (window.innerWidth < 1024) setIsOpen(false);
+                }}
+                className={cn(
+                  "sidebar-item w-full",
+                  activeSection === item.id && "active",
+                  "lg:justify-center lg:px-2"
+                )}
+                title={item.name}
+              >
+                <Icon className="h-5 w-5" />
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  ) : (
+    <div>
+      <button
+        type="button"
+        onClick={() => setOwnerCrmExpanded(!showOwnerCrmItems)}
+        aria-expanded={showOwnerCrmItems}
+        aria-controls="owner-crm-nav"
+        className="flex items-center w-full px-3 py-2 text-sm font-semibold text-gold rounded-md hover:bg-gold/10 transition-colors"
+      >
+        <CalendarCheck2 className="h-5 w-5 mr-2" />
+        <span>Owner CRM</span>
+        <ChevronRight className={cn(
+          "ml-auto h-4 w-4 transition-transform",
+          showOwnerCrmItems && "rotate-90"
+        )} />
+      </button>
+      {showOwnerCrmItems && (
+        <div id="owner-crm-nav" className="mt-2 ml-4 space-y-1">
+          {crmNavItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setActiveSection(item.id);
+                  if (window.innerWidth < 1024) setIsOpen(false);
+                }}
+                className={cn(
+                  "sidebar-item w-full",
+                  activeSection === item.id && "active"
+                )}
+              >
+                <Icon className="h-5 w-5 flex-shrink-0 mr-3" />
+                <span>{item.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
   const { counts } = useAdminCounts(!isAgent && !isCollapsed);
 
   const quickStats = [
@@ -135,136 +258,21 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
 
           {/* Navigation */}
           <div className="flex-1 px-4 py-6 space-y-4 overflow-y-auto light-scrollbar">
-            {/* Owner CRM first. Measured in the walk at 390x844 with the drawer open: with this
-                group after the eleven admin entries, Today started at y=708, Clients at 756,
-                Sales overview at 804 and Team at 852 — the last two below an 844px viewport, so
-                the phone user had to scroll a nav column to reach the thing they came for. The
-                demo leads with these four and the owner's production call (D-026) puts the
-                section above the main navigation, so first place is both the measured fix and
-                the decided one. */}
-            {/* Owner CRM — always visible; agents see only this group.
-                Its sub-items sit behind a disclosure that is closed by default (owner's
-                annotation on this header, 2026-12-22), and the header carries the brand
-                gold: `text-restnest-gold` matched nothing in this tree — tailwind.config.js
-                defines the colour as `gold: '#ac9576'` — which is why the icon read as
-                colourless and the row as plain gray-700. crm-shared.tsx:4–10 records the
-                same rule for the CRM screens; this is the sidebar following it. */}
-            {!isCollapsed && (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setOwnerCrmExpanded(!showOwnerCrmItems)}
-                  aria-expanded={showOwnerCrmItems}
-                  aria-controls="owner-crm-nav"
-                  className="flex items-center w-full px-3 py-2 text-sm font-semibold text-gold rounded-md hover:bg-gold/10 transition-colors"
-                >
-                  <CalendarCheck2 className="h-5 w-5 mr-2" />
-                  <span>Owner CRM</span>
-                  <ChevronRight className={cn(
-                    "ml-auto h-4 w-4 transition-transform",
-                    showOwnerCrmItems && "rotate-90"
-                  )} />
-                </button>
-                {showOwnerCrmItems && (
-                  <div id="owner-crm-nav" className="mt-2 ml-4 space-y-1">
-                    {crmNavItems.map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <button
-                          key={item.id}
-                          onClick={() => {
-                            setActiveSection(item.id);
-                            if (window.innerWidth < 1024) setIsOpen(false);
-                          }}
-                          className={cn(
-                            "sidebar-item w-full",
-                            activeSection === item.id && "active"
-                          )}
-                        >
-                          <Icon className="h-5 w-5 flex-shrink-0 mr-3" />
-                          <span>{item.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Collapsed Owner CRM icons — same disclosure state as the labelled header,
-                so the rail cannot be open while the panel is closed. An agent still sees
-                these four: their effectiveSection is always one of them, so
-                showOwnerCrmItems is true unless they collapsed it themselves. */}
-            {isCollapsed && (
+            {/* Owner CRM sits below Dashboard + Analytics (owner, 2026-12-22: "move the owner
+                item below analytics"), which supersedes the lead position D-026 gave it. An
+                agent gets the group on its own — their main navigation is withheld, so
+                nothing is above it and the position is moot. The disclosure and the brand
+                gold are unchanged from the previous commit: the header was `text-gray-700`
+                with a `text-restnest-gold` icon, and that class matches nothing in
+                tailwind.config.js (the key is `gold: #ac9576`), which is why the row read
+                as colourless. crm-shared.tsx:4-10 records the same rule for the CRM screens. */}
+            {isAgent ? (
+              ownerCrmGroup
+            ) : (
               <nav className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => setOwnerCrmExpanded(!showOwnerCrmItems)}
-                  aria-expanded={showOwnerCrmItems}
-                  aria-controls="owner-crm-nav-rail"
-                  className={cn(
-                    "sidebar-item w-full lg:justify-center lg:px-2",
-                    ownerCrmActive && "active"
-                  )}
-                  title="Owner CRM"
-                >
-                  {/* text-gold goes on the icon, not the button: `.sidebar-item` is an
-                      unlayered rule in index.css:114, so it outranks a Tailwind utility on
-                      the same element — its `text-gray-600` would have won. The icon is a
-                      child, so its own colour beats the inherited one. */}
-                  <CalendarCheck2 className="h-5 w-5 text-gold" />
-                </button>
-                {showOwnerCrmItems && (
-                  <div id="owner-crm-nav-rail" className="space-y-2">
-                    {crmNavItems.map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <button
-                          key={item.id}
-                          onClick={() => {
-                            setActiveSection(item.id);
-                            if (window.innerWidth < 1024) setIsOpen(false);
-                          }}
-                          className={cn(
-                            "sidebar-item w-full",
-                            activeSection === item.id && "active",
-                            "lg:justify-center lg:px-2"
-                          )}
-                          title={item.name}
-                        >
-                          <Icon className="h-5 w-5" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </nav>
-            )}
-
-            {/* Main navigation — hidden for agents */}
-            {!isAgent && (
-              <nav className="space-y-2">
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.name}
-                      onClick={() => {
-                        setActiveSection(item.id);
-                        if (window.innerWidth < 1024) setIsOpen(false);
-                      }}
-                      className={cn(
-                        "sidebar-item w-full",
-                        activeSection === item.id && "active",
-                        isCollapsed && "lg:justify-center lg:px-2"
-                      )}
-                      title={isCollapsed ? item.name : undefined}
-                    >
-                      <Icon className={cn("h-5 w-5 flex-shrink-0", !isCollapsed && "mr-3")} />
-                      {!isCollapsed && <span>{item.name}</span>}
-                    </button>
-                  );
-                })}
+                {navItems.slice(0, OWNER_CRM_AFTER).map(navButton)}
+                {ownerCrmGroup}
+                {navItems.slice(OWNER_CRM_AFTER).map(navButton)}
               </nav>
             )}
 
