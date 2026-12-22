@@ -8,6 +8,7 @@ import styles from './GuestPortalOperations.module.css';
 import { GuestPortalSettings } from './GuestPortalSettings';
 import { PortalHomes } from './PortalHomes';
 import { PortalBookingDialog, type PortalBookingRow } from './PortalBookingDialog';
+import { InquiryInviteDialog } from './InquiryInviteDialog';
 import { PortalGuestDialog, type PortalGuestProfile } from './PortalGuestDialog';
 import { PortalRewards } from './PortalRewards';
 import type { Booking } from '../../lib/supabase';
@@ -40,6 +41,7 @@ const bookingStatusFilters = [
   ['in-house', 'In-house'],
   ['past', 'Past'],
   ['cancelled', 'Cancelled'],
+  ['inquiry', 'Inquiries'],
   ['tentative', 'Tentative'],
 ] as const;
 type BookingFilter = typeof bookingStatusFilters[number][0] | 'awaiting-confirmation';
@@ -160,6 +162,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   const [requestPage, setRequestPage] = useState(1);
   const [requestPageSize, setRequestPageSize] = useState(10);
   const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null);
+  const [inquiryInvite, setInquiryInvite] = useState<{ id: number; guest: string } | null>(null);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [requests, setRequests] = useState<StaffRequest[]>([]);
   const [areas, setAreas] = useState<{ id: string; name: string }[]>([]);
@@ -196,7 +199,8 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
   }, [demo, enabled]);
 
   const rows: PortalBookingRow[] = demo ? [...demoBookings.map(item => ({ id: item.number, guestId: 'demo-alexandra', number: item.number, guest: item.guestName, email: 'alex.chen@example.com', home: item.listingName, start: item.checkIn, end: item.checkOut, adults: item.guests, children: 0, payment: (item.balance ? 'partial' : 'paid') as Booking['payment_status'], status: 'confirmed' as Booking['status'], platform: 'direct', notes: '', deposit: item.total - item.balance, depositPaid: true, currency: 'CAD', total: item.total, ...previewEdits[item.number] })), ...additionalPreviewBookings.map(item => ({ ...item, ...previewEdits[item.id] }))]
-    : bookings.map(item => ({ id: item.id, guestId: item.guest_id, number: item.confirmation_code || item.id, guest: `${item.guest?.first_name ?? ''} ${item.guest?.last_name ?? ''}`.trim() || 'Guest', email: item.guest?.email ?? '', home: item.booking_property_title || item.property?.title || 'Property', start: item.check_in_date, end: item.check_out_date, adults: item.guests_adults, children: item.guests_children, payment: item.payment_status, status: item.is_cancelled ? 'cancelled' : item.status, platform: item.platform ?? '', notes: item.special_requests ?? '', paymentMethod: item.payment_method, deposit: item.deposit_amount ?? 0, depositPaid: item.deposit_paid, currency: item.currency, total: item.total_price ?? 0 }));
+    : bookings.map(item => ({ id: item.id, guestId: item.guest_id, number: item.confirmation_code || item.id, guest: `${item.guest?.first_name ?? ''} ${item.guest?.last_name ?? ''}`.trim() || 'Guest', email: item.guest?.email ?? '', home: item.booking_property_title || item.property?.title || 'Property', start: item.check_in_date, end: item.check_out_date, adults: item.guests_adults, children: item.guests_children, payment: item.payment_status, status: item.is_cancelled ? 'cancelled' : item.status, platform: item.platform ?? '', notes: item.special_requests ?? '', paymentMethod: item.payment_method, deposit: item.deposit_amount ?? 0, depositPaid: item.deposit_paid, currency: item.currency, total: item.total_price ?? 0,
+      hostawayId: item.hostaway_reservation_id, hostawayStatus: item.hostaway_status }));
   const guestGroups = new Map<string, PortalGuestProfile>();
   for (const row of rows) {
     const id = row.guestId ? `guest:${row.guestId}` : `booking:${row.id}`;
@@ -249,9 +253,15 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     setNotice(demo ? 'Booking updated in the local preview.' : 'RestNest booking updated. This does not change the Hostaway reservation.');
   }
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  const statusOf = (row: typeof rows[number]) => row.status === 'cancelled' || row.status === 'lost' ? 'cancelled' : row.status === 'tentative' ? 'tentative' : row.end <= today ? 'past' : row.start > today ? 'upcoming' : 'in-house';
+  const statusOf = (row: PortalBookingRow) => {
+    if (row.status === 'cancelled' || row.status === 'lost') return 'cancelled';
+    if (row.hostawayStatus === 'inquiry') return 'inquiry';
+    if (row.status === 'tentative') return 'tentative';
+    return row.end <= today ? 'past' : row.start > today ? 'upcoming' : 'in-house';
+  };
   const bookingSearch = search.trim().toLowerCase();
-  const matchingBookings = rows.filter(row => `${row.guest} ${row.home} ${row.number}`.toLowerCase().includes(bookingSearch));
+  const matchingBookings = rows.filter(row => `${row.guest} ${row.email} ${row.home} ${row.number} ${row.hostawayId ?? ''}`.toLowerCase().includes(bookingSearch));
+  const inquiryCount = matchingBookings.filter(row => statusOf(row) === 'inquiry').length;
   const awaitingConfirmation = demo ? [] : matchingBookings.filter(isPendingTransfer);
   const awaitingConfirmationSelected = filter === 'awaiting-confirmation';
   const visible = awaitingConfirmationSelected
@@ -265,7 +275,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     page === 1 || page === bookingPageCount || Math.abs(page - currentBookingPage) <= 1,
   );
   const radarBookings = rows
-    .filter(row => row.end >= today && ['in-house', 'upcoming', 'tentative'].includes(statusOf(row)))
+    .filter(row => row.end >= today && ['in-house', 'upcoming', 'tentative', 'inquiry'].includes(statusOf(row)))
     .sort((first, second) => {
       const firstInHouse = statusOf(first) === 'in-house';
       const secondInHouse = statusOf(second) === 'in-house';
@@ -353,36 +363,39 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
     } catch { setError('The response could not be saved.'); } finally { setBusy(false); }
   }
 
-  return <div className={`${styles.workspace} space-y-6`}>
+  return <div className={`${styles.workspace} flex flex-col gap-6`}>
     <header className={styles.sectionHeader}><div><h1>{section === 'Guests' ? 'Stay guests' : section === 'Homes' ? 'Homes & house guides' : section}</h1><p>{sectionDescriptions[section]}</p></div></header>
     {error || (!demo && bookingsError) ? <p role="alert" className="text-sm text-red-700">{error || bookingsError}</p> : null}
     {notice ? <p role="status" className="border-l-2 border-[#667085] bg-gray-50 p-3 text-sm">{notice}</p> : null}
     {busy || (!demo && loading) ? <p role="status" className="text-sm">Loading…</p> : null}
     {section === 'Today' ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[['Guests in house', rows.filter(row => statusOf(row) === 'in-house').length], ['Arrivals today', rows.filter(row => row.start === today && !['cancelled', 'lost'].includes(row.status)).length], ['Departures today', rows.filter(row => row.end === today && !['cancelled', 'lost'].includes(row.status)).length], ['Open requests', requests.filter(item => item.status !== 'resolved').length]].map(([label, value]) => <article className="restnest-card p-6" key={label}><p className="text-sm text-gray-500">{label}</p><p className="mt-3 text-3xl font-light">{value}</p></article>)}</div> : null}
-    {section === 'Today' || section === 'Bookings' ? <section ref={bookingTableTop} className="restnest-card scroll-mt-6 p-6">
-      <div className="mb-5 flex flex-wrap justify-between gap-4">
-        <h2 className="text-2xl font-light">{section === 'Today' ? 'On your radar' : 'Bookings'}</h2>
-        {section === 'Bookings'
-          ? <label className="text-sm">Search bookings<input type="search" className={field} placeholder="Guest, home or reservation" value={search} onChange={event => setSearch(event.target.value)} /></label>
-          : <p className="self-end text-sm text-gray-500">Next 5 active reservations</p>}
-      </div>
-      {section === 'Bookings' ? <div role="group" aria-label="Filter bookings" className="mb-4 flex flex-wrap gap-2">
-        {bookingStatusFilters.map(([value, label]) => <button
-          key={value}
-          type="button"
-          className={filter === value ? styles.filterActive : styles.filterButton}
-          aria-pressed={filter === value}
-          onClick={() => setFilter(value)}
-        >{label}</button>)}
-        {!demo ? <button
-          type="button"
-          className={awaitingConfirmationSelected ? styles.filterActive : styles.filterButton}
-          aria-pressed={awaitingConfirmationSelected}
-          onClick={() => setFilter('awaiting-confirmation')}
-        >
-          Awaiting confirmation <span className={styles.filterCount}>{awaitingConfirmation.length}</span>
-        </button> : null}
-      </div> : null}
+    {section === 'Today' || section === 'Bookings' ? <section ref={bookingTableTop} className="restnest-card scroll-mt-6 p-6" aria-label={section === 'Bookings' ? 'Booking results' : undefined}>
+      {section === 'Bookings' ? <div className="mb-4 flex flex-wrap items-end gap-x-6 gap-y-3">
+        <div role="group" aria-label="Filter bookings" className="flex min-w-0 grow basis-[42rem] flex-wrap gap-2">
+          {bookingStatusFilters.map(([value, label]) => <button
+            key={value}
+            type="button"
+            className={filter === value ? styles.filterActive : styles.filterButton}
+            aria-pressed={filter === value}
+            onClick={() => setFilter(value)}
+          >{label}{value === 'inquiry' ? <span className={styles.filterCount}>{inquiryCount}</span> : null}</button>)}
+          {!demo ? <button
+            type="button"
+            className={awaitingConfirmationSelected ? styles.filterActive : styles.filterButton}
+            aria-pressed={awaitingConfirmationSelected}
+            onClick={() => setFilter('awaiting-confirmation')}
+          >
+            Awaiting confirmation <span className={styles.filterCount}>{awaitingConfirmation.length}</span>
+          </button> : null}
+        </div>
+        <label className="block w-full text-sm sm:w-72">
+          Search bookings
+          <input type="search" className={`mt-1.5 min-h-10 ${field}`} placeholder="Guest, email, home or reservation" value={search} onChange={event => setSearch(event.target.value)} />
+        </label>
+      </div> : <div className="mb-5 flex flex-wrap justify-between gap-4">
+        <h2 className="text-2xl font-light">On your radar</h2>
+        <p className="self-end text-sm text-gray-500">Next 5 active reservations</p>
+      </div>}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
@@ -399,6 +412,10 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
             {displayedBookings.map(row => {
               const pendingTransfer = isPendingTransfer(row);
               const transferId = hostawayTransferId(row);
+              const hostawayId = row.hostawayId;
+              const canInvite = hostawayId && statusOf(row) !== 'cancelled' &&
+                (['new', 'modified', 'confirmed'].includes(row.hostawayStatus ?? '') ||
+                  (row.hostawayStatus === 'inquiry' && !pendingTransfer));
               return <tr className="border-b" key={row.id}>
                 <td>
                   <button type="button" className="text-left font-semibold hover:text-[#344054]" onClick={() => setSelectedBooking(row)} aria-label={`Open booking ${row.number} for ${row.guest}`}>{row.guest}</button>
@@ -414,8 +431,10 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
                     </span>
                   </div>
                 </td>
-                <td className="capitalize">{statusOf(row)}</td>
-                {section === 'Bookings' && !demo ? <td>
+                <td className="capitalize">{statusOf(row) === 'inquiry'
+                  ? <span className={styles.paymentBadge} data-status="pending">Inquiry</span>
+                  : statusOf(row)}</td>
+                {section === 'Bookings' && !demo ? <td><div className="flex flex-wrap gap-2">
                   {pendingTransfer ? <button
                     type="button"
                     className={styles.confirmTransfer}
@@ -424,9 +443,15 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
                     aria-label={`Confirm e-transfer for booking ${row.number}`}
                   >
                     {resolvingTransferId === row.id ? 'Confirming…' : 'Confirm e-transfer'}
-                  </button> : transferId ? <a href={`https://dashboard.hostaway.com/reservations/${transferId}`}
+                  </button> : null}
+                  {canInvite ? <>
+                    <button type="button" className={styles.tableAction}
+                      onClick={() => setInquiryInvite({ id: hostawayId, guest: row.guest })}>Guest invitation</button>
+                    <a href={`https://dashboard.hostaway.com/reservations/${hostawayId}`}
+                      target="_blank" rel="noopener noreferrer" className={secondary}>Open in Hostaway</a>
+                  </> : !pendingTransfer && transferId ? <a href={`https://dashboard.hostaway.com/reservations/${transferId}`}
                     target="_blank" rel="noopener noreferrer" className={secondary}>Manage in Hostaway</a> : null}
-                </td> : null}
+                </div></td> : null}
               </tr>;
             })}
           </tbody>
@@ -495,6 +520,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
       </div> : null}
     </section> : null}
     {section === 'Settings' ? <GuestPortalSettings preview={demo} /> : null}
+    {inquiryInvite ? <InquiryInviteDialog reservationId={inquiryInvite.id} guest={inquiryInvite.guest} onClose={() => setInquiryInvite(null)} /> : null}
     {selectedGuest ? <PortalGuestDialog key={selectedGuest.id} guest={selectedGuest} onClose={() => setSelectedGuestId(null)} onOpenBooking={booking => { setSelectedGuestId(null); setSelectedBooking(booking); }} onOpenRewards={() => { setSelectedGuestId(null); onSectionChange('Rewards'); }} /> : null}
     {selectedBooking ? <PortalBookingDialog
       key={selectedBooking.id}
