@@ -312,6 +312,11 @@ export interface Booking {
   guest_review?: string;
   created_by?: string;
   hostaway_reservation_id?: number;
+  // Added for the guest-portal Hostaway column: RestNestHQ/restnest 22df1a2 reads booking.hostaway_status
+  // in GuestPortalOperations.tsx:196. Their tree declares it on Booking in src/lib/supabase.ts, where this
+  // lineage keeps the shared types, so the field is declared here. Optional: older /api/admin/bookings
+  // payloads omit it, and GuestPortalOperations falls back to 'Unknown channel' when it is absent.
+  hostaway_status?: string | null;
   managed_by_hostaway?: boolean;
   guest?: Guest;
   property?: Property;

@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { Award as AwardIcon, ArrowRight, CheckCircle2, ShieldCheck, X } from 'lucide-react';
 import type { PortalGuestProfile } from './PortalGuestDialog';
+import styles from './GuestPortalOperations.module.css';
 import { supabase } from '../../lib/supabase';
 import { POINTS_PER_CAD, REDEEM_POINTS_PER_CAD, STAY_REDEMPTION_PERCENT } from '../../../restnest-nextjs/src/lib/guest-portal/reward-policy';
 
@@ -117,7 +118,7 @@ function RewardModal({ label, onClose, children }: { label: string; onClose: () 
       ref={dialog}
       aria-label={label}
       onCancel={event => { event.preventDefault(); onClose(); }}
-      className="fixed inset-0 m-auto h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl border border-[#d0d5dd] bg-white p-6 shadow-2xl backdrop:bg-gray-950/50"
+      className={`${styles.centeredDialog} w-[calc(100%-2rem)] max-w-md rounded-xl border border-[#d0d5dd] bg-white p-6 shadow-2xl backdrop:bg-gray-950/50`}
     >
       {children}
     </dialog>
@@ -452,7 +453,7 @@ export function PortalRewards({ preview, guests, supportRequests, onOpenSupport,
     setSettingsDraft(after); setNotice('Prospective settings saved in this browser. Existing awards and balances were not recalculated.');
   }
 
-  return <section className="space-y-6" aria-label="Rewards administration">
+  return <section className="flex flex-col gap-6" aria-label="Rewards administration">
     <nav className="flex flex-wrap gap-2" aria-label="Rewards admin sections">{(['Overview', 'Rules', 'Transactions', 'Refunds', 'Offers', 'Support', 'Integration'] as Tab[]).map(value => <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => { setTab(value); setNotice(''); setError(''); }} className={tab === value ? primary : secondary}>{value}</button>)}</nav>
     {preview && <p className="rounded-lg bg-gray-100 p-3 text-sm">Browser preview · Changes here use sample rewards records.</p>}
     {!preview && liveLoading && <p role="status" className="text-sm text-gray-600">Refreshing rewards records…</p>}
