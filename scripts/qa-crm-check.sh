@@ -566,15 +566,48 @@ reqct 'origin POST /auth/login as the admin' 200 'application/json' \
   -X POST --data "@$TMP/login-admin-origin.json" "$SITE/auth/login"
 rm -f "$TMP/login-admin-origin.json"
 unset QA_ADMIN_PASS ADMIN_HASH
-# The two programs live in variables so the rehearsal harness can extract these exact
-# bytes rather than a copy of them: a rehearsal that re-types the assertion it is meant
-# to falsify proves nothing about the script that runs.
-ORIGIN_COOKIE_PROG='$6 == "restnest_session" && $1 ~ /(^|\.)staging\.restnest\.ca$/ {print 1; exit}'
-WORKER_COOKIE_PROG='$6 == "restnest_session" && $1 ~ /(^|\.)restnest-staging-api\.restnest\.workers\.dev$/ {print 1; exit}'
-check 'the origin jar is scoped to the origin host' 1 \
-  "$(awk -F'\t' "$ORIGIN_COOKIE_PROG" "$ORIGIN_ADMIN_JAR" 2>/dev/null)"
-check 'the Worker jar is scoped to the Worker host, not the origin' 1 \
-  "$(awk -F'\t' "$WORKER_COOKIE_PROG" "$ADMIN_JAR" 2>/dev/null)"
+# The predicate lives in a function so the rehearsal harness can extract and run *these*
+# bytes rather than a copy of them: a rehearsal that re-types the assertion it is meant to
+# falsify proves nothing about the script that runs. It needs the prefix-stripping because
+# a curl cookie jar is the Netscape format — domain, flag, path, secure, expiry, name, value,
+# tab separated — and for an HttpOnly cookie curl writes the domain field as
+# `#HttpOnly_<host>`. The Worker's sessionCookie is HttpOnly (worker/src/auth-utils.mjs:84-99),
+# so every real restnest_session row carries that prefix. The first version matched the bare
+# hostname with /(^|\.)host\.$/, passed every synthetic jar in the rehearsal — none of which
+# had the prefix — and failed against the real one (#173).
+cookie_scoped_to() {
+  # cookie_scoped_to <jar> <host> -> 1 when the jar holds a restnest_session cookie whose
+  # domain is exactly <host> or .<host>, 0 for anything else, including a missing jar.
+  local jar="$1" host="$2" hit=''
+  [[ -f "$jar" ]] || { echo 0; return; }
+  hit="$(awk -F'\t' -v want="$host" '
+    { d = $1; sub(/^#HttpOnly_/, "", d) }
+    NF >= 6 && $6 == "restnest_session" && (d == want || d == "." want) { print 1; exit }
+  ' "$jar" 2>/dev/null)"
+  [[ "$hit" == "1" ]] && echo 1 || echo 0
+}
+# A cookie domain never carries a port, so one is stripped here; without this, running the
+# gate against a base with :8443 would read as a scope failure rather than as itself.
+SITE_HOST="${SITE#*://}"; SITE_HOST="${SITE_HOST%%/*}"; SITE_HOST="${SITE_HOST%%:*}"
+WORKER_HOST="${WORKER#*://}"; WORKER_HOST="${WORKER_HOST%%/*}"; WORKER_HOST="${WORKER_HOST%%:*}"
+# Printed, not asserted, so every run shows the jar shape the predicate is reading. #173 was
+# a pattern written against a description of a curl jar rather than one; this line is what
+# makes the difference visible in the log instead of only in a rehearsal nobody re-runs.
+printf '  curl writes field 1 as: [%s]\n' "$(awk -F'\t' 'NF >= 6 { print $1; exit }' "$ORIGIN_ADMIN_JAR" 2>/dev/null)"
+check 'the origin jar holds the session for the origin host' 1 \
+  "$(cookie_scoped_to "$ORIGIN_ADMIN_JAR" "$SITE_HOST")"
+check 'the Worker jar holds the session for the Worker host' 1 \
+  "$(cookie_scoped_to "$ADMIN_JAR" "$WORKER_HOST")"
+# #172 stated as an assertion instead of a comment: the jar that failed at the origin had
+# never held a cookie the origin would send, so that 401 was a request with no credentials,
+# not a broken route. The two presence lines above are this line's control — if the predicate
+# were broken it would print 0 for all three, and the presence lines would go red.
+if [[ "$SITE_HOST" == "$WORKER_HOST" ]]; then
+  printf '  [skip] origin and Worker are one host here, so the scope split is untestable\n'
+else
+  check 'and the Worker jar holds nothing the origin would send' 0 \
+    "$(cookie_scoped_to "$ADMIN_JAR" "$SITE_HOST")"
+fi
 # The control that separates the two ways this block can go red. If /auth/me answers 200
 # through the origin, the cookie travelled and everything below it is about /crm/*; if
 # /auth/me is 401, the session never made the trip and the line after it proves nothing
