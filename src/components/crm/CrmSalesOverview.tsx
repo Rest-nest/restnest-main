@@ -500,7 +500,7 @@ export function CrmSalesOverview({ onOpenClient }: CrmSalesOverviewProps) {
             />
             <MetricCard
               label="Overdue follow-ups"
-              hint="Open a client below to review"
+              hint="Active clients only — the Clients filter lists every status"
               value={overview.metrics.overdue_follow_ups}
               icon={AlertTriangle}
               tone="text-red-600"

@@ -74,7 +74,13 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
       {/* Sidebar */}
       <div className={cn(
         "dashboard-sidebar transition-all duration-300 ease-in-out lg:translate-x-0",
-        isOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
+        // #157, in this tree too: below 1024px the unlayered `.dashboard-sidebar` media
+        // rule sets --tw-translate-x to -100%, and an unlayered rule beats every utility
+        // layer — so `translate-x-0` alone never moved the drawer into view and the CRM
+        // was unreachable on a phone. `.dashboard-sidebar.open` (index.css, later in the
+        // sheet and one class more specific) is the rule that actually applies, and this
+        // is the same one-token hunk the production tree carries.
+        isOpen ? "open translate-x-0" : "-translate-x-full lg:translate-x-0",
         isCollapsed ? "lg:w-20" : "lg:w-64"
       )}>
         <div className="flex h-full flex-col">
@@ -120,33 +126,13 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
 
           {/* Navigation */}
           <div className="flex-1 px-4 py-6 space-y-4 overflow-y-auto light-scrollbar">
-            {/* Main navigation — hidden for agents */}
-            {!isAgent && (
-              <nav className="space-y-2">
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.name}
-                      onClick={() => {
-                        setActiveSection(item.id);
-                        if (window.innerWidth < 1024) setIsOpen(false);
-                      }}
-                      className={cn(
-                        "sidebar-item w-full",
-                        activeSection === item.id && "active",
-                        isCollapsed && "lg:justify-center lg:px-2"
-                      )}
-                      title={isCollapsed ? item.name : undefined}
-                    >
-                      <Icon className={cn("h-5 w-5 flex-shrink-0", !isCollapsed && "mr-3")} />
-                      {!isCollapsed && <span>{item.name}</span>}
-                    </button>
-                  );
-                })}
-              </nav>
-            )}
-
+            {/* Owner CRM first. Measured in the walk at 390x844 with the drawer open: with this
+                group after the eleven admin entries, Today started at y=708, Clients at 756,
+                Sales overview at 804 and Team at 852 — the last two below an 844px viewport, so
+                the phone user had to scroll a nav column to reach the thing they came for. The
+                demo leads with these four and the owner's production call (D-026) puts the
+                section above the main navigation, so first place is both the measured fix and
+                the decided one. */}
             {/* Owner CRM — always visible; agents see only this group */}
             {!isCollapsed && (
               <div className="space-y-1">
@@ -196,6 +182,33 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
                       title={item.name}
                     >
                       <Icon className="h-5 w-5" />
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
+
+            {/* Main navigation — hidden for agents */}
+            {!isAgent && (
+              <nav className="space-y-2">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.name}
+                      onClick={() => {
+                        setActiveSection(item.id);
+                        if (window.innerWidth < 1024) setIsOpen(false);
+                      }}
+                      className={cn(
+                        "sidebar-item w-full",
+                        activeSection === item.id && "active",
+                        isCollapsed && "lg:justify-center lg:px-2"
+                      )}
+                      title={isCollapsed ? item.name : undefined}
+                    >
+                      <Icon className={cn("h-5 w-5 flex-shrink-0", !isCollapsed && "mr-3")} />
+                      {!isCollapsed && <span>{item.name}</span>}
                     </button>
                   );
                 })}
