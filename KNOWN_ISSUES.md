@@ -2,7 +2,7 @@
 
 This document records items that require repository or provider verification. It must be updated during the audit.
 
-**Last updated:** 2026-12-21
+**Last updated:** 2026-12-22 (adds the headless-verification rules from the Owner CRM walk: `#161`, `#162`; staging publish state `#163`, `#164`)
 
 ## Repository and application
 
@@ -96,6 +96,14 @@ This document records items that require repository or provider verification. It
 - [ ] Define target languages and word-count defaults.
 - [ ] Define image sourcing/generation provider and licensing rules.
 - [ ] Configure reviewer roles and notification channels (ADR-004 forbids automatic approval/publication).
+
+## Headless UI verification (2026-12-22 Owner CRM walk)
+
+- [x] **`#161` — a hidden Chrome tab freezes CSS transitions, and the frozen value is the *start* value.** Observed while proving the `#157` drawer repair: the element carried `open translate-x-0`, computed `--tw-translate-x` was `0px`, and computed `transform` stayed `matrix(1, 0, 0, 1, -256, 0)`; an inline `style.transform = "translateX(0px)"` did not move it either. `document.visibilityState` was `"hidden"` and `getAnimations()` returned exactly one `CSSTransition` on `transform` with `currentTime: 0` — no frames, so no progress. `anim.finish()` gave `matrix(1, 0, 0, 1, 0, 0)` / x = 0. **Unresolved question, deliberately left open:** whether a real phone browser ever exhibits the same end-state for this drawer (a backgrounded tab mid-transition can resume, and this is a 300 ms transition on a user tap, so it is not expected) — the sweep therefore includes one case with the transition left running (`today-390-drawer-live`, `drawerX=0`), which is the closest this harness can get to that claim.
+- [x] **`#162` — Chrome clamps `--window-size`, so a CLI screenshot at 390 px is really ~500 px.** Measured: the page reported `w=500` for `--window-size=390,844`. Any narrow-viewport claim made from `chrome --headless --screenshot --window-size` is unverified; the walker sets `Emulation.setDeviceMetricsOverride` instead, after which `innerWidth` equals the requested width in all 24 cases.
+- [x] **`#162b` — the Worker's login rate limiter is real and a UI sweep trips it.** Repeated `/auth/login` calls return `429 {"error":"rate_limited"}` from the D1 `rate_limits` table (`worker/src/index.ts:325–338`), and an SPA that boots without a session renders the sign-in screen with no console error at all. Fixed in the harness (one minted session per identity, `/__walk/boot` now 500s instead of serving a cookie-less page); the limiter itself is untouched and still exercised by `scripts/qa-crm-check.sh`.
+- [ ] **`#163` — the staging admin bundle on the VPS predates `0f66c1a`**, so the drawer repair and the CRM-first nav are not yet visible at `staging.restnest.ca`. Not a defect, a pending publish; the last byte-level read of the served dir is older than the commit and has not been re-read since.
+- [ ] **`#164` — the staging Worker half is unexecuted for lack of a token**: D1 migrations 0012+0013, `scripts/deploy-worker.sh`, `node worker/scripts/seed-crm-staging.mjs` and `scripts/qa-crm-check.sh` against `restnest-staging` all require `CLOUDFLARE_API_TOKEN`. Until they run, the new surfaces are proven against a loopback D1 and **not** against the staging D1 — that gap is the reason the QA gate has to be re-run there rather than cited from 2026-12-19.
 
 ## Security (2026-12-03 review)
 

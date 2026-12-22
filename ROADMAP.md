@@ -143,6 +143,7 @@
 ## Phase 11 — Staging soak and user acceptance
 
 - Deploy to staging — a manual script run on the `restnest` VPS today (`scripts/deploy-preview.sh` / `deploy-worker.sh` / `deploy-admin.sh`); adding a CI deploy step is still open (D-004 amended 2026-12-14, `ci.yml` has 0 deploy steps).
+- Owner CRM demo parity (D-028, staging only) — code and verification are complete on `Rest-nest/restnest-main` (`c1bb716`, `b3f5783`, `69315af`, `0f66c1a`); what remains is two ops actions on the `restnest` VPS: publish the rebuilt admin bundle (`scripts/deploy-admin.sh` → `/var/www/restnest-admin`, `#163`), then run the token-gated staging sequence `scripts/crm-db-migrate.sh` (0012+0013) → `scripts/deploy-worker.sh` → `node worker/scripts/seed-crm-staging.mjs` → `bash scripts/qa-crm-check.sh` (`#164`). Production is explicitly out of scope for this build.
 - Run smoke tests.
 - Verify critical workflows.
 - Conduct manual acceptance.
