@@ -14,6 +14,10 @@
 # What it proves, in order:
 #   A  every /crm and /admin/crm route refuses an anonymous caller, and a session
 #      write from a foreign Origin is blocked
+#   A2 the same anonymous surface through $SITE — the origin the admin SPA actually runs
+#      on — asserting the content type as well as the status. A 200 from nginx serving
+#      index.html is indistinguishable from a Worker answer by status alone, and that is
+#      exactly how the admin stayed broken under a green gate (#170, #171)
 #   B  the public enquiry endpoint: routing to the city's first-call agent, UTM
 #      persistence, the crm_enquiry_received activity, enum rejection, the
 #      honeypot answering 200 with no row, the Next.js proxy on :8443, and the
@@ -251,6 +255,32 @@ req() { # <label> <expected-codes-regex> <curl args...> -> status in $CODE, body
   fi
 }
 
+# Same contract as req(), plus the response content type. A status code alone cannot
+# tell a Worker answer from a served file: on 2026-12-22 every /crm/* call came back
+# **200** — from nginx, serving the SPA's index.html — and a gate that only read the
+# status called that a pass while the admin was broken (#170, #171). $BODY is emptied
+# before the call for exactly the reason req() does it (#167).
+reqct() { # <label> <expected-codes-regex> <expected-content-type-regex> <curl args...>
+  local label="$1" expected="$2" ctype_want="$3" out
+  shift 3
+  if [[ -n "$SKIP_REASON" ]]; then printf '  [skip] %-44s %s\n' "$label" "$SKIP_REASON"; SKIPPED=$((SKIPPED + 1)); CODE=000; CTYPE=''; return; fi
+  : > "$BODY"
+  out="$(curl -s -m 25 -o "$BODY" -w '%{http_code}|%{content_type}' "$@")" || out='000|'
+  CODE="${out%%|*}"
+  CTYPE="${out#*|}"
+  [[ "$CODE" =~ ^[0-9]{3}$ ]] || CODE=000
+  if [[ "$CODE" =~ ^($expected)$ ]] && [[ "$CTYPE" =~ $ctype_want ]]; then
+    printf '  [ok  ] %-44s %s %s\n' "$label" "$CODE" "$CTYPE"
+  else
+    if [[ "$CODE" == 000 ]]; then
+      printf '  [FAIL] %-44s %s (want %s, %s) no HTTP response, curl received nothing\n' "$label" "$CODE" "$expected" "$ctype_want"
+    else
+      printf '  [FAIL] %-44s got %s %s want %s, %s %.90s\n' "$label" "$CODE" "$CTYPE" "$expected" "$ctype_want" "$(head -c 512 "$BODY" | LC_ALL=C tr -cd ' -~')"
+    fi
+    FAILED=$((FAILED + 1))
+  fi
+}
+
 api() { # <label> <expected> <method> <path> [json] — one $JAR per identity, set by the caller
   local label="$1" expected="$2" method="$3" path="$4" data="${5:-}"
   if [[ "$method" == 'GET' ]]; then
@@ -289,7 +319,7 @@ forget_client() { # <client-id> — queue its rows for deletion
   printf "DELETE FROM activities WHERE entity_type='crm_client' AND entity_id='%s'; DELETE FROM crm_clients WHERE id='%s'; " "$1" "$1" >> "$DELETE_SQL"
 }
 
-echo "Owner CRM staging gate — worker $WORKER, preview $PREVIEW, run $RUN_ID"
+echo "Owner CRM staging gate — origin $SITE, worker $WORKER, preview $PREVIEW, run $RUN_ID"
 
 # ---- preflight: section B needs headroom in the enquiry limiter's window ---------
 # B proves the 10-per-10-minutes limit is gradual, which only means anything when the
@@ -331,6 +361,55 @@ req 'a session write from a foreign Origin is blocked' 403 \
   -H "Origin: https://attacker.example" -H 'Content-Type: application/json' \
   -b 'restnest_session=0000000000000000000000000000000000000000000000000000000000000000' \
   -X POST --data '{"stage":"contact"}' "$WORKER/crm/clients/seed-client-001/stage"
+
+# ---- A2: the origin a browser actually uses ------------------------------------
+# Everything above addresses $WORKER directly. That proves the Worker; it never proves
+# the vhost in front of it. On 2026-12-22 the admin SPA at $SITE threw
+# "Unexpected token '<'" because this nginx had no location for /crm/, so every CRM call
+# fell through to the SPA fallback and answered index.html at 200 text/html — and this
+# gate was 243/243 green while the admin was broken (#170, #171).
+#
+# So these probes address $SITE and assert the content type as well as the status. A
+# status code cannot separate a Worker answer from a served file: both are 200, and the
+# Worker's own refusal is a 401 that a fallback would never produce.
+#
+# Read-only throughout — no enquiry POST, so section B's limiter window is untouched.
+# The negative controls are what keep it honest: /crmfoo and /nope-not-crm must still
+# fall through to the shell, or "every /crm path is JSON" would pass without proving
+# that the prefix is matched rather than everything being JSON.
+echo "==> A2. the real origin — what a browser hits, not just the Worker"
+for path in /crm/steps /crm/clients /crm/clients/seed-client-001 /crm/clients/seed-client-001/activities /admin/crm/agents /admin/crm/routing /crm/overview '/crm/photographers?city=Vancouver' /admin/crm/photographers; do
+  reqct "origin GET $path" 401 'application/json' -H "Origin: $SAME_ORIGIN" -X GET "$SITE$path"
+done
+reqct 'origin POST /crm/clients' 401 'application/json' -H 'Content-Type: application/json' -H "Origin: $SAME_ORIGIN" \
+  -X POST --data '{"first_name":"QA","city":"Vancouver"}' "$SITE/crm/clients"
+reqct 'origin POST /crm/clients/:id/stage' 401 'application/json' -H 'Content-Type: application/json' -H "Origin: $SAME_ORIGIN" \
+  -X POST --data '{"stage":"contact"}' "$SITE/crm/clients/seed-client-001/stage"
+reqct 'a foreign Origin is blocked at the origin too' 403 'application/json' \
+  -H "Origin: https://attacker.example" -H 'Content-Type: application/json' \
+  -b 'restnest_session=0000000000000000000000000000000000000000000000000000000000000000' \
+  -X POST --data '{"stage":"contact"}' "$SITE/crm/clients/seed-client-001/stage"
+
+echo "==> A2. the controls that localize a failure"
+# When an origin probe is red, this pair says whether the Worker or the vhost is at
+# fault. An unknown /crm path has to come back as the Worker's own 404 in JSON: a 404
+# that is a served page would mean the prefix matched something that is not the Worker.
+reqct 'the Worker still answers the same path directly' 401 'application/json' \
+  -H "Origin: $SAME_ORIGIN" -X GET "$WORKER/crm/clients"
+reqct 'an unknown /crm path is the Worker 404, not a shell' 404 'application/json' \
+  -X GET "$SITE/crm/definitely-not-a-route"
+reqct 'bare /crm is nginx own 301, as it is for /media /admin /api /auth' 301 'text/html' \
+  -X GET "$SITE/crm"
+
+echo "==> A2. the shapes that must not have changed"
+# Measured at the origin before these lines were written, not assumed: /health is 200
+# JSON and /admin/counts is **401** JSON anonymously, so asserting 200 there would have
+# been a fail written into the gate.
+reqct 'the SPA shell still answers 200 html' 200 'text/html' -X GET "$SITE/"
+reqct 'a /crm-prefixed word still falls through to the shell' 200 'text/html' -X GET "$SITE/crmfoo"
+reqct 'an unrelated unknown path still falls through' 200 'text/html' -X GET "$SITE/nope-not-crm"
+reqct '/health still reaches the Worker' 200 'application/json' -X GET "$SITE/health"
+reqct '/admin/counts still reaches the Worker' 401 'application/json' -X GET "$SITE/admin/counts"
 
 # ---- B: the public enquiry endpoint -------------------------------------------
 echo "==> B. the public enquiry"
@@ -459,6 +538,16 @@ print(len(match[0].get("cities", [])) if match else "no agent row")' "$SEED_VAN_
 api 'GET /admin/crm/routing as the admin' 200 GET /admin/crm/routing
 check 'every city has a routing entry' 5 "$(jlen cities)"
 printf '  the routing queue holds %s client(s) needing an owner\n' "$(jlen needs_assignment)"
+
+echo "==> C. the call a browser makes, through the real origin"
+# The exact URL the Today and Sales overview views fetch, with a real session and the
+# real Origin. This is the request that came back as index.html at 200 text/html on
+# 2026-12-22 while every Worker-origin probe above was green.
+reqct 'origin GET /crm/clients as the admin' 200 'application/json' \
+  -b "$ADMIN_JAR" -H "Origin: $SAME_ORIGIN" -X GET "$SITE/crm/clients?status=active&order=due&limit=100"
+ORIGIN_TOTAL="$(jv total)"
+check 'and it returns client rows, not a shell' 1 \
+  "$([[ -n "$ORIGIN_TOTAL" && "$ORIGIN_TOTAL" =~ ^[0-9]+$ && "$ORIGIN_TOTAL" -gt 0 ]] && echo 1 || echo 0)"
 
 echo "==> C. routing is writable only by an admin, and only to a covering agent"
 api 'an unknown city is refused' 400 PUT /admin/crm/routing/Revelstoke "{\"agent_id\":\"$SEED_VAN_AGENT\"}"
