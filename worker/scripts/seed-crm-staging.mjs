@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// Seed the staging Owner CRM with test data.
+// Seed the staging Owner CRM with demo-shaped test data.
 //
 // Usage (on the staging VPS, from /root/restnest-main):
 //   read -rsp 'Cloudflare API token: ' CLOUDFLARE_API_TOKEN; export CLOUDFLARE_API_TOKEN
-//   read -rsp 'Seed password for the 4 agent logins (empty to skip): ' CRM_SEED_PASSWORD; export CRM_SEED_PASSWORD
+//   read -rsp 'Seed password for the agent logins (empty to skip): ' CRM_SEED_PASSWORD; export CRM_SEED_PASSWORD
 //   node worker/scripts/seed-crm-staging.mjs
 //
 //   CLOUDFLARE_API_TOKEN  required; D1 execute on restnest-staging.
 //   CRM_SEED_PASSWORD     optional; if set, hashes it (PBKDF2-SHA256, the
 //                         exact format auth-utils.mjs verifies) and inserts
-//                         user_credentials for the 4 seed agents. If unset,
-//                         agents are created without passwords — set them
-//                         later with scripts/set-user-password.sh.
+//                         user_credentials for the seed agents. If unset, agents are
+//                         created without passwords — send each one a sign-in link
+//                         from the Team view, or run scripts/set-user-password.sh.
 //   DRY_RUN=1             print the SQL and exit before touching the database.
 //   PURGE_ONLY=1          delete the seed rows and stop — this is the undo.
 //
@@ -20,9 +20,26 @@
 // placeholder like <token> is parsed as a redirection and aborts the block.
 //
 // The database is hard-coded to restnest-staging; a name that looks like
-// production is refused. All rows carry source='seed' so they are trivially
-// purged: DELETE FROM crm_clients WHERE source='seed' (and the related rows).
-// Production is never seeded.
+// production is refused. Every seed row carries a seed-* id (clients, agents, users,
+// credentials, activities, photographers), which is what the purge deletes on — that
+// leaves crm_clients.source free to hold the enquiry channel the Sales overview groups
+// by. Production is never seeded.
+//
+// What "demo-shaped" means here, and why each part is deliberate:
+//   * three agents named as the reference walkthrough names them, covering four of
+//     the five cities — "Other" has no first call on purpose, so the routing queue
+//     on the Team view has something real in it;
+//   * thirty clients spread over all ten stages (four new … two live), so the Sales
+//     overview's pipeline and launch rows are never an empty chart;
+//   * due dates split across overdue / today / this week / later / none, because
+//     those four buckets are what Today's chips count;
+//   * completed checklists on every stage a client has passed, built from
+//     pipeline.json rather than a hand-copied list, so the seed cannot describe a
+//     pipeline the Worker would refuse to advance;
+//   * activities with human subjects, because the overview's feed and each agent's
+//     "Latest" line read from them;
+//   * a photographer directory with one retired row, so the Team view exercises both
+//     the active filter and the restore path.
 
 import { execFileSync } from 'node:child_process'
 import { pbkdf2Sync, randomBytes } from 'node:crypto'
@@ -30,6 +47,7 @@ import { unlinkSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { PIPELINE, STAGE_ORDER } from '../src/crm-steps.mjs'
 
 const DATABASE = 'restnest-staging'
 if (DATABASE.includes('prod') || DATABASE.includes('restnest-ca')) {
@@ -67,12 +85,20 @@ function now(daysAgo = 0) {
   return d.toISOString()
 }
 
+/** next_action_due is a DATE column — the app writes what a date input gives it, and
+ *  the bucket helpers compare on the calendar day. Keep the seed in that shape. */
+function dateOnly(daysFromNow = 0) {
+  const d = new Date(Date.now() + daysFromNow * 86400000)
+  return d.toISOString().slice(0, 10)
+}
+
 // One remote D1 call per group of statements, not per statement: 78 separate
 // `wrangler d1 execute --command` calls take minutes and each one is a place the
 // run can be interrupted half-way. The statements are written to a 0600 temp file
 // (it may carry a password hash) and applied with --file, the same contract
 // scripts/content-db-migrate.sh and update-seo-canonical-urls.sh use. No generated
-// statement contains a semicolon, so the file splits unambiguously.
+// statement contains a semicolon, so the file splits unambiguously — asserted below
+// rather than trusted.
 function applyFile(label, statements) {
   const path = join(tmpdir(), `crm-seed-${label}-${process.pid}.sql`)
   writeFileSync(path, statements.map((s) => `${s};`).join('\n') + '\n', { mode: 0o600 })
@@ -104,46 +130,69 @@ function selectScalar(sql) {
   }
 }
 
-// ---- agent definitions (4 cities, one first-call agent each) ----
+// ---- agent definitions (three names from the walkthrough, four cities) ----
+// `cities` is every city the agent may work; `firstCall` is the subset they receive
+// new owner enquiries for. Alex covers two cities and is the first call in both,
+// which is the case the Team view's city editor has to preserve.
 const AGENTS = [
-  { id: 'seed-agent-vancouver', userId: 'seed-user-vancouver', email: 'agent.vancouver@restnest-seed.local', name: 'Seed Agent — Vancouver', city: 'Vancouver' },
-  { id: 'seed-agent-whistler', userId: 'seed-user-whistler', email: 'agent.whistler@restnest-seed.local', name: 'Seed Agent — Whistler', city: 'Whistler' },
-  { id: 'seed-agent-kelowna', userId: 'seed-user-kelowna', email: 'agent.kelowna@restnest-seed.local', name: 'Seed Agent — Kelowna', city: 'Kelowna' },
-  { id: 'seed-agent-sunshine', userId: 'seed-user-sunshine', email: 'agent.sunshine@restnest-seed.local', name: 'Seed Agent — Sunshine Coast', city: 'Sunshine Coast' },
+  {
+    id: 'seed-agent-alex',
+    userId: 'seed-user-alex',
+    email: 'alex.morgan@restnest-seed.local',
+    name: 'Alex Morgan',
+    cities: [{ city: 'Vancouver', firstCall: true }, { city: 'Sunshine Coast', firstCall: true }],
+  },
+  {
+    id: 'seed-agent-taylor',
+    userId: 'seed-user-taylor',
+    email: 'taylor.reed@restnest-seed.local',
+    name: 'Taylor Reed',
+    cities: [{ city: 'Whistler', firstCall: true }],
+  },
+  {
+    id: 'seed-agent-jordan',
+    userId: 'seed-user-jordan',
+    email: 'jordan.lee@restnest-seed.local',
+    name: 'Jordan Lee',
+    cities: [{ city: 'Kelowna', firstCall: true }],
+  },
 ]
 
-const agentByCity = Object.fromEntries(AGENTS.map((a) => [a.city, a]))
+const agentByCity = {}
+for (const agent of AGENTS) for (const entry of agent.cities) agentByCity[entry.city] = agent
 
 // ---- workflow_json generator ----
-// Stage order for Phase 1. For a client at stage N, stages 0..N-1 are
-// completed (tasks done, answers confirmed, completed_at stamped) and stage N
-// is in progress (some tasks done, some answers filled).
-const STAGE_ORDER = ['new', 'contact', 'review', 'visit', 'proposal', 'signed']
+// Task and answer ids come from pipeline.json (via crm-steps.mjs), not from a copy
+// kept here: a hand-maintained list was already stale once when the launch stages
+// were added, and a seed that completes the wrong tasks would hand the UI a client
+// whose checklist contradicts the Worker's completion gate.
+const REQUIRED_TASKS = Object.fromEntries(
+  PIPELINE.stages.map((stage) => [stage.id, stage.tasks.filter((t) => t.required).map((t) => t.id)]),
+)
+const REQUIRED_ANSWERS = Object.fromEntries(
+  PIPELINE.stages.map((stage) => [stage.id, stage.answers.filter((a) => a.required).map((a) => a.id)]),
+)
 
-// Required task ids per stage (from pipeline.json).
-const REQUIRED_TASKS = {
-  new: ['review_inquiry'],
-  contact: ['first_call', 'owner_spoken', 'request_evidence'],
-  review: ['eligibility_research', 'market_review', 'visit_scheduled'],
-  visit: ['visit_completed', 'assessment_completed', 'costs_confirmed', 'proposal_date'],
-  proposal: ['proposal_prepared', 'proposal_reviewed', 'proposal_delivered', 'agreement_signed'],
-  signed: [],
+/** Plausible answers for the required prompts, so a completed stage reads like a
+ *  real record instead of "Seed answer for signed/licensing". Keyed by stage. */
+function answerFor(stageId, answerId, client) {
+  if (answerId === 'photo_folder') return `https://photos.restnest.example/${client.id}/approved`
+  if (answerId.includes('date')) return dateOnly(7)
+  if (answerId.includes('url') || answerId.includes('link')) return `https://restnest.example/${client.id}`
+  if (answerId.includes('reference')) return `SEED-REF-${client.id.replace('seed-client-', '')}`
+  if (answerId.includes('cost') || answerId.includes('budget')) return 'Low 40s annually'
+  if (answerId.includes('note')) return 'Owner prefers afternoon access.'
+  return 'Confirmed with the owner.'
 }
 
-// Required answer ids per stage.
-const REQUIRED_ANSWERS = {
-  new: [],
-  contact: ['goal', 'use', 'timing', 'licence_reported', 'call_recording'],
-  review: ['eligibility', 'market', 'capacity'],
-  visit: ['strengths', 'layout', 'condition', 'amenities', 'operations', 'costs', 'owner_rules'],
-  proposal: [],
-  signed: [],
-}
-
-function buildWorkflow(currentStageId, daysAgo) {
+// For a client at stage N: stages before N are complete (tasks ticked, required
+// answers filled, completed_at stamped), stage N is in progress (about half ticked),
+// stages after N are absent. This is exactly the shape PUT /crm/clients/:id/workflow
+// leaves behind.
+function buildWorkflow(currentStageId, daysAgo, client) {
   const stages = {}
   const currentIndex = STAGE_ORDER.indexOf(currentStageId)
-  if (currentIndex === -1) return JSON.stringify({ stages: {} })
+  if (currentIndex === -1) throw new Error(`unknown stage ${currentStageId}`)
 
   for (let i = 0; i < currentIndex; i++) {
     const sid = STAGE_ORDER[i]
@@ -151,24 +200,26 @@ function buildWorkflow(currentStageId, daysAgo) {
     for (const tid of REQUIRED_TASKS[sid]) tasks[tid] = { done: true }
     const answers = {}
     for (const aid of REQUIRED_ANSWERS[sid]) {
-      answers[aid] = { value: `Seed answer for ${sid}/${aid}`, confirmed: true }
+      answers[aid] = { value: answerFor(sid, aid, client), confirmed: true }
     }
-    stages[sid] = { tasks, answers, completed_at: now(daysAgo + (currentIndex - i) * 2) }
+    stages[sid] = { tasks, answers, completed_at: now(daysAgo + (currentIndex - i) * 3) }
   }
 
-  // Current stage: partially complete.
   const sid = currentStageId
   const tasks = {}
   const reqTasks = REQUIRED_TASKS[sid]
-  // Mark roughly half the required tasks done (at least the first one).
   reqTasks.forEach((tid, idx) => {
-    tasks[tid] = { done: idx < Math.ceil(reqTasks.length / 2) }
+    // All but the last required task done. Leaving one open is what makes the detail
+    // view's gate visible; rounding "about half" up would have seeded the 'new' stage
+    // (a single required task, review_inquiry) already satisfied, and the Worker would
+    // read those clients as ready to advance on their next write.
+    tasks[tid] = { done: idx < reqTasks.length - 1 }
   })
   const answers = {}
   const reqAnswers = REQUIRED_ANSWERS[sid]
   reqAnswers.forEach((aid, idx) => {
-    if (idx < Math.ceil(reqAnswers.length / 2)) {
-      answers[aid] = { value: `Seed answer for ${sid}/${aid}`, confirmed: true }
+    if (idx < Math.floor(reqAnswers.length / 2)) {
+      answers[aid] = { value: answerFor(sid, aid, client), confirmed: true }
     } else {
       answers[aid] = { value: '', confirmed: false }
     }
@@ -179,89 +230,254 @@ function buildWorkflow(currentStageId, daysAgo) {
 }
 
 // ---- client definitions ----
-// 30 clients: varied cities, stages, statuses, routing, due dates.
-const FIRST_NAMES = ['Emma', 'Liam', 'Olivia', 'Noah', 'Ava', ' Ethan', 'Sophia', 'Mason', 'Isabella', 'Lucas', 'Mia', 'Logan', 'Charlotte', 'Aiden', 'Harper', 'Elijah', 'Amelia', 'James', 'Evelyn', 'Benjamin', 'Scarlett', 'Daniel', 'Grace', 'Henry', 'Chloe', 'Samuel', 'Victoria', 'David', 'Zoe', 'Joseph']
-const LAST_NAMES = ['Anderson', 'Brown', 'Charbonneau', 'Dubois', 'Evans', 'Fletcher', 'Gagnon', 'Hayes', 'Ito', 'Jansen', 'Kowalski', 'Lambert', 'Morissette', 'Nguyen', 'O\'Brien', 'Patel', 'Quinn', 'Rivera', 'Singh', 'Tremblay', 'Ueda', 'Villeneuve', 'Wong', 'Xu', 'Yates', 'Zhang', 'Bergeron', 'Castillo', 'Dimopoulos', 'Ellis']
-const CITIES = ['Vancouver', 'Whistler', 'Kelowna', 'Sunshine Coast', 'Other']
-const STAGES = ['new', 'contact', 'review', 'visit', 'proposal', 'signed']
-const STATUSES = ['active', 'active', 'active', 'active', 'active', 'later', 'won', 'closed'] // weighted: mostly active
-const PROPERTY_TYPES = ['Detached home / estate', 'Townhouse', 'Condo / apartment', 'Other']
-const SITUATIONS = ['Personal use / not currently rented', 'I manage the rentals myself', 'Another manager handles the rentals', 'Occupied under a longer-term tenancy', 'Purchasing or preparing the property', 'Other']
-const GOALS = ['Balance income with personal use', 'Maximize net rental income', 'Cover ownership costs', 'Protect and maintain the home', 'Delegate the rental work', 'Explore the potential']
-const TIMINGS = ['As soon as practical', 'Within 1–3 months', 'Within 3–6 months', 'More than 6 months away', 'Exploring / not sure']
-const NEXT_ACTIONS = ['Call the owner', 'Send the proposal', 'Schedule a property visit', 'Follow up on licensing', 'Review the contract', 'Send the signed agreement']
-const PROPOSAL_STATUSES = ['not_requested', 'sent', 'waiting', 'ready']
-const CLOSED_REASONS = ['Not a fit', 'Owner chose another manager', 'Property not ready', 'Timing not right', 'Financing fell through']
+// 30 rows, spread over all ten stages. Columns:
+//   name, city, stage, status, due (days from today, null = no date), source,
+//   assigned (false leaves it in the routing queue)
+// Statuses follow the app's own rules: a client at signed or later is 'won', the
+// pre-sale stages are 'active' apart from two parked ('later') and two dropped
+// ('closed').
+const CLIENTS = [
+  { first: 'Priya', last: 'Shah', city: 'Kelowna', stage: 'new', status: 'active', due: -3, source: 'website' },
+  { first: 'Marcus', last: 'Chen', city: 'Vancouver', stage: 'new', status: 'active', due: -1, source: 'instagram' },
+  { first: 'Elise', last: 'Tremblay', city: 'Whistler', stage: 'new', status: 'active', due: 0, source: 'website' },
+  { first: 'Dana', last: 'Whitfield', city: 'Other', stage: 'new', status: 'active', due: null, source: 'referral', assigned: false },
 
-function pick(arr, i) {
-  return arr[i % arr.length]
+  { first: 'Rohan', last: 'Mehta', city: 'Vancouver', stage: 'contact', status: 'active', due: -6, source: 'website' },
+  { first: 'Sofia', last: 'Almeida', city: 'Sunshine Coast', stage: 'contact', status: 'active', due: 0, source: 'referral' },
+  { first: 'Grant', last: 'Mulcahy', city: 'Kelowna', stage: 'contact', status: 'active', due: 2, source: 'google' },
+  { first: 'Yuki', last: 'Ueda', city: 'Whistler', stage: 'contact', status: 'active', due: -2, source: 'instagram' },
+
+  { first: 'Nadia', last: 'Petrossian', city: 'Vancouver', stage: 'review', status: 'active', due: 4, source: 'website' },
+  { first: 'Colin', last: 'Farrow', city: 'Whistler', stage: 'review', status: 'later', due: 21, source: 'referral' },
+  { first: 'Marta', last: 'Kowalski', city: 'Kelowna', stage: 'review', status: 'active', due: -4, source: 'partner' },
+
+  { first: 'Felix', last: 'Bergeron', city: 'Sunshine Coast', stage: 'visit', status: 'active', due: 1, source: 'website' },
+  { first: 'Amina', last: 'Farouk', city: 'Vancouver', stage: 'visit', status: 'active', due: 5, source: 'instagram' },
+  { first: 'Theo', last: 'Lambert', city: 'Whistler', stage: 'visit', status: 'closed', due: null, source: 'website' },
+
+  { first: 'Isabel', last: 'Moreau', city: 'Vancouver', stage: 'proposal', status: 'active', due: 0, source: 'referral' },
+  { first: 'Devon', last: 'Hayes', city: 'Kelowna', stage: 'proposal', status: 'active', due: 3, source: 'website' },
+  { first: 'Lucia', last: 'Castillo', city: 'Whistler', stage: 'proposal', status: 'active', due: -5, source: 'google' },
+  { first: 'Owen', last: 'Castellanos', city: 'Sunshine Coast', stage: 'proposal', status: 'later', due: 14, source: 'referral' },
+
+  { first: 'Harper', last: 'Ng', city: 'Vancouver', stage: 'signed', status: 'won', due: 6, source: 'website' },
+  { first: 'Julian', last: 'Osei', city: 'Whistler', stage: 'signed', status: 'won', due: null, source: 'referral' },
+  { first: 'Renata', last: 'Duarte', city: 'Kelowna', stage: 'signed', status: 'won', due: 2, source: 'instagram' },
+
+  { first: 'Simone', last: 'Boucher', city: 'Vancouver', stage: 'photography', status: 'won', due: 1, source: 'website' },
+  { first: 'Aaron', last: 'Weiss', city: 'Sunshine Coast', stage: 'photography', status: 'won', due: 4, source: 'partner' },
+  { first: 'Ingrid', last: 'Halvorsen', city: 'Whistler', stage: 'photography', status: 'won', due: -1, source: 'referral' },
+
+  { first: 'Mateo', last: 'Rivera', city: 'Vancouver', stage: 'website', status: 'won', due: 8, source: 'website' },
+  { first: 'Clara', last: 'Villeneuve', city: 'Kelowna', stage: 'website', status: 'won', due: null, source: 'google' },
+
+  { first: 'Omar', last: 'Haddad', city: 'Whistler', stage: 'hostaway', status: 'won', due: 9, source: 'referral' },
+  { first: 'Bea', last: 'Lindqvist', city: 'Vancouver', stage: 'hostaway', status: 'won', due: 3, source: 'instagram' },
+
+  { first: 'Victor', last: 'Anand', city: 'Vancouver', stage: 'live', status: 'won', due: null, source: 'website' },
+  { first: 'Naomi', last: 'Sarkar', city: 'Whistler', stage: 'live', status: 'won', due: 12, source: 'referral' },
+]
+
+// Per-stage follow-up text, so "next action" reads like the step the client is on
+// rather than a random entry from a shared list.
+const NEXT_ACTIONS = {
+  new: 'Confirm contact details and the property location',
+  contact: 'Book the owner call',
+  review: 'Finish the eligibility and market review',
+  visit: 'Schedule the house visit',
+  proposal: 'Send the proposal and follow up',
+  signed: 'Record the signed agreement',
+  photography: 'Choose a photographer and arrange the shoot',
+  website: 'Review the listing copy and photos',
+  hostaway: 'Connect the channels and set rates',
+  live: 'Check the first week of bookings',
 }
 
-function buildClients() {
-  const clients = []
-  for (let i = 0; i < 30; i++) {
-    const city = pick(CITIES, i)
-    const stage = STAGES[i % STAGES.length]
-    const status = pick(STATUSES, i)
-    const firstName = FIRST_NAMES[i].trim()
-    const lastName = LAST_NAMES[i]
-    const agent = agentByCity[city] || null
-    // ~1/3 unassigned (needs_assignment), rest city_assigned
-    const needsAssignment = i % 3 === 0
-    const agentId = needsAssignment ? null : (agent ? agent.id : null)
-    const routingStatus = agentId ? 'city_assigned' : 'needs_assignment'
-    // Some overdue (due in the past), some due soon, some no due date
-    const overdue = i % 4 === 0
-    const dueSoon = i % 4 === 1
-    const nextAction = pick(NEXT_ACTIONS, i)
-    const nextActionDue = overdue ? now(3 + (i % 7)) : dueSoon ? now(-(1 + (i % 5))) : null
-    const proposalSent = stage === 'proposal' || stage === 'signed' ? 1 : 0
-    const proposalStatus = proposalSent ? pick(PROPOSAL_STATUSES, i) : 'not_requested'
-    const signedAt = status === 'won' ? now(5 + (i % 10)) : null
-    const closedReason = status === 'closed' ? pick(CLOSED_REASONS, i) : null
+// Proposal state per stage: only proposal-and-later rows carry one, and the mix is
+// what feeds the overview's "with the preparer / ready to send" line.
+const PROPOSAL_BY_STAGE = {
+  proposal: [
+    { proposal_status: 'sent', proposal_sent: 1 },
+    { proposal_status: 'waiting', proposal_sent: 1 },
+    { proposal_status: 'ready', proposal_sent: 0 },
+    { proposal_status: 'not_requested', proposal_sent: 0 },
+  ],
+}
 
-    clients.push({
-      id: `seed-client-${String(i + 1).padStart(3, '0')}`,
-      first_name: firstName,
-      last_name: lastName,
-      email: `${firstName.toLowerCase()}.${lastName.toLowerCase().replace(/[^a-z]/g, '')}@seed.example.com`,
+const CLOSED_REASONS = ['Not a fit', 'Owner chose another manager']
+const PROPERTY_TYPES = PIPELINE.propertyTypes
+const SITUATIONS = PIPELINE.situations
+const GOALS = PIPELINE.goals
+const TIMINGS = PIPELINE.timings
+
+function buildClients() {
+  const counters = {}
+  return CLIENTS.map((plan, i) => {
+    const id = `seed-client-${String(i + 1).padStart(3, '0')}`
+    const client = { id, first_name: plan.first, last_name: plan.last }
+    counters[plan.stage] = (counters[plan.stage] ?? 0) + 1
+    const city = plan.city
+    const agent = agentByCity[city]
+    // 'Other' has no agent in this seed by design; assigned:false rows are the queue
+    // the routing card on the Team view counts.
+    const agentId = plan.assigned === false || !agent ? null : agent.id
+    const routingStatus = agentId ? 'city_assigned' : 'needs_assignment'
+    const signed = ['signed', 'photography', 'website', 'hostaway', 'live'].includes(plan.stage)
+    const proposal = PROPOSAL_BY_STAGE[plan.stage]
+      ? PROPOSAL_BY_STAGE[plan.stage][counters[plan.stage] - 1]
+      : // proposal_status is constrained to not_requested/sent/waiting/ready (0012), so a
+      // signed client reads as 'sent' — the accepted state lives in status='won'.
+      { proposal_status: signed ? 'sent' : 'not_requested', proposal_sent: signed ? 1 : 0 }
+
+    return {
+      id,
+      first_name: plan.first,
+      last_name: plan.last,
+      email: `${plan.first.toLowerCase()}.${plan.last.toLowerCase().replace(/[^a-z]/g, '')}@seed.example.com`,
       phone: `+1 778-555-${String(1000 + i).slice(-4)}`,
-      address: `${100 + i} Seed Street, ${city}, BC`,
+      address: `${100 + i} ${['Marine', 'Alpine', 'Etsu', 'Glen', 'Cedar', 'Lakeview'][i % 6]} Drive, ${city}, BC`,
       city,
-      property_type: pick(PROPERTY_TYPES, i),
-      bedrooms: (i % 5) + 1,
+      property_type: PROPERTY_TYPES[i % PROPERTY_TYPES.length],
+      bedrooms: (i % 5) + 2,
       bathrooms: (i % 3) + 1,
-      current_situation: pick(SITUATIONS, i),
-      main_goal: pick(GOALS, i),
-      timing: pick(TIMINGS, i),
+      current_situation: SITUATIONS[i % SITUATIONS.length],
+      main_goal: GOALS[i % GOALS.length],
+      timing: TIMINGS[i % TIMINGS.length],
       personal_use: i % 2 === 0 ? 'Two weeks in August' : null,
       licensing_notes: i % 3 === 0 ? 'Application in progress' : null,
       comments: i % 5 === 0 ? 'Referred by a current owner.' : null,
-      stage,
-      status,
-      workflow_json: buildWorkflow(stage, i),
+      stage: plan.stage,
+      status: plan.status,
+      workflow_json: buildWorkflow(plan.stage, Math.max(2, 30 - i), client),
       routing_status: routingStatus,
       agent_id: agentId,
-      proposal_sent: proposalSent,
-      proposal_status: proposalStatus,
-      next_action: status === 'active' || status === 'later' ? nextAction : null,
-      next_action_due: nextActionDue,
-      closed_reason: closedReason,
-      signed_reference: status === 'won' ? `SEED-SIGNED-${String(i + 1).padStart(3, '0')}` : null,
-      signed_at: signedAt,
-      source: 'seed',
-      utm_source: i % 3 === 0 ? 'seed' : null,
-      utm_medium: i % 3 === 0 ? 'seed' : null,
-      utm_campaign: i % 3 === 0 ? 'crm-seed' : null,
-      created_at: now(30 - i),
-      updated_at: now(i % 10),
-    })
-  }
-  return clients
+      proposal_sent: proposal.proposal_sent,
+      proposal_status: proposal.proposal_status,
+      next_action: plan.status === 'closed' ? null : NEXT_ACTIONS[plan.stage],
+      next_action_due: plan.status === 'closed' || plan.due === null ? null : dateOnly(plan.due),
+      closed_reason: plan.status === 'closed' ? CLOSED_REASONS[i % CLOSED_REASONS.length] : null,
+      signed_reference: signed ? `SEED-SIGNED-${String(i + 1).padStart(3, '0')}` : null,
+      signed_at: signed ? now(10 + (i % 20)) : null,
+      source: plan.source,
+      utm_source: plan.source,
+      utm_medium: ['website', 'referral'].includes(plan.source) ? 'organic' : 'social',
+      utm_campaign: i % 3 === 0 ? 'owners-launch-2026' : null,
+      created_at: now(40 - i),
+      updated_at: now(i % 9),
+    }
+  })
 }
+
+// ---- activity feed ----
+// Two or three rows for the clients that are furthest along, one enquiry row for
+// everyone. Subjects are what the Sales overview's activity list and each agent card
+// show, so they read as notes a person wrote.
+const ACTIVITY_SHAPES = [
+  { type: 'call', subject: 'Owner call — goals and timing', description: 'Wants income without giving up summer weeks.', minutes: 25 },
+  { type: 'email', subject: 'Sent the eligibility summary', description: 'Licensing pathway and the documents we need.', minutes: null },
+  { type: 'meeting', subject: 'Property walkthrough', description: 'Strong layout, kitchen needs attention before listing.', minutes: 60 },
+  { type: 'note', subject: 'Proposal discussed with the owner', description: 'Waiting on the second opinion from family.', minutes: null },
+  { type: 'call', subject: 'Follow up on the licensing report', description: 'Application submitted, city confirmation expected this week.', minutes: 15 },
+  { type: 'note', subject: 'Shoot date confirmed', description: 'Photographer has the access code.', minutes: null },
+]
+
+const crmStageChangeEvents = {
+  contact: 'Owner call completed',
+  review: 'Property review completed',
+  visit: 'House visit completed',
+  proposal: 'Proposal sent to the owner',
+  signed: 'Signed agreement recorded',
+  photography: 'Photo shoot arranged',
+  website: 'Website listing published',
+  hostaway: 'Channels connected',
+  live: 'Listing is live',
+}
+
+function buildActivities(clients) {
+  const rows = []
+  for (const [i, c] of clients.entries()) {
+    rows.push({
+      id: `seed-act-${c.id}-enquiry`,
+      created_at: c.created_at,
+      entity_id: c.id,
+      activity_type: 'crm_enquiry_received',
+      subject: `Owner enquiry — ${c.city}`,
+      description: `Goal: ${c.main_goal} · Timing: ${c.timing}`,
+      followUp: null,
+    })
+    // A lifecycle event naming the stage the client reached.
+    if (crmStageChangeEvents[c.stage]) {
+      rows.push({
+        id: `seed-act-${c.id}-stage`,
+        created_at: now((i % 6) + 1),
+        entity_id: c.id,
+        activity_type: 'crm_stage_changed',
+        subject: crmStageChangeEvents[c.stage],
+        description: `Recorded while the client was in ${c.stage}.`,
+        followUp: null,
+      })
+    }
+    // Human notes, on the clients that have been worked longest.
+    if (['review', 'visit', 'proposal', 'signed', 'photography', 'website', 'hostaway', 'live'].includes(c.stage)) {
+      const shape = ACTIVITY_SHAPES[i % ACTIVITY_SHAPES.length]
+      rows.push({
+        id: `seed-act-${c.id}-note`,
+        created_at: now((i % 5) + 1),
+        entity_id: c.id,
+        activity_type: shape.type,
+        subject: shape.subject,
+        description: shape.description,
+        duration: shape.minutes,
+        followUp: i % 4 === 0 ? dateOnly(2) : null,
+      })
+    }
+  }
+  return rows
+}
+
+// ---- photographer directory ----
+const PHOTOGRAPHERS = [
+  {
+    id: 'seed-photo-northlight',
+    name: 'Northlight Photo',
+    email: 'hello@northlightphoto.example',
+    phone: '+1 604-555-0142',
+    cities: ['Vancouver', 'Sunshine Coast'],
+    notes: 'Includes floor plan and twilight set. Ten day turnaround.',
+    is_active: 1,
+  },
+  {
+    id: 'seed-photo-seatosky',
+    name: 'Sea to Sky Snaps',
+    email: 'bookings@seatoskysnaps.example',
+    phone: '+1 604-555-0177',
+    cities: ['Whistler', 'Vancouver'],
+    notes: 'Slopes-side properties. Drone add-on available in summer only.',
+    is_active: 1,
+  },
+  {
+    id: 'seed-photo-okanagan',
+    name: 'Okanagan Lens',
+    email: 'studio@okanaganlens.example',
+    phone: '+1 250-555-0113',
+    cities: ['Kelowna'],
+    notes: 'Lakefront shots need a permit — book two weeks ahead.',
+    is_active: 1,
+  },
+  {
+    id: 'seed-photo-harbour',
+    name: 'Harbour Studio',
+    email: null,
+    phone: '+1 604-555-0188',
+    cities: ['Vancouver'],
+    notes: 'Retired — kept so older records still name the shooter.',
+    is_active: 0,
+  },
+]
 
 // ---- generate SQL ----
 const clients = buildClients()
+const activities = buildActivities(clients)
 const nowIso = now(0)
 const statements = []
 
@@ -269,17 +485,22 @@ const statements = []
 statements.push(
   `DELETE FROM activities WHERE entity_type='crm_client' AND entity_id LIKE 'seed-client-%'`,
   `DELETE FROM activities WHERE id LIKE 'seed-act-%'`,
-  `DELETE FROM crm_clients WHERE source='seed'`,
+  // Id prefix, not source: source holds the enquiry channel (website/referral/…) so the
+  // overview's source breakdown has something to show — a seed marker there would
+  // collapse all thirty rows into one bar and leave nothing to purge on a re-run.
+  `DELETE FROM crm_clients WHERE id LIKE 'seed-client-%'`,
+  `DELETE FROM crm_photographers WHERE id LIKE 'seed-photo-%'`,
   `DELETE FROM crm_agent_cities WHERE agent_id LIKE 'seed-agent-%'`,
   `DELETE FROM crm_agents WHERE id LIKE 'seed-agent-%'`,
   `DELETE FROM user_credentials WHERE user_id LIKE 'seed-user-%'`,
   `DELETE FROM users WHERE id LIKE 'seed-user-%'`,
 )
 
-// 2. Agent users.
+// 2. Agent users — the same column shape handleAdminCreateCrmAgent writes, so a
+//    seeded agent logs in and is scoped exactly like one registered from the UI.
 for (const agent of AGENTS) {
   statements.push(
-    `INSERT INTO users (id, email, role, created_at, updated_at) VALUES (${q(agent.userId)}, ${q(agent.email)}, ${q('authenticated')}, ${q(nowIso)}, ${q(nowIso)})`,
+    `INSERT INTO users (id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, is_super_admin, created_at, updated_at, is_sso_user, is_anonymous, email_change_confirm_status) VALUES (${q(agent.userId)}, 'authenticated', 'authenticated', ${q(agent.email)}, ${q(nowIso)}, '{"provider":"email","providers":["email"]}', '{}', 0, ${q(nowIso)}, ${q(nowIso)}, 0, 0, 0)`,
   )
 }
 
@@ -295,7 +516,7 @@ if (seedPassword) {
   console.log(`  passwords: hashed from CRM_SEED_PASSWORD for ${AGENTS.length} agents`)
 } else {
   console.log('  passwords: CRM_SEED_PASSWORD not set — agents created without credentials')
-  console.log('             set passwords later with scripts/set-user-password.sh, passing the agent email')
+  console.log('             use the "Send sign-in link" button on the Team view, or scripts/set-user-password.sh')
 }
 
 // 4. CRM agents.
@@ -305,25 +526,44 @@ for (const agent of AGENTS) {
   )
 }
 
-// 5. Agent cities (first-call for each).
+// 5. Agent cities, carrying the first-call flags.
 for (const agent of AGENTS) {
+  for (const entry of agent.cities) {
+    statements.push(
+      `INSERT INTO crm_agent_cities (agent_id, city, is_first_call) VALUES (${q(agent.id)}, ${q(entry.city)}, ${entry.firstCall ? 1 : 0})`,
+    )
+  }
+}
+
+// 6. Photographers.
+for (const p of PHOTOGRAPHERS) {
   statements.push(
-    `INSERT INTO crm_agent_cities (agent_id, city, is_first_call) VALUES (${q(agent.id)}, ${q(agent.city)}, 1)`,
+    `INSERT INTO crm_photographers (id, name, email, phone, cities, notes, is_active, created_at, updated_at) VALUES (${q(p.id)}, ${q(p.name)}, ${q(p.email)}, ${q(p.phone)}, ${q(JSON.stringify(p.cities))}, ${q(p.notes)}, ${p.is_active}, ${q(nowIso)}, ${q(nowIso)})`,
   )
 }
 
-// 6. CRM clients.
+// 7. CRM clients.
 for (const c of clients) {
   statements.push(
     `INSERT INTO crm_clients (id, created_at, updated_at, revision, first_name, last_name, email, phone, address, city, property_type, bedrooms, bathrooms, current_situation, main_goal, timing, personal_use, licensing_notes, comments, stage, status, workflow_json, routing_status, agent_id, created_by, proposal_sent, proposal_status, next_action, next_action_due, closed_reason, signed_reference, signed_at, source, utm_source, utm_medium, utm_campaign, owner_id) VALUES (${q(c.id)}, ${q(c.created_at)}, ${q(c.updated_at)}, 1, ${q(c.first_name)}, ${q(c.last_name)}, ${q(c.email)}, ${q(c.phone)}, ${q(c.address)}, ${q(c.city)}, ${q(c.property_type)}, ${q(c.bedrooms)}, ${q(c.bathrooms)}, ${q(c.current_situation)}, ${q(c.main_goal)}, ${q(c.timing)}, ${q(c.personal_use)}, ${q(c.licensing_notes)}, ${q(c.comments)}, ${q(c.stage)}, ${q(c.status)}, ${q(c.workflow_json)}, ${q(c.routing_status)}, ${q(c.agent_id)}, NULL, ${q(c.proposal_sent)}, ${q(c.proposal_status)}, ${q(c.next_action)}, ${q(c.next_action_due)}, ${q(c.closed_reason)}, ${q(c.signed_reference)}, ${q(c.signed_at)}, ${q(c.source)}, ${q(c.utm_source)}, ${q(c.utm_medium)}, ${q(c.utm_campaign)}, NULL)`,
   )
 }
 
-// 7. Activities — one crm_enquiry_received per client.
-for (const c of clients) {
+// 8. Activities.
+for (const a of activities) {
   statements.push(
-    `INSERT INTO activities (id, created_at, entity_type, entity_id, activity_type, subject, description, created_by) VALUES (${q(`seed-act-${c.id}`)}, ${q(c.created_at)}, ${q('crm_client')}, ${q(c.id)}, ${q('crm_enquiry_received')}, ${q(`Owner enquiry — ${c.city}`)}, ${q(`Goal: ${c.main_goal} · Timing: ${c.timing}`)}, NULL)`,
+    `INSERT INTO activities (id, created_at, entity_type, entity_id, activity_type, subject, description, duration_minutes, is_follow_up_required, follow_up_date, created_by) VALUES (${q(a.id)}, ${q(a.created_at)}, 'crm_client', ${q(a.entity_id)}, ${q(a.activity_type)}, ${q(a.subject)}, ${q(a.description)}, ${q(a.duration ?? null)}, ${a.followUp ? 1 : 0}, ${q(a.followUp)}, NULL)`,
   )
+}
+
+// The batching contract: applyFile joins statements with ';', so a semicolon inside
+// a generated value would split one statement in two. Assert it instead of hoping the
+// copy stays clean.
+const withSemicolon = statements.findIndex((s) => s.includes(';'))
+if (withSemicolon !== -1) {
+  console.error(`refusing to run: generated statement ${withSemicolon} contains a semicolon`)
+  console.error(`  ${statements[withSemicolon].slice(0, 160)}`)
+  process.exit(1)
 }
 
 // ---- execute ----
@@ -333,7 +573,7 @@ const writes = statements.slice(splitAt === -1 ? statements.length : splitAt)
 const PURGE_ONLY = !!process.env.PURGE_ONLY
 
 console.log(`==> ${DRY_RUN ? 'dry-run: ' : PURGE_ONLY ? 'purge only: ' : 'seeding '}${DATABASE}`)
-console.log(`  ${clients.length} clients, ${AGENTS.length} agents, ${statements.length} SQL statements`)
+console.log(`  ${clients.length} clients, ${AGENTS.length} agents, ${PHOTOGRAPHERS.length} photographers, ${activities.length} activities`)
 console.log(`  ${purge.length} purge statement(s), ${writes.length} write statement(s)`)
 
 if (DRY_RUN) {
@@ -344,11 +584,16 @@ if (DRY_RUN) {
 
 function reportCounts() {
   console.log('==> read back from the database')
-  for (const table of ['crm_agents', 'crm_agent_cities', 'crm_clients']) {
-    console.log(`  ${table.padEnd(26)} ${selectScalar(`SELECT count(*) AS n FROM ${table}`)} row(s)`)
+  for (const table of ['crm_agents', 'crm_agent_cities', 'crm_clients', 'crm_photographers']) {
+    console.log(`  ${table.padEnd(24)} ${selectScalar(`SELECT count(*) AS n FROM ${table}`)} row(s)`)
   }
-  console.log(`  activities (seed)${' '.repeat(13)} ${selectScalar("SELECT count(*) AS n FROM activities WHERE entity_type='crm_client' AND entity_id LIKE 'seed-client-%'")} row(s)`)
-  console.log(`  credentials (seed)${' '.repeat(12)} ${selectScalar("SELECT count(*) AS n FROM user_credentials WHERE user_id LIKE 'seed-user-%'")} row(s)`)
+  console.log(`  activities (seed)        ${selectScalar("SELECT count(*) AS n FROM activities WHERE id LIKE 'seed-act-%'")} row(s)`)
+  console.log(`  credentials (seed)       ${selectScalar("SELECT count(*) AS n FROM user_credentials WHERE user_id LIKE 'seed-user-%'")} row(s)`)
+  // The numbers the screens claim to show, straight from SQL — compare them with the
+  // Today chips and the Sales overview tiles after a deploy.
+  console.log(`  stage spread             ${selectScalar("SELECT group_concat(stage || '=' || n, ' ') FROM (SELECT stage, count(*) AS n FROM crm_clients WHERE id LIKE 'seed-client-%' GROUP BY stage ORDER BY stage)")}`)
+  console.log(`  due today or overdue     ${selectScalar("SELECT count(*) AS n FROM crm_clients WHERE status='active' AND next_action_due IS NOT NULL AND next_action_due <= date('now')")}`)
+  console.log(`  in the routing queue     ${selectScalar("SELECT count(*) AS n FROM crm_clients WHERE routing_status='needs_assignment'")}`)
 }
 
 function fail(error) {
@@ -382,5 +627,6 @@ try {
 
 reportCounts()
 console.log('done')
-console.log(`  agents: ${AGENTS.map((a) => a.email).join(', ')}`)
+console.log(`  agents: ${AGENTS.map((a) => `${a.name} <${a.email}>`).join(', ')}`)
+console.log(`  agents without a city (Other) stay in the routing queue on purpose`)
 console.log('  undo: PURGE_ONLY=1 node worker/scripts/seed-crm-staging.mjs')

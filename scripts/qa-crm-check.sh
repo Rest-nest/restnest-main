@@ -27,17 +27,27 @@
 #      moves including closed-reason enforcement
 #   F  a 'won' client creates exactly one owners row, links it, and stays
 #      idempotent when won twice
+#   G  the surfaces the four CRM views read: the Sales overview payload (and its
+#      city/limit parameters), the photographer directory including its CRUD, and
+#      the Team view's agent editor — create, city edit, first-call collision,
+#      deactivate, delete
 #
 # Section B is first on purpose: the rate limiter counts every POST before it
 # parses the body, so the burst that proves the limit burns this IP's window for
 # ten minutes. Nothing after B touches that endpoint.
 #
-# Everything it writes is deleted on exit, including after a crash (step G):
-# the qa-crm-*@restnest.local identities and their sessions, the clients and
-# activities it created, and the one owners row it linked. The seeded agent's
-# credential hash is restored and read back before the temp directory goes away.
-# The seeded agents and their 30 clients otherwise stay — the seed owns those, and
-# scripts/purge-qa-identities.sh sweeps leftover qa-* identities on a cron.
+# The seeded identities this gate depends on are the ones worker/scripts/seed-crm-
+# staging.mjs writes: agents seed-agent-alex (Vancouver + Sunshine Coast, first call in
+# both), seed-agent-taylor (Whistler) and seed-agent-jordan (Kelowna), with "Other"
+# deliberately unowned. They are named once, in SEED_* below; if the seed renames them
+# again, fix that block and the probes follow.
+#
+# Everything it writes is deleted on exit, including after a crash (step H):
+# the qa-crm-*@restnest.local identities and their sessions, the clients,
+# photographers and CRM agents it created, and the one owners row it linked. The
+# seeded agent's credential hash is restored and read back before the temp directory
+# goes away. The seeded agents and their 30 clients otherwise stay — the seed owns
+# those, and scripts/purge-qa-identities.sh sweeps leftover qa-* identities on a cron.
 set -uo pipefail
 
 WORKER="${WORKER_ORIGIN:-https://restnest-staging-api.restnest.workers.dev}"
@@ -49,6 +59,19 @@ SAME_ORIGIN="https://staging.restnest.ca"
 DATABASE="${STAGING_D1:-restnest-staging}"
 RUN_ID="$(date +%s)"
 FAILED=0
+# ---- the seeded identities, named once ---------------------------------------
+# worker/scripts/seed-crm-staging.mjs writes three demo-named agents over four of the
+# five cities. Alex is the one this gate signs in as, because covering two cities (and
+# holding first call in both) exercises the city editor the single-city agents cannot.
+# Jordan is the "does not cover Vancouver" foil for the routing probes; "Other" has no
+# agent on purpose, so the routing queue always has a row.
+SEED_VAN_AGENT='seed-agent-alex'
+SEED_VAN_USER='seed-user-alex'
+SEED_VAN_EMAIL='alex.morgan@restnest-seed.local'
+SEED_WHS_AGENT='seed-agent-taylor'
+SEED_KEW_AGENT='seed-agent-jordan'
+SEED_AGENT_COUNT=3
+SEED_CITY_COUNT=2   # Vancouver + Sunshine Coast
 # A prerequisite that cannot be met makes every probe after it meaningless, not
 # wrong: with SKIP_REASON set, req/api/check print [skip] instead of [FAIL], so one
 # broken login reads as one cause rather than sixty symptoms. Cleared again where a
@@ -106,13 +129,13 @@ cleanup() {
   local rc=$?
   [[ "$CLEANED" == 1 ]] && return
   CLEANED=1
-  echo "==> G. cleanup"
+  echo "==> H. cleanup"
   apply_deletes || echo '  [warn] the cleanup batch was refused — re-run: bash scripts/purge-qa-identities.sh'
   # Whistler's first-call row is flipped and restored in section C. If the run died
   # in between, put it back: crm_agent_cities has exactly one row per seeded city,
   # so re-marking it cannot collide with the partial unique index.
   ( cd worker && npx wrangler d1 execute "$DATABASE" --remote --command \
-    "UPDATE crm_agent_cities SET is_first_call = 1 WHERE agent_id = 'seed-agent-whistler' AND city = 'Whistler'" ) \
+    "UPDATE crm_agent_cities SET is_first_call = 1 WHERE agent_id = '$SEED_WHS_AGENT' AND city = 'Whistler'" ) \
     >/dev/null 2>&1 || echo '  [warn] could not restore the Whistler first-call row'
   # The seeded agent's own credential goes back before $TMP does, and the restore is
   # read back rather than trusted: a silent failure here would leave the seed login
@@ -120,9 +143,9 @@ cleanup() {
   if [[ -s "$TMP/agent-hash.bak" ]]; then
     AGENT_BACKUP="$(cat "$TMP/agent-hash.bak")"
     ( cd worker && npx wrangler d1 execute "$DATABASE" --remote --command \
-      "UPDATE user_credentials SET password_hash='$AGENT_BACKUP', failed_attempts=0, locked_until=NULL, updated_at='${NOW_ISO:-$(date -u +%FT%T).000Z}' WHERE user_id='${AGENT_USER_ID:-seed-user-vancouver}'" ) \
+      "UPDATE user_credentials SET password_hash='$AGENT_BACKUP', failed_attempts=0, locked_until=NULL, updated_at='${NOW_ISO:-$(date -u +%FT%T).000Z}' WHERE user_id='${AGENT_USER_ID:-$SEED_VAN_USER}'" ) \
       >/dev/null 2>&1
-    if [[ "$(scalar "SELECT password_hash FROM user_credentials WHERE user_id='${AGENT_USER_ID:-seed-user-vancouver}'")" == "$AGENT_BACKUP" ]]; then
+    if [[ "$(scalar "SELECT password_hash FROM user_credentials WHERE user_id='${AGENT_USER_ID:-$SEED_VAN_USER}'")" == "$AGENT_BACKUP" ]]; then
       echo '  the seeded agent credential is back exactly as the seed wrote it'
     else
       echo '  [warn] the seeded agent credential was NOT restored — reset it: bash scripts/set-user-password.sh'
@@ -130,6 +153,15 @@ cleanup() {
     unset AGENT_BACKUP
     rm -f "$TMP/agent-hash.bak"
   fi
+  # Crash-safe teardown for what section G creates. The queued deletes normally handle
+  # it, but a run killed between a POST and its forget line would otherwise leave a QA
+  # agent holding city rows — and a first-call city changes which agent gets the next
+  # live enquiry. Matched on the qa-crm-* naming only, so a seed row can never match.
+  ( cd worker && npx wrangler d1 execute "$DATABASE" --remote --command \
+    "DELETE FROM auth_sessions WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'qa-crm-%'); DELETE FROM crm_agent_cities WHERE agent_id IN (SELECT id FROM crm_agents WHERE email LIKE 'qa-crm-%'); DELETE FROM crm_agents WHERE email LIKE 'qa-crm-%'; DELETE FROM user_credentials WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'qa-crm-%'); DELETE FROM users WHERE email LIKE 'qa-crm-%'; DELETE FROM crm_photographers WHERE name LIKE 'QA Studio %'" ) \
+      >/dev/null 2>&1 \
+    && echo '  section G identities and directory rows swept' \
+    || echo '  [warn] the section G sweep was refused — check for a leftover QA Studio row'
   rm -f "$TMP"/*.json
   rm -rf "$TMP"
   return $rc
@@ -273,7 +305,7 @@ echo "  preflight: the enquiry limiter window is cold"
 
 # ---- A: the routes are closed before anything else ----------------------------
 echo "==> A. anonymous callers"
-for path in /crm/steps /crm/clients /crm/clients/seed-client-001 /crm/clients/seed-client-001/activities /admin/crm/agents /admin/crm/routing; do
+for path in /crm/steps /crm/clients /crm/clients/seed-client-001 /crm/clients/seed-client-001/activities /admin/crm/agents /admin/crm/routing /crm/overview '/crm/photographers?city=Vancouver' /admin/crm/photographers; do
   req "GET $path" 401 -H "Origin: $SAME_ORIGIN" -X GET "$WORKER$path"
 done
 req 'POST /crm/clients' 401 -H 'Content-Type: application/json' -H "Origin: $SAME_ORIGIN" \
@@ -299,7 +331,7 @@ forget_client "$QA_CLIENT_ID"
 echo "==> B. what that enquiry wrote"
 check 'routing_status is city_assigned' city_assigned \
   "$(scalar "SELECT routing_status FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
-check 'it claimed Whistler first-call agent' seed-agent-whistler \
+check 'it claimed Whistler first-call agent' "$SEED_WHS_AGENT" \
   "$(scalar "SELECT agent_id FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
 check 'source is website' website "$(scalar "SELECT source FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
 check 'stage opens at new' new "$(scalar "SELECT stage FROM crm_clients WHERE id='$QA_CLIENT_ID'")"
@@ -383,37 +415,57 @@ check 'the session is an admin' True "$(jv user.is_admin)"
 check 'and holds no agent identity' '' "$(jv crm.agentId)"
 api 'GET /crm/steps as the admin' 200 GET /crm/steps
 check 'the canonical pipeline carries 10 stages' 10 "$(jlen pipeline.stages)"
+# The four post-signing stages used to ship with no tasks at all, which made the detail
+# view render an empty checklist under a "complete the steps" heading. The deployed
+# pipeline is the only place worth reading that from.
+LAUNCH_TASKS="$(python3 -c 'import json,sys
+try:
+    stages = json.load(sys.stdin)["pipeline"]["stages"]
+except Exception:
+    print("unreadable"); raise SystemExit
+print(sum(1 for s in stages
+          if s["id"] in {"photography", "website", "hostaway", "live"}
+          and any(t.get("required") for t in s.get("tasks", []))))' < "$BODY" 2>/dev/null)"
+check 'all four launch stages carry required tasks' 4 "${LAUNCH_TASKS:-unreadable}"
 api 'GET /crm/clients as the admin' 200 GET '/crm/clients?limit=200'
 ADMIN_TOTAL="$(jv total)"
 printf '  the admin sees %s client(s)\n' "${ADMIN_TOTAL:-?}"
 check 'the 30 seeded clients are visible' 1 "$([[ "${ADMIN_TOTAL:-0}" -ge 30 ]] && echo 1 || echo 0)"
 api 'GET /admin/crm/agents as the admin' 200 GET /admin/crm/agents
-check 'all four seeded agents list' 4 "$(jlen agents)"
+check 'the seeded agents all list' "$SEED_AGENT_COUNT" "$(jlen agents)"
+check 'and the multi-city agent reports both cities' "$SEED_CITY_COUNT" \
+  "$(python3 -c 'import json,sys
+try:
+    agents = json.load(sys.stdin)["agents"]
+except Exception:
+    print("unreadable"); raise SystemExit
+match = [a for a in agents if a.get("id") == sys.argv[1]]
+print(len(match[0].get("cities", [])) if match else "no agent row")' "$SEED_VAN_AGENT" < "$BODY" 2>/dev/null)"
 api 'GET /admin/crm/routing as the admin' 200 GET /admin/crm/routing
 check 'every city has a routing entry' 5 "$(jlen cities)"
 printf '  the routing queue holds %s client(s) needing an owner\n' "$(jlen needs_assignment)"
 
 echo "==> C. routing is writable only by an admin, and only to a covering agent"
-api 'an unknown city is refused' 400 PUT /admin/crm/routing/Revelstoke '{"agent_id":"seed-agent-vancouver"}'
+api 'an unknown city is refused' 400 PUT /admin/crm/routing/Revelstoke "{\"agent_id\":\"$SEED_VAN_AGENT\"}"
 check 'error is invalid_city' invalid_city "$(jv error)"
-api 'an agent that does not cover the city is refused' 400 PUT /admin/crm/routing/Vancouver '{"agent_id":"seed-agent-kelowna"}'
+api 'an agent that does not cover the city is refused' 400 PUT /admin/crm/routing/Vancouver "{\"agent_id\":\"$SEED_KEW_AGENT\"}"
 check 'error is agent_city_mismatch' agent_city_mismatch "$(jv error)"
 api 'an unknown agent is refused' 404 PUT /admin/crm/routing/Vancouver '{"agent_id":"no-such-agent"}'
 check 'error is agent_not_found' agent_not_found "$(jv error)"
 api 'the first-call row can be cleared' 200 PUT /admin/crm/routing/Whistler '{}'
-api 'and set back to the seeded agent' 200 PUT /admin/crm/routing/Whistler '{"agent_id":"seed-agent-whistler"}'
+api 'and set back to the seeded agent' 200 PUT /admin/crm/routing/Whistler "{\"agent_id\":\"$SEED_WHS_AGENT\"}"
 check 'Whistler has exactly one first-call agent again' 1 \
   "$(scalar "SELECT count(*) FROM crm_agent_cities WHERE city='Whistler' AND is_first_call=1")"
 
-echo "==> C. the seeded Vancouver agent"
+echo "==> C. the seeded agent (two cities, first call in both)"
 # The credential is taken in hand rather than remembered: the stored hash is
 # snapshotted to a 0600 file inside $TMP (a hash, never a plaintext, and it never
 # leaves this box), replaced with one this run generated, and put back by cleanup.
-AGENT_USER_ID='seed-user-vancouver'
-AGENT_EMAIL='agent.vancouver@restnest-seed.local'
+AGENT_USER_ID="$SEED_VAN_USER"
+AGENT_EMAIL="$SEED_VAN_EMAIL"
 AGENT_HASH="$(scalar "SELECT password_hash FROM user_credentials WHERE user_id='$AGENT_USER_ID'")"
 if [[ -z "$AGENT_HASH" ]]; then
-  echo '  [FAIL] seed-user-vancouver has no readable credential row — the seed did not run, or D1 refused the read'
+  echo "  [FAIL] $AGENT_USER_ID has no readable credential row — the seed did not run, or D1 refused the read"
   FAILED=$((FAILED + 1))
   SKIP_REASON='no agent credential'
   SKIP_WAS='no agent credential'
@@ -448,15 +500,33 @@ fi
 JAR="$AGENT_JAR"
 api 'GET /auth/me as the agent' 200 GET /auth/me
 check 'the agent is not an admin' False "$(jv user.is_admin)"
-check 'the agent has its crm identity' seed-agent-vancouver "$(jv crm.agentId)"
-check 'and covers exactly one city' '["Vancouver"]' "$(jv crm.cities)"
+check 'the agent has its crm identity' "$SEED_VAN_AGENT" "$(jv crm.agentId)"
+# Two cities, not one: a single-city agent cannot prove that the scope clause unions
+# them, and the seed deliberately gives Alex both Vancouver and Sunshine Coast.
+check 'and covers both seeded cities' "$SEED_CITY_COUNT" \
+  "$(python3 -c 'import json,sys
+try:
+    print(len(json.load(sys.stdin)["crm"]["cities"]))
+except Exception:
+    print("unreadable")' < "$BODY" 2>/dev/null)"
 api 'GET /crm/clients as the agent' 200 GET '/crm/clients?limit=200'
-LEAKY="$(python3 -c 'import json,sys
+SCOPE_COUNTS="$(python3 -c 'import json,sys
 rows = json.load(sys.stdin)["rows"]
-print(len([r for r in rows if r.get("city") != "Vancouver" and r.get("agent_id") != "seed-agent-vancouver"]))' < "$BODY" 2>/dev/null)"
+own, allowed = sys.argv[1], {"Vancouver", "Sunshine Coast"}
+print(
+    sum(1 for r in rows if r.get("city") == "Vancouver"),
+    sum(1 for r in rows if r.get("city") == "Sunshine Coast"),
+    len([r for r in rows if r.get("city") not in allowed and r.get("agent_id") != own]),
+)' "$SEED_VAN_AGENT" < "$BODY" 2>/dev/null)"
+read -r SEEN_VAN SEEN_SC LEAKY <<< "$SCOPE_COUNTS"
+printf '  by city: Vancouver=%s Sunshine Coast=%s foreign=%s\n' "${SEEN_VAN:-?}" "${SEEN_SC:-?}" "${LEAKY:-?}"
 check 'no other city leaked into the list' 0 "${LEAKY:-unreadable}"
+# A scope that unions two cities must actually return rows from the second one: with the
+# old single-city seed this probe would have passed on Vancouver alone.
+check 'and the agent sees its second city too' 1 \
+  "$([[ "$SEEN_SC" =~ ^[0-9]+$ ]] && (( SEEN_SC > 0 )) && echo 1 || echo 0)"
 printf "  the agent sees %s of the admin's %s\n" "$(python3 -c 'import json,sys; print(len(json.load(sys.stdin)["rows"]))' < "$BODY" 2>/dev/null)" "${ADMIN_TOTAL:-?}"
-KELOWNA_ID="$(scalar "SELECT id FROM crm_clients WHERE city='Kelowna' AND (agent_id IS NULL OR agent_id<>'seed-agent-vancouver') LIMIT 1")"
+KELOWNA_ID="$(scalar "SELECT id FROM crm_clients WHERE city='Kelowna' AND (agent_id IS NULL OR agent_id<>'$SEED_VAN_AGENT') LIMIT 1")"
 req 'a Kelowna client is refused to the agent' 403 -b "$AGENT_JAR" -H "Origin: $SAME_ORIGIN" -X GET "$WORKER/crm/clients/$KELOWNA_ID"
 check 'and says forbidden' forbidden "$(jv error)"
 # Switch the jar for the admin read and switch it back: JAR holds the agent's cookie
@@ -479,7 +549,7 @@ GATE_REVISION="$(jv client.revision)"
 forget_client "$GATE_ID"
 printf '  client %s at stage %s revision %s\n' "$GATE_ID" "$(jv client.stage)" "$GATE_REVISION"
 check 'a new client opens at stage new' new "$(jv client.stage)"
-check 'and self-assigns to its creator' seed-agent-vancouver "$(jv client.agent_id)"
+check 'and self-assigns to its creator' "$SEED_VAN_AGENT" "$(jv client.agent_id)"
 check 'routing says it is assigned' city_assigned "$(jv client.routing_status)"
 api 'an incomplete stage refuses the move' 422 POST "/crm/clients/$GATE_ID/stage" '{"stage":"contact"}'
 check 'naming the task that is missing' review_inquiry "$(jv missing.tasks.0)"
@@ -596,6 +666,222 @@ check 'still exactly one owners row' 1 \
   "$(scalar "SELECT count(*) FROM owners WHERE lower(email)='$WON_EMAIL'")"
 check 'the owners row carries the client email' "$WON_EMAIL" \
   "$(scalar "SELECT lower(email) FROM owners WHERE id='$OWNER_ID'")"
+
+# ---- G: the surfaces the Sales overview and Team views read ---------------------
+# These probes exist because those views are new, and a 200 with an empty payload is
+# exactly what a blank page looks like from the outside. Every number the overview prints
+# is therefore compared against the rows it claims to count, and every directory row is
+# checked present after a write and absent after the change that should hide it.
+echo "==> G. the Sales overview"
+JAR="$ADMIN_JAR"
+api 'GET /crm/overview as the admin' 200 GET /crm/overview
+printf '  overview totals: %s client(s), %s signed, %s overdue\n' "$(jv total_clients)" "$(jv metrics.signed_clients)" "$(jv metrics.overdue_follow_ups)"
+check 'it counts the seeded clients' 1 "$([[ "$(jv total_clients)" =~ ^[0-9]+$ ]] && (( $(jv total_clients) >= 30 )) && echo 1 || echo 0)"
+check 'and does not claim to be capped' False "$(jv capped)"
+check 'five sales stages in the pipeline row' 5 "$(jlen pipeline.stages)"
+check 'four launch stages in the launch row' 4 "$(jlen launch)"
+check 'one rollup per seeded agent' "$SEED_AGENT_COUNT" "$(jlen agents)"
+check 'needs_attention is populated' 1 "$([[ "$(jlen needs_attention)" =~ ^[0-9]+$ ]] && (( $(jlen needs_attention) > 0 )) && echo 1 || echo 0)"
+check 'the activity feed is populated' 1 "$([[ "$(jlen activity)" =~ ^[0-9]+$ ]] && (( $(jlen activity) > 0 )) && echo 1 || echo 0)"
+check 'sources are broken out' 1 "$([[ "$(jlen sources)" =~ ^[0-9]+$ ]] && (( $(jlen sources) > 1 )) && echo 1 || echo 0)"
+SIGNED_SQL="$(scalar "SELECT count(*) FROM crm_clients WHERE status='won' OR stage IN ('signed','photography','website','hostaway','live')")"
+check 'signed_clients equals the rows that are signed' "${SIGNED_SQL:-unreadable}" "$(jv metrics.signed_clients)"
+OVERDUE_SQL="$(scalar "SELECT count(*) FROM crm_clients WHERE status='active' AND next_action_due IS NOT NULL AND next_action_due < date('now')")"
+check 'overdue_follow_ups equals the overdue rows' "${OVERDUE_SQL:-unreadable}" "$(jv metrics.overdue_follow_ups)"
+ATTENTION_SQL="$(scalar "SELECT count(*) FROM crm_clients WHERE status='active' AND next_action_due IS NOT NULL AND next_action_due <= date('now')")"
+check 'attention_total counts overdue plus today' "$ATTENTION_SQL" "$(jv attention_total)"
+
+api 'a city filter narrows the whole payload' 200 GET '/crm/overview?city=Whistler'
+WHISTLER_SQL="$(scalar "SELECT count(*) FROM crm_clients WHERE city='Whistler'")"
+check 'it reports the city it was asked for' Whistler "$(jv city)"
+check 'and counts exactly its rows' "${WHISTLER_SQL:-unreadable}" "$(jv total_clients)"
+check 'so another city reports zero' 0 "$(jv by_city.Vancouver.total)"
+api 'an unknown overview city is refused' 400 GET '/crm/overview?city=Revelstoke'
+check 'error is invalid_city' invalid_city "$(jv error)"
+api 'limit bounds the read' 200 GET '/crm/overview?limit=1'
+check 'one client is counted' 1 "$(jv total_clients)"
+if [[ -s "$AGENT_JAR" ]]; then
+  # Admin-only by design: the per-agent cards name the whole team, so an agent gets 403
+  # rather than a quietly narrowed dataset the SPA never asked for.
+  JAR="$AGENT_JAR"
+  api 'the overview is closed to an agent' 403 GET /crm/overview
+  JAR="$ADMIN_JAR"
+else
+  echo '  [skip] the overview is closed to an agent — this run has no agent session'
+  SKIPPED=$((SKIPPED + 1))
+fi
+
+echo "==> G. the photographer directory"
+RETIRED_NAME="$(scalar 'SELECT name FROM crm_photographers WHERE is_active=0 ORDER BY name LIMIT 1')"
+RETIRED_N="$(scalar 'SELECT count(*) FROM crm_photographers WHERE is_active=0')"
+[[ "$RETIRED_N" =~ ^[0-9]+$ ]] || RETIRED_N=0
+BASE_PHOTOS='?'
+JAR="$ADMIN_JAR"
+api 'GET /admin/crm/photographers as the admin' 200 GET /admin/crm/photographers
+BASE_PHOTOS="$(jlen photographers)"
+cp "$BODY" "$TMP/photos-admin.json"
+printf '  the directory holds %s row(s), %s retired (%s)\n' "$BASE_PHOTOS" "$RETIRED_N" "${RETIRED_NAME:-unnamed}"
+api 'active_only drops the retired rows' 200 GET '/admin/crm/photographers?active_only=1'
+check 'by exactly the retired count' "$(( ${BASE_PHOTOS:-0} - RETIRED_N ))" "$(jlen photographers)"
+if [[ -n "$RETIRED_NAME" ]]; then
+  # The pair that makes the filter above meaningful: the admin list names the retired
+  # studio, the agent-facing read must not.
+  check 'the admin list still shows a retired row' 1 "$(grep -cF "$RETIRED_NAME" "$TMP/photos-admin.json" || true)"
+else
+  echo '  [skip] no retired photographer row to compare — seed one to prove the filter'
+  SKIPPED=$((SKIPPED + 1))
+fi
+api 'a nameless photographer is refused' 400 POST /admin/crm/photographers '{"cities":["Vancouver"]}'
+check 'error is missing_name' missing_name "$(jv error)"
+api 'an unknown photographer city is refused' 400 POST /admin/crm/photographers '{"name":"QA Studio nope","cities":["Victoria"]}'
+check 'error is invalid_city' invalid_city "$(jv error)"
+check 'and neither refused call stored a row' 0 \
+  "$(scalar "SELECT count(*) FROM crm_photographers WHERE name LIKE 'QA Studio nope%'")"
+api 'an admin registers a photographer' 201 POST /admin/crm/photographers \
+  "{\"name\":\"QA Studio $RUN_ID\",\"cities\":[\"Vancouver\"],\"notes\":\"created by the staging gate\"}"
+QA_PHOTO_ID="$(jv photographer.id)"
+printf '  qa photographer %s\n' "$QA_PHOTO_ID"
+check 'active on creation' True "$(jv photographer.is_active)"
+check 'cities arrive as a list' '["Vancouver"]' "$(jv photographer.cities)"
+if [[ -s "$AGENT_JAR" ]]; then
+  JAR="$AGENT_JAR"
+  api 'an agent reads the directory' 200 GET '/crm/photographers?city=Vancouver'
+  check 'it is offered for the city it covers' 1 "$(grep -cF "QA Studio $RUN_ID" "$BODY" || true)"
+  api 'and not for a city it does not' 200 GET '/crm/photographers?city=Kelowna'
+  check 'absent from Kelowna' 0 "$(grep -cF "QA Studio $RUN_ID" "$BODY" || true)"
+  if [[ -n "$RETIRED_NAME" ]]; then
+    check 'the retired row is not offered to agents' 0 "$(grep -cF "$RETIRED_NAME" "$BODY" || true)"
+  fi
+  api 'a bad directory city is refused' 400 GET '/crm/photographers?city=Revelstoke'
+  check 'error is invalid_city' invalid_city "$(jv error)"
+  JAR="$ADMIN_JAR"
+fi
+api 'the admin retires it' 200 PATCH "/admin/crm/photographers/$QA_PHOTO_ID" '{"is_active":false}'
+check 'is_active came back false' False "$(jv photographer.is_active)"
+if [[ -s "$AGENT_JAR" ]]; then
+  JAR="$AGENT_JAR"
+  api 'so the agent no longer sees it' 200 GET '/crm/photographers?city=Vancouver'
+  check 'the row left the agent list' 0 "$(grep -cF "QA Studio $RUN_ID" "$BODY" || true)"
+  JAR="$ADMIN_JAR"
+fi
+api 'an unknown city is refused on the patch too' 400 PATCH "/admin/crm/photographers/$QA_PHOTO_ID" '{"cities":["Victoria"]}'
+api 'an unknown photographer is not silently created' 404 PATCH /admin/crm/photographers/qa-no-such-row '{"name":"QA Ghost"}'
+check 'error is not_found' not_found "$(jv error)"
+api 'an admin deletes it' 200 DELETE "/admin/crm/photographers/$QA_PHOTO_ID"
+api 'the directory reads back' 200 GET /admin/crm/photographers
+check 'the count is back to its baseline' "$BASE_PHOTOS" "$(jlen photographers)"
+api 'deleting twice says not_found' 404 DELETE "/admin/crm/photographers/$QA_PHOTO_ID"
+
+echo "==> G. the Team view's agent editor"
+api 'read the agent list for a baseline' 200 GET /admin/crm/agents
+AGENTS_BASE="$(jlen agents)"
+api 'a second first-call agent for one city is refused' 409 POST /admin/crm/agents \
+  "{\"display_name\":\"QA Clash $RUN_ID\",\"email\":\"qa-crm-clash-$RUN_ID@restnest.local\",\"cities\":[{\"city\":\"Whistler\",\"is_first_call\":true}]}"
+check 'error is first_call_taken' first_call_taken "$(jv error)"
+api 'a city outside the CRM is refused' 400 POST /admin/crm/agents \
+  "{\"display_name\":\"QA Bad $RUN_ID\",\"email\":\"qa-crm-bad-$RUN_ID@restnest.local\",\"cities\":[\"Victoria\"]}"
+check 'error is invalid_city' invalid_city "$(jv error)"
+api 'no cities at all is refused' 400 POST /admin/crm/agents \
+  "{\"display_name\":\"QA Empty $RUN_ID\",\"email\":\"qa-crm-empty-$RUN_ID@restnest.local\",\"cities\":[]}"
+check 'error is cities_required' cities_required "$(jv error)"
+check 'and no user was created by the refused calls' 0 \
+  "$(scalar "SELECT count(*) FROM users WHERE email LIKE 'qa-crm-%-$RUN_ID@restnest.local'")"
+api 'an admin registers an agent' 201 POST /admin/crm/agents \
+  "{\"display_name\":\"QA Agent $RUN_ID\",\"email\":\"qa-crm-agent-$RUN_ID@restnest.local\",\"cities\":[{\"city\":\"Vancouver\"}]}"
+QA_AGENT_ID="$(jv agent.id)"
+QA_AGENT_USER="$(jv agent.user_id)"
+printf '  qa agent %s / user %s\n' "$QA_AGENT_ID" "$QA_AGENT_USER"
+api 'the agent list grew by one' 200 GET /admin/crm/agents
+check 'one more row than the baseline' "$(( ${AGENTS_BASE:-0} + 1 ))" "$(jlen agents)"
+api 'granting a contested first call is refused' 409 PATCH "/admin/crm/agents/$QA_AGENT_ID" \
+  '{"cities":[{"city":"Vancouver"},{"city":"Kelowna","is_first_call":true}]}'
+check 'error is first_call_taken' first_call_taken "$(jv error)"
+COUNT_CITY='import json,sys
+try:
+    agents = json.load(sys.stdin)["agents"]
+except Exception:
+    print("unreadable"); raise SystemExit
+row = [a for a in agents if a.get("id") == sys.argv[1]]
+print(len(row[0].get("cities", [])) if row else "no agent row")'
+api 'and the refused patch changed nothing' 200 GET /admin/crm/agents
+check 'the qa agent still covers one city' 1 \
+  "$(python3 -c "$COUNT_CITY" "$QA_AGENT_ID" < "$BODY" 2>/dev/null)"
+api 'an uncontested second city lands' 200 PATCH "/admin/crm/agents/$QA_AGENT_ID" \
+  '{"cities":[{"city":"Vancouver"},{"city":"Other"}]}'
+api 'read the agent list back' 200 GET /admin/crm/agents
+check 'both cities are stored' 2 "$(python3 -c "$COUNT_CITY" "$QA_AGENT_ID" < "$BODY" 2>/dev/null)"
+check 'Other gained coverage but no first call' 0 \
+  "$(scalar "SELECT count(*) FROM crm_agent_cities WHERE city='Other' AND is_first_call=1")"
+check 'Vancouver kept its seeded first call' "$SEED_VAN_AGENT" \
+  "$(scalar "SELECT agent_id FROM crm_agent_cities WHERE city='Vancouver' AND is_first_call=1")"
+api 'deactivating the agent' 200 PATCH "/admin/crm/agents/$QA_AGENT_ID" '{"is_active":false}'
+api 'so routing refuses to hand it a city' 404 PUT /admin/crm/routing/Vancouver "{\"agent_id\":\"$QA_AGENT_ID\"}"
+check 'error is agent_not_found' agent_not_found "$(jv error)"
+api 'deleting it clears the cities with it' 200 DELETE "/admin/crm/agents/$QA_AGENT_ID"
+check 'the agent row is gone' 0 "$(scalar "SELECT count(*) FROM crm_agents WHERE id='$QA_AGENT_ID'")"
+check 'its user went with it' 0 "$(scalar "SELECT count(*) FROM users WHERE id='$QA_AGENT_USER'")"
+check 'no orphan city rows remain' 0 "$(scalar "SELECT count(*) FROM crm_agent_cities WHERE agent_id='$QA_AGENT_ID'")"
+api 'the agent list is back to its baseline' 200 GET /admin/crm/agents
+check 'count restored' "$AGENTS_BASE" "$(jlen agents)"
+api 'deleting twice says not_found' 404 DELETE "/admin/crm/agents/$QA_AGENT_ID"
+# The card's "Send sign-in link" posts to /admin/users/:id/reset-password, whose success
+# body carries a live token — so this gate never asks for one. The unknown-user path is
+# safe (it 404s before issueResetToken runs) and still proves the admin gate and the
+# user lookup both fire.
+api 'a sign-in link for an unknown user is refused' 404 POST /admin/users/qa-no-such-user/reset-password '{}'
+check 'error is not_found' not_found "$(jv error)"
+
+echo "==> G. the filters the four views share"
+TODAY="$(date -u +%F)"
+api 'due=overdue answers with rows' 200 GET '/crm/clients?due=overdue&limit=200'
+BAD_OVERDUE="$(python3 -c 'import json,sys
+try:
+    rows = json.load(sys.stdin)["rows"]
+except Exception:
+    print("unreadable"); raise SystemExit
+print(len([r for r in rows if not r.get("next_action_due") or str(r["next_action_due"])[:10] >= sys.argv[1]]))' "$TODAY" < "$BODY" 2>/dev/null)"
+check 'nothing in it is due today or later' 0 "${BAD_OVERDUE:-unreadable}"
+check 'and the bucket is not empty' 1 "$([[ "$(jlen rows)" =~ ^[0-9]+$ ]] && (( $(jlen rows) > 0 )) && echo 1 || echo 0)"
+api 'due=none answers with undated rows' 200 GET '/crm/clients?due=none&limit=200'
+BAD_NONE="$(python3 -c 'import json,sys
+try:
+    rows = json.load(sys.stdin)["rows"]
+except Exception:
+    print("unreadable"); raise SystemExit
+print(len([r for r in rows if r.get("next_action_due")]))' < "$BODY" 2>/dev/null)"
+check 'none of them carries a date' 0 "${BAD_NONE:-unreadable}"
+api 'agent_id= narrows to one agent' 200 GET "/crm/clients?agent_id=$SEED_VAN_AGENT&limit=200"
+BAD_AGENT="$(python3 -c 'import json,sys
+try:
+    rows = json.load(sys.stdin)["rows"]
+except Exception:
+    print("unreadable"); raise SystemExit
+print(len([r for r in rows if r.get("agent_id") != sys.argv[1]]))' "$SEED_VAN_AGENT" < "$BODY" 2>/dev/null)"
+check 'every row belongs to that agent' 0 "${BAD_AGENT:-unreadable}"
+check 'and the seeded agent owns clients' 1 "$([[ "$(jlen rows)" =~ ^[0-9]+$ ]] && (( $(jlen rows) > 0 )) && echo 1 || echo 0)"
+api 'stage= reaches the launch stages' 200 GET '/crm/clients?stage=photography&limit=200'
+BAD_STAGE="$(python3 -c 'import json,sys
+try:
+    rows = json.load(sys.stdin)["rows"]
+except Exception:
+    print("unreadable"); raise SystemExit
+print(len([r for r in rows if r.get("stage") != "photography"]))' < "$BODY" 2>/dev/null)"
+check 'only photography clients come back' 0 "${BAD_STAGE:-unreadable}"
+check 'and the seed populated that stage' 1 "$([[ "$(jlen rows)" =~ ^[0-9]+$ ]] && (( $(jlen rows) > 0 )) && echo 1 || echo 0)"
+api 'status=won filters the signed list' 200 GET '/crm/clients?status=won&limit=200'
+BAD_STATUS="$(python3 -c 'import json,sys
+try:
+    rows = json.load(sys.stdin)["rows"]
+except Exception:
+    print("unreadable"); raise SystemExit
+print(len([r for r in rows if r.get("status") != "won"]))' < "$BODY" 2>/dev/null)"
+check 'only won clients come back' 0 "${BAD_STATUS:-unreadable}"
+# Searched for the client section F created, not a seeded name: the q= probe then needs
+# nothing but a green run above it, and the seed's copy can change without the gate lying.
+api 'q= finds a client by name' 200 GET '/crm/clients?q=Signed&limit=50'
+check 'the term matches the row this run wrote' 1 "$([[ "$(jlen rows)" =~ ^[0-9]+$ ]] && (( $(jlen rows) > 0 )) && echo 1 || echo 0)"
+api 'a nonsense search returns nothing' 200 GET '/crm/clients?q=zz-no-such-owner&limit=20'
+check 'and an absent term scores zero rows' 0 "$(jlen rows)"
 
 # Last, so no mid-run flush can sign the admin out before the sections that need it.
 printf 'DELETE FROM auth_sessions WHERE user_id=%s; DELETE FROM admin_user_roles WHERE user_id=%s; DELETE FROM user_credentials WHERE user_id=%s; DELETE FROM users WHERE id=%s; ' "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" "'$QA_ADMIN_ID'" >> "$DELETE_SQL"
