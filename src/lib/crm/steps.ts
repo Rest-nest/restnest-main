@@ -84,8 +84,11 @@ export const PIPELINE = pipelineJson as Pipeline
 /** All stages in journey order, including the Phase 2 launch stages. */
 export const STAGES: PipelineStage[] = PIPELINE.stages
 
-/** Stages the Phase 1 UI exposes (new → contact → review → visit → proposal → signed). */
-export const VISIBLE_STAGES: PipelineStage[] = STAGES.filter((s) => s.phase === 1)
+/** All stages in journey order. `phase` is kept as provenance — it records which
+ *  release authored each stage's copy, not which stages the UI shows. Since the
+ *  2026-12-21 full-journey build the SPA exposes all ten, so VISIBLE_STAGES is
+ *  STAGES; the Worker mirrors this in worker/src/crm-steps.mjs. */
+export const VISIBLE_STAGES: PipelineStage[] = STAGES
 
 export const STAGE_IDS: string[] = STAGES.map((s) => s.id)
 export const VISIBLE_STAGE_IDS: string[] = VISIBLE_STAGES.map((s) => s.id)
@@ -185,17 +188,34 @@ export function completionState(stage: PipelineStage, workflow: Workflow): Compl
   }
 }
 
-/** Which follow-up bucket a due date falls in (Today view filters). */
+/**
+ * Which follow-up bucket a due date falls in (Today view filters).
+ *
+ * 'none' means "not in any of the three near-term buckets" — an empty date and a date a
+ * month out both land here. The list filters (Worker `due=none`, and the Supabase mirror
+ * in api.ts) select an empty column, so a caller rendering a chip for a 'none' bucket must
+ * still show the date when there is one; DueBadge does that.
+ */
 export type DueBucket = 'overdue' | 'today' | 'week' | 'none'
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 
 export function dueBucket(due: string | null | undefined, now: Date = new Date()): DueBucket {
   if (!due) return 'none'
-  // next_action_due is a DATE (YYYY-MM-DD); compare on calendar days, not instants.
+  // next_action_due is a DATE (YYYY-MM-DD), but a row can carry a full ISO timestamp,
+  // and the raw string then sorts *after* today's date: "2026-12-21T05:00:00Z" is not
+  // "2026-12-21", so a client due today would read "This week". Truncating to the
+  // calendar day is what dueBucket() in worker/src/crm.mjs does, and junk that is not
+  // a date reads as no due date there too.
+  const value = String(due).slice(0, 10)
+  if (!DATE_ONLY.test(value)) return 'none'
+  // UTC day, and setUTCDate below: the Worker computes its `today` the same way, so a
+  // client cannot land in one bucket on Today and another on the Sales overview.
   const today = now.toISOString().slice(0, 10)
-  if (due < today) return 'overdue'
-  if (due === today) return 'today'
+  if (value < today) return 'overdue'
+  if (value === today) return 'today'
   const weekEnd = new Date(now)
-  weekEnd.setDate(weekEnd.getDate() + 7)
-  if (due <= weekEnd.toISOString().slice(0, 10)) return 'week'
+  weekEnd.setUTCDate(weekEnd.getUTCDate() + 7)
+  if (value <= weekEnd.toISOString().slice(0, 10)) return 'week'
   return 'none'
 }

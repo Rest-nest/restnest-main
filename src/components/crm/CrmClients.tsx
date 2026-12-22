@@ -22,29 +22,41 @@ import { VISIBLE_STAGES, CITY_OPTIONS } from '@/lib/crm/steps';
 import type { CrmClientFilters } from '@/lib/crm/types';
 import { CrmClientDetail } from './CrmClientDetail';
 import { CrmAddClientDialog } from './CrmAddClientDialog';
-import { ClientCard } from './crm-shared';
+import { ClientCard, statusLabel } from './crm-shared';
 
 interface CrmClientsProps {
   selectedClientId: string | null;
   onSelectClient: (id: string | null) => void;
+  /**
+   * Seeds the agent filter when somebody arrives from the Team view's "View clients".
+   * CrmPanel remounts this component when it changes (it keys the view), which is why
+   * it is an initial value rather than a controlled prop.
+   */
+  initialAgentId?: string | null;
 }
 
-export function CrmClients({ selectedClientId, onSelectClient }: CrmClientsProps) {
+export function CrmClients({ selectedClientId, onSelectClient, initialAgentId }: CrmClientsProps) {
   // Detail view takes over the whole section when a client is selected.
   // No hooks here — the directory is a separate component so its hooks
   // are not called conditionally (rules-of-hooks).
   if (selectedClientId) {
     return <CrmClientDetail id={selectedClientId} onBack={() => onSelectClient(null)} />;
   }
-  return <CrmClientsDirectory onSelectClient={onSelectClient} />;
+  return <CrmClientsDirectory initialAgentId={initialAgentId} onSelectClient={onSelectClient} />;
 }
 
-function CrmClientsDirectory({ onSelectClient }: { onSelectClient: (id: string | null) => void }) {
+function CrmClientsDirectory({
+  initialAgentId,
+  onSelectClient,
+}: {
+  initialAgentId?: string | null;
+  onSelectClient: (id: string | null) => void;
+}) {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [stageFilter, setStageFilter] = useState('all');
   const [cityFilter, setCityFilter] = useState('all');
-  const [agentFilter, setAgentFilter] = useState('all');
+  const [agentFilter, setAgentFilter] = useState(initialAgentId ?? 'all');
   const [dueFilter, setDueFilter] = useState('all');
   const [orderFilter, setOrderFilter] = useState('updated');
   const [addOpen, setAddOpen] = useState(false);
@@ -64,6 +76,10 @@ function CrmClientsDirectory({ onSelectClient }: { onSelectClient: (id: string |
 
   const { clients, loading, error } = useCrmClients(filters);
 
+  // Set when the owner arrives here from a Team card; the filter select already
+  // shows the name, this line is the "why is the list short?" answer.
+  const scopedAgent = agentFilter === 'all' ? undefined : agents.find((a) => a.id === agentFilter);
+
   return (
     <div className="space-y-6">
       {/* Page header */}
@@ -71,6 +87,14 @@ function CrmClientsDirectory({ onSelectClient }: { onSelectClient: (id: string |
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Clients</h1>
           <p className="mt-2 text-gray-600">Owner prospects in the sales pipeline</p>
+          {scopedAgent && (
+            <p className="mt-1 text-sm text-gray-500">
+              Filtered to {scopedAgent.display_name} ·{' '}
+              <button type="button" className="text-gold hover:underline" onClick={() => setAgentFilter('all')}>
+                show everyone
+              </button>
+            </p>
+          )}
         </div>
         <Button
           onClick={() => setAddOpen(true)}
@@ -102,10 +126,9 @@ function CrmClientsDirectory({ onSelectClient }: { onSelectClient: (id: string |
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Status</SelectItem>
-                <SelectItem value="active">Active</SelectItem>
-                <SelectItem value="later">Later</SelectItem>
-                <SelectItem value="won">Won</SelectItem>
-                <SelectItem value="closed">Closed</SelectItem>
+                {['active', 'later', 'won', 'closed'].map((s) => (
+                  <SelectItem key={s} value={s}>{statusLabel(s)}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
             <Select value={stageFilter} onValueChange={setStageFilter}>

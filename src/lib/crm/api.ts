@@ -38,6 +38,10 @@ import type {
   CrmClientListResult,
   CrmClientPatch,
   CrmNoteInput,
+  CrmOverview,
+  CrmPhotographer,
+  CrmPhotographerInput,
+  CrmPhotographerPatch,
   CrmRoutingResult,
 } from './types';
 
@@ -821,4 +825,83 @@ export async function setCrmRouting(city: string, agentId: string | null): Promi
     method: 'PUT',
     body: JSON.stringify({ agent_id: agentId ?? '' }),
   });
+}
+// ============================================
+// Sales overview + photographer directory
+// ============================================
+
+/**
+ * The Sales overview is a Worker-mode surface: every number on it comes from
+ * buildOverview() in worker/src/crm.mjs, which is where the definitions are tested.
+ * Supabase mode refuses rather than growing a second aggregation that could
+ * disagree with the first — the same call already made for agent management.
+ */
+export async function getCrmOverview(options: { city?: string | null } = {}): Promise<CrmOverview> {
+  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('The Sales overview');
+  const query = options.city ? `?city=${encodeURIComponent(options.city)}` : '';
+  return restnestFetch<CrmOverview>(`/crm/overview${query}`);
+}
+
+function normalizePhotographer(row: RawRow): CrmPhotographer {
+  // Worker mode: `cities` is JSON text of a string array (photographerRowToApi
+  // parses it, but an older row may still arrive raw). Supabase mode would embed
+  // rows — there are none, since 0013 is D1-only.
+  let cities: unknown = row.cities ?? [];
+  if (typeof cities === 'string') {
+    try {
+      cities = JSON.parse(cities);
+    } catch {
+      cities = [];
+    }
+  }
+  const list = Array.isArray(cities) ? cities : [];
+  return {
+    id: String(row.id),
+    name: String(row.name ?? ''),
+    email: row.email ?? null,
+    phone: row.phone ?? null,
+    cities: list.map((entry: RawRow | string) => String(typeof entry === 'string' ? entry : entry?.city ?? '')).filter(Boolean),
+    notes: row.notes ?? null,
+    is_active: Boolean(Number(row.is_active ?? 1)),
+    created_at: row.created_at ?? null,
+    updated_at: row.updated_at ?? null,
+  };
+}
+
+/** The directory an agent sees when arranging a shoot (active rows only). */
+export async function listCrmPhotographers(city?: string | null): Promise<CrmPhotographer[]> {
+  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('The photographer directory');
+  const query = city ? `?city=${encodeURIComponent(city)}` : '';
+  const data = await restnestFetch<{ photographers: RawRow[] }>(`/crm/photographers${query}`);
+  return (data.photographers ?? []).map((row) => normalizePhotographer(row));
+}
+
+/** The full directory, retired rows included (Team view). */
+export async function listAdminCrmPhotographers(): Promise<CrmPhotographer[]> {
+  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('The photographer directory');
+  const data = await restnestFetch<{ photographers: RawRow[] }>('/admin/crm/photographers');
+  return (data.photographers ?? []).map((row) => normalizePhotographer(row));
+}
+
+export async function createCrmPhotographer(input: CrmPhotographerInput): Promise<CrmPhotographer> {
+  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('Creating photographers');
+  const data = await restnestFetch<{ photographer: RawRow }>('/admin/crm/photographers', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return normalizePhotographer(data.photographer);
+}
+
+export async function updateCrmPhotographer(id: string, patch: CrmPhotographerPatch): Promise<CrmPhotographer> {
+  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('Updating photographers');
+  const data = await restnestFetch<{ photographer: RawRow }>(`/admin/crm/photographers/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+  return normalizePhotographer(data.photographer);
+}
+
+export async function deleteCrmPhotographer(id: string): Promise<void> {
+  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('Deleting photographers');
+  await restnestFetch<{ ok: boolean }>(`/admin/crm/photographers/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, LayoutDashboard, Building, PenSquare, MapPin, Settings, ChartBar as BarChart3, MessageCircle, ChevronLeft, ChevronRight, Sparkles, TrendingUp, Users, Calendar, Target, Briefcase, Calculator, Shield, FileText, CalendarCheck2, Handshake } from 'lucide-react';
+import { X, LayoutDashboard, Building, PenSquare, MapPin, Settings, ChartBar as BarChart3, MessageCircle, ChevronLeft, ChevronRight, Sparkles, TrendingUp, Users, Calendar, Target, Briefcase, Calculator, Shield, FileText, CalendarCheck2, Handshake, UsersRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SmartImage } from '@/components/ui/SmartImage';
 import { cn } from '@/lib/utils';
@@ -35,9 +35,13 @@ const crmItems = [
   { name: 'Re-Engagement', id: 'reengagement', icon: Target },
 ];
 
-const ownerCrmItems = [
+const ownerCrmItems: { name: string; id: string; icon: typeof Users; adminOnly?: boolean }[] = [
   { name: 'Today', id: 'today', icon: CalendarCheck2 },
   { name: 'Clients', id: 'clients', icon: Handshake },
+  // Admin-only because the Worker refuses these two for an agent (requireAdminUser),
+  // not just because the numbers are not theirs to see.
+  { name: 'Sales overview', id: 'overview', icon: LayoutDashboard, adminOnly: true },
+  { name: 'Team', id: 'team', icon: UsersRound, adminOnly: true },
 ];
 
 export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, role = 'super_admin' }: SidebarProps) {
@@ -45,6 +49,9 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
   const [crmExpanded, setCrmExpanded] = useState(false);
   const isAgent = role === 'agent';
   const navItems = navigation.filter((item) => !item.adminOnly || role === 'super_admin');
+  // Same rule as the admin sections above: the Worker answers 403 for anybody without
+  // an admin_user_roles row, so an agent (and a plain non-admin login) gets no link.
+  const crmNavItems = ownerCrmItems.filter((item) => !item.adminOnly || role === 'super_admin');
   const { counts } = useAdminCounts(!isAgent && !isCollapsed);
 
   const quickStats = [
@@ -147,7 +154,7 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
                   <CalendarCheck2 className="h-5 w-5 mr-2 text-restnest-gold" />
                   <span>Owner CRM</span>
                 </div>
-                {ownerCrmItems.map((item) => {
+                {crmNavItems.map((item) => {
                   const Icon = item.icon;
                   return (
                     <button
@@ -172,7 +179,7 @@ export function Sidebar({ activeSection, setActiveSection, isOpen, setIsOpen, ro
             {/* Collapsed Owner CRM icons */}
             {isCollapsed && (
               <nav className="space-y-2">
-                {ownerCrmItems.map((item) => {
+                {crmNavItems.map((item) => {
                   const Icon = item.icon;
                   return (
                     <button

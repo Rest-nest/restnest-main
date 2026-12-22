@@ -203,3 +203,122 @@ export interface CrmRoutingResult {
     created_at: string;
   }[];
 }
+/**
+ * GET /crm/overview (Worker mode only — the aggregation lives in
+ * worker/src/crm.mjs buildOverview, and this is its shape, not a second
+ * implementation of it).
+ */
+export interface CrmOverviewAgent {
+  id: string;
+  display_name: string;
+  email: string | null;
+  cities: string[];
+  in_progress: number;
+  signed: number;
+  overdue: number;
+  upcoming: number;
+  latest: {
+    id: string;
+    client_id: string | null;
+    client_name: string | null;
+    type: string;
+    subject: string | null;
+    created_at: string | null;
+  } | null;
+  next_client: { id: string; name: string; stage: string; due: string | null }[];
+}
+
+export interface CrmOverviewClientRef {
+  id: string;
+  name: string;
+  city: string;
+  agent_name: string | null;
+  stage: string;
+  next_action: string | null;
+  due: string | null;
+  bucket: 'overdue' | 'today' | 'week' | 'none';
+}
+
+export interface CrmOverviewStageCount {
+  id: string;
+  count: number;
+}
+
+export interface CrmOverview {
+  total_clients: number;
+  capped: boolean;
+  today: string;
+  /** The city the numbers were cut for, or null for the whole team. */
+  city: string | null;
+  metrics: {
+    working_toward_sale: number;
+    proposals_with_owners: number;
+    signed_clients: number;
+    signed_launching: number;
+    signed_live: number;
+    overdue_follow_ups: number;
+  };
+  needs_attention: CrmOverviewClientRef[];
+  attention_total: number;
+  pipeline: {
+    stages: CrmOverviewStageCount[];
+    with_preparer: number;
+    ready_to_send: number;
+    decisions: number;
+    won: number;
+    /** 0-100, or null when nobody has reached a decision yet. */
+    close_rate: number | null;
+  };
+  launch: CrmOverviewStageCount[];
+  agents: CrmOverviewAgent[];
+  activity: {
+    id: string;
+    client_id: string | null;
+    client_name: string;
+    city: string | null;
+    agent_name: string | null;
+    type: string;
+    subject: string | null;
+    description: string | null;
+    created_at: string | null;
+  }[];
+  sources: { source: string; count: number }[];
+  by_city: Record<string, {
+    total: number;
+    working_toward_sale: number;
+    proposals_with_owners: number;
+    signed_clients: number;
+    overdue_follow_ups: number;
+  }>;
+}
+
+/** A crm_photographers row (Team view directory; Worker mode only — 0013 is a D1 migration). */
+export interface CrmPhotographer {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  cities: string[];
+  notes: string | null;
+  is_active: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface CrmPhotographerInput {
+  name: string;
+  email?: string | null;
+  phone?: string | null;
+  cities?: string[];
+  notes?: string | null;
+  is_active?: boolean;
+}
+
+export interface CrmPhotographerPatch {
+  name?: string;
+  email?: string | null;
+  phone?: string | null;
+  cities?: string[];
+  notes?: string | null;
+  is_active?: boolean;
+}

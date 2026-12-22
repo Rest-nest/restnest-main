@@ -26,6 +26,10 @@ const ReEngagementDashboard = lazy(() => import('@/components/admin/ReEngagement
 const SEOManager = lazy(() => import('@/components/admin/SEOManager').then((module) => ({ default: module.SEOManager })));
 const AccountingSystem = lazy(() => import('@/components/admin/accounting/AccountingSystem').then((module) => ({ default: module.AccountingSystem })));
 const UsersManager = lazy(() => import('@/components/admin/UsersManager').then((module) => ({ default: module.UsersManager })));
+// Type-only: erased at build time, so it does not pull CrmPanel out of the lazy
+// chunk below (the CRM screens stay off the initial bundle).
+import type { CrmView } from '@/components/crm/CrmPanel';
+
 const CrmPanel = lazy(() => import('@/components/crm/CrmPanel').then((module) => ({ default: module.CrmPanel })));
 
 export type AdminRole = 'super_admin' | 'admin';
@@ -182,15 +186,20 @@ function App() {
         return <AccountingSystem />;
       case 'users':
         return <UsersManager currentUserId={user.id} />;
-      // Controlled view, one component instance: the sidebar's Today/Clients items
-      // drive which tab shows, CrmPanel keeps the selected client across the switch,
-      // so tabbing back to Clients still shows the open detail.
+      // Controlled view, one component instance: the sidebar's CRM items drive which tab
+      // shows, CrmPanel keeps the selected client across the switch, so tabbing back to
+      // Clients still shows the open detail. Sales overview and Team are admin views —
+      // effectiveSection already bounces an agent out of them, and isAdmin is what hides
+      // the sidebar entries in the first place.
       case 'today':
       case 'clients':
+      case 'overview':
+      case 'team':
         return (
           <CrmPanel
-            view={effectiveSection === 'clients' ? 'clients' : 'today'}
+            view={effectiveSection as CrmView}
             onViewChange={(next) => setActiveSection(next)}
+            isAdmin={role === 'super_admin'}
           />
         );
       default:
