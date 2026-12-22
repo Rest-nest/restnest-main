@@ -445,7 +445,7 @@ export function GuestPortalOperations({ section, onSectionChange, onGuides }: { 
                     {resolvingTransferId === row.id ? 'Confirming…' : 'Confirm e-transfer'}
                   </button> : null}
                   {canInvite ? <>
-                    <button type="button" className={secondary}
+                    <button type="button" className={styles.tableAction}
                       onClick={() => setInquiryInvite({ id: hostawayId, guest: row.guest })}>Guest invitation</button>
                     <a href={`https://dashboard.hostaway.com/reservations/${hostawayId}`}
                       target="_blank" rel="noopener noreferrer" className={secondary}>Open in Hostaway</a>
