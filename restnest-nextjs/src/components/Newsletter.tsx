@@ -36,25 +36,14 @@ export default function Newsletter({
     setResponse(null)
 
     try {
-      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-      const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-
-      if (!supabaseUrl || !supabaseAnonKey) {
-        throw new Error('Missing Supabase configuration')
-      }
-
-      const res = await fetch(`${supabaseUrl}/rest/v1/subscribers`, {
+      const res = await fetch('/api/subscribers', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          apikey: supabaseAnonKey,
-          Authorization: `Bearer ${supabaseAnonKey}`,
-          Prefer: 'return=minimal',
         },
         body: JSON.stringify({
           email,
           source,
-          status: 'active',
         }),
       })
 

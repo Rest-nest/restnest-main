@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { fetchAdminCounts, restnestAdminEnabled } from '@/lib/restnest-admin';
+import { subscribeToChanges } from '@/lib/restnest-realtime';
 import { supabase } from '@/lib/supabase';
 
 interface AdminCounts {
@@ -7,6 +9,8 @@ interface AdminCounts {
   guests: number;
   bookings: number;
 }
+
+const COUNT_TABLES = ['properties', 'owners', 'guests', 'bookings'];
 
 const DEFAULT_COUNTS: AdminCounts = {
   properties: 0,
@@ -32,6 +36,26 @@ export function useAdminCounts(enabled = true) {
       try {
         setLoading(true);
         setError(null);
+
+        // Worker mode: /admin/counts already runs the four COUNT(*) queries
+        // server-side and rejects non-admins, so no client-side auth probe.
+        if (restnestAdminEnabled()) {
+          const data = await fetchAdminCounts();
+          if (isActive) {
+            setCounts({
+              properties: data.properties ?? 0,
+              owners: data.owners ?? 0,
+              guests: data.guests ?? 0,
+              bookings: data.bookings ?? 0,
+            });
+          }
+          return;
+        }
+
+        if (!supabase) {
+          if (isActive) setError('No data backend is configured');
+          return;
+        }
 
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) {
@@ -85,17 +109,15 @@ export function useAdminCounts(enabled = true) {
 
     void fetchCounts();
 
-    const subscription = supabase
-      .channel('admin_counts_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'properties' }, fetchCounts)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'owners' }, fetchCounts)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'guests' }, fetchCounts)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, fetchCounts)
-      .subscribe();
+    const unsubscribe = subscribeToChanges({
+      channel: 'admin_counts_changes',
+      tables: COUNT_TABLES,
+      onChange: () => void fetchCounts(),
+    });
 
     return () => {
       isActive = false;
-      subscription.unsubscribe();
+      unsubscribe();
     };
   }, [enabled]);
 

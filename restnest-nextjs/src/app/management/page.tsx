@@ -3,13 +3,18 @@ import { getPageMetadata } from '@/lib/seo'
 
 export async function generateMetadata() {
   return getPageMetadata('/management', {
-    title: 'Luxury Property Management | RestNest',
+    title: 'Vacation Rental Management in Whistler & Kelowna | RestNest',
     description:
-      'Professional luxury property management services in BC. RestNest maximizes your rental income while maintaining the highest standards of property care.',
+      'RestNest is your short-term accommodation agent in Whistler and the Kelowna area: we market your home, coordinate bookings, support guests and handle property care.',
     keywords:
-      'property management, luxury rental management, vacation rental management, British Columbia, owner services',
-    image:
-      'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1740&q=80',
+      'property management, vacation rental management, vacation rental services, short term rental management, Whistler, Kelowna, British Columbia, owner services',
+    // Relative, not absolute. `toAbsoluteUrl` in src/lib/seo.ts resolves it against SITE_URL,
+    // so this fallback and the D1 `seo_settings` row for /management (which stores
+    // `/restnest-pool-twilight.webp`) now agree in shape and both follow the build's origin.
+    // It was the absolute production apex URL for the same file, which 404s there until #101
+    // ships the asset and which pointed a staging preview at production regardless. The file is
+    // in this app's own `public/` (546,542 B), so it answers 200 image/webp on this build.
+    image: '/restnest-pool-twilight.webp',
   })
 }
 

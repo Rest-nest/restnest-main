@@ -1,6 +1,15 @@
+const { MEDIA_HOSTS } = require('./src/lib/media-hosts')
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  async redirects() {
+    if (!process.env.RESTNEST_API_ORIGIN?.trim()) return []
+    return [
+      { source: '/journey', destination: '/about', permanent: true },
+      { source: '/collective-rentals', destination: '/contact', permanent: true },
+    ]
+  },
   experimental: {
     // Keep static generation from saturating the shared staging server.
     cpus: 4,
@@ -21,16 +30,15 @@ const nextConfig = {
       },
       {
         protocol: 'https',
-        hostname: 'supabase.restnest.ca',
-      },
-      {
-        protocol: 'https',
         hostname: 'restnest.ca',
       },
       {
         protocol: 'https',
         hostname: 'placehold.co',
       },
+      // Every media origin lives in one list (src/lib/media-hosts.js) so this file,
+      // GuestImage.tsx and the layout preconnects cannot drift apart.
+      ...MEDIA_HOSTS.map((hostname) => ({ protocol: 'https', hostname })),
     ],
     // Allow the broader quality range used by direct and server-optimized image tiers.
     qualities: [24, 32, 40, 48, 52, 56, 60, 64, 68, 70, 72, 75, 78],

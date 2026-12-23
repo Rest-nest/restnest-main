@@ -21,12 +21,32 @@ interface BlogPost {
   content?: string
 }
 
+interface LinkedProperty {
+  slug: string
+  title: string
+  imageUrl: string | null
+  place: string | null
+}
+
 interface ClientBlogPostProps {
   post: BlogPost
   relatedPosts: BlogPost[]
+  linkedProperties?: LinkedProperty[]
 }
 
-export default function ClientBlogPost({ post, relatedPosts }: ClientBlogPostProps) {
+/**
+ * Strips the markup the CMS stores so the reading-time figure counts words a
+ * reader will actually read, not tag names.
+ */
+function plainText(html?: string | null): string {
+  return String(html || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&[a-z#0-9]+;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export default function ClientBlogPost({ post, relatedPosts, linkedProperties = [] }: ClientBlogPostProps) {
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [])
@@ -40,6 +60,9 @@ export default function ClientBlogPost({ post, relatedPosts }: ClientBlogPostPro
       day: 'numeric'
     })
   }
+
+  const words = plainText(post.content).split(' ').filter(Boolean).length
+  const readingMinutes = Math.max(1, Math.round(words / 225))
 
   const defaultImage = getSupabaseTransformedImageUrl(post.featured_image_url || '/hero.avif', {
     width: 1600,
@@ -111,7 +134,10 @@ export default function ClientBlogPost({ post, relatedPosts }: ClientBlogPostPro
               </div>
               <div>
                 <div className="text-white font-medium">{post.author || 'RestNest Team'}</div>
-                <div className="text-white/70 text-sm">{post.author_title || 'Content Author'} • {formatDate(post.publish_date || post.published_at)}</div>
+                <div className="text-white/70 text-sm">
+                  {post.author_title || 'Content Author'} • {formatDate(post.publish_date || post.published_at)}
+                  {words > 0 && <> • {readingMinutes} min read</>}
+                </div>
               </div>
             </div>
           </div>
@@ -142,6 +168,45 @@ export default function ClientBlogPost({ post, relatedPosts }: ClientBlogPostPro
             dangerouslySetInnerHTML={{ __html: post.content || '' }}
           />
 
+          {/* Where to stay — the properties this article links to */}
+          {linkedProperties.length > 0 && (
+            <aside className="mt-14 fadeIn" aria-label="Properties mentioned in this article">
+              <div className="flex items-baseline justify-between gap-4 mb-6">
+                <h2 className="text-xl md:text-2xl font-light text-dark">Where to stay</h2>
+                <Link href="/properties" className="text-sm text-gold hover:underline whitespace-nowrap">
+                  All properties
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                {linkedProperties.map((property) => (
+                  <Link
+                    key={property.slug}
+                    href={`/properties/${property.slug}`}
+                    className="group block border border-dark/10 hover:border-gold/60 transition-colors bg-white"
+                  >
+                    <div className="relative h-40 overflow-hidden">
+                      {property.imageUrl ? (
+                        <Image
+                          src={getSupabaseTransformedImageUrl(property.imageUrl, { width: 640, quality: 50 })}
+                          alt={property.title}
+                          fill
+                          sizes="(max-width: 640px) 100vw, 50vw"
+                          className="object-cover transition-transform duration-500 group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-light" />
+                      )}
+                    </div>
+                    <div className="p-4">
+                      <div className="text-dark font-medium group-hover:text-gold transition-colors">{property.title}</div>
+                      {property.place && <div className="text-dark/60 text-sm mt-0.5">{property.place}</div>}
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </aside>
+          )}
+
           {/* Author section */}
           <div className="mt-12 pt-8 border-t border-dark/10 fadeIn">
             <div className="flex items-center">
@@ -157,6 +222,10 @@ export default function ClientBlogPost({ post, relatedPosts }: ClientBlogPostPro
               <div>
                 <div className="text-dark font-medium text-lg">{post.author || 'RestNest Team'}</div>
                 <div className="text-dark/70">{post.author_title || 'Content Author'}</div>
+                <p className="text-dark/60 text-sm mt-2 max-w-xl">
+                  Written for travellers comparing stays across British Columbia. Availability and rates are shown on
+                  each property page, never here.
+                </p>
               </div>
             </div>
           </div>
@@ -201,13 +270,61 @@ export default function ClientBlogPost({ post, relatedPosts }: ClientBlogPostPro
         </div>
       )}
 
-      <style jsx>{`
-        /* Blog content styling */
+      {/*
+       * jsx global, not plain jsx. A scoped <style jsx> compiles ".blog-content h2"
+       * into a hash-qualified selector, and the author HTML injected through
+       * dangerouslySetInnerHTML carries no styled-jsx class -- so every rule below
+       * would silently miss its target. Verified on staging: the scoped build left
+       * the paragraphs of /blog/monthly-luxury-rentals-in-kelowna-a-complete-guide
+       * at preflight spacing with unbulleted list items. Safety comes from every
+       * rule here being prefixed .blog-content.
+       */}
+      <style jsx global>{`
+        /*
+         * blog_posts.content is author HTML rendered through
+         * dangerouslySetInnerHTML, and Tailwind's preflight resets every one of these
+         * elements to "no list style, no margins" -- so the 340 <li> counted across the
+         * 37 Published posts on staging (2026-12-05) render as unindented, unbulleted
+         * text. These rules exist for the content that is already published, not only
+         * for the drafts the engine writes.
+         */
+        .blog-content {
+          font-size: 1.0625rem;
+          line-height: 1.85;
+          color: rgba(34, 41, 51, 0.85);
+        }
+
+        .blog-content h1,
         .blog-content h2 {
           font-size: 1.75rem;
           font-weight: 300;
-          margin: 2rem 0 1rem;
-          color: #333;
+          line-height: 1.3;
+          margin: 2.5rem 0 1rem;
+          color: #222933;
+        }
+
+        /* An author-written <h1> inside the body sits under the page's real h1. */
+        .blog-content h1 {
+          font-size: 1.9rem;
+        }
+
+        .blog-content h3 {
+          font-size: 1.25rem;
+          font-weight: 500;
+          margin: 2rem 0 0.75rem;
+          color: #222933;
+        }
+
+        .blog-content h4 {
+          font-size: 1.0625rem;
+          font-weight: 600;
+          letter-spacing: 0.02em;
+          margin: 1.75rem 0 0.5rem;
+          color: #222933;
+        }
+
+        .blog-content > :first-child {
+          margin-top: 0;
         }
 
         .blog-content p {
@@ -220,9 +337,42 @@ export default function ClientBlogPost({ post, relatedPosts }: ClientBlogPostPro
           margin-bottom: 2rem;
         }
 
+        .blog-content ul,
+        .blog-content ol {
+          margin: 1.4rem 0 1.6rem;
+          padding-left: 1.5rem;
+        }
+
+        .blog-content ul {
+          list-style: disc;
+        }
+
+        .blog-content ol {
+          list-style: decimal;
+        }
+
+        .blog-content li {
+          margin-bottom: 0.55rem;
+          padding-left: 0.35rem;
+          line-height: 1.7;
+        }
+
+        .blog-content li::marker {
+          color: #ac9576;
+        }
+
+        .blog-content ul ul,
+        .blog-content ol ol {
+          margin: 0.55rem 0 0;
+        }
+
+        .blog-content ul ul {
+          list-style: circle;
+        }
+
         .blog-content strong {
           font-weight: 600;
-          color: #333;
+          color: #222933;
         }
 
         .blog-content em {
@@ -230,15 +380,73 @@ export default function ClientBlogPost({ post, relatedPosts }: ClientBlogPostPro
         }
 
         .blog-content blockquote {
-          border-left: 4px solid #ac9576;
-          padding-left: 1rem;
+          border-left: 3px solid #ac9576;
+          padding: 0.25rem 0 0.25rem 1.25rem;
+          margin: 1.75rem 0;
           font-style: italic;
-          margin: 1rem 0;
+          color: #222933;
         }
 
         .blog-content a {
           color: #ac9576;
+          font-weight: 500;
           text-decoration: underline;
+          text-underline-offset: 3px;
+          text-decoration-thickness: 1px;
+        }
+
+        .blog-content a:hover {
+          color: #8d7455;
+        }
+
+        .blog-content hr {
+          border: 0;
+          border-top: 1px solid rgba(34, 41, 51, 0.15);
+          width: 120px;
+          margin: 2.5rem 0;
+        }
+
+        .blog-content img {
+          display: block;
+          width: 100%;
+          height: auto;
+          margin: 1.75rem 0;
+        }
+
+        .blog-content code {
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 0.9em;
+          background: rgba(172, 149, 118, 0.12);
+          padding: 0.15rem 0.4rem;
+          border-radius: 2px;
+        }
+
+        .blog-content pre {
+          background: #222933;
+          color: #f5f3f0;
+          padding: 1rem 1.25rem;
+          overflow-x: auto;
+          margin: 1.5rem 0;
+        }
+
+        .blog-content pre code {
+          background: none;
+          padding: 0;
+          color: inherit;
+        }
+
+        .blog-content table {
+          width: 100%;
+          border-collapse: collapse;
+          margin: 1.5rem 0;
+          font-size: 0.95rem;
+        }
+
+        .blog-content th,
+        .blog-content td {
+          border-bottom: 1px solid rgba(34, 41, 51, 0.12);
+          padding: 0.6rem 0.5rem;
+          text-align: left;
         }
       `}</style>
     </main>

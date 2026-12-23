@@ -1,9 +1,12 @@
 'use client'
 
 import Image, { type ImageProps } from 'next/image'
+import { MEDIA_HOSTS } from '@/lib/media-hosts'
 
+// Media origins come from src/lib/media-hosts.js so this set, next.config.js and the
+// layout preconnects move together (see that file for what each omission costs).
 const optimizedHosts = new Set([
-  'images.unsplash.com', 'supabase.restnest.ca', 'restnest.ca', 'placehold.co',
+  'images.unsplash.com', 'restnest.ca', 'placehold.co', ...MEDIA_HOSTS,
 ])
 
 function canOptimize(src: ImageProps['src']) {

@@ -1,0 +1,26 @@
+[Unit]
+Description=RestNest local image API (SDXL-Lightning 8-step, CPU)
+After=network-online.target
+
+[Service]
+Type=simple
+User=restnest-image
+Group=restnest-image
+WorkingDirectory=/opt/restnest-image-api
+Environment=HF_HOME=/opt/restnest-image-api/hf-cache
+Environment=OMP_NUM_THREADS=8
+Environment=MKL_NUM_THREADS=8
+Environment=SDXL_BASE_DIR=/opt/restnest-image-api/models/sdxl-base
+Environment=SDXL_LIGHT_DIR=/opt/restnest-image-api/models/sdxl-lightning
+ExecStart=/opt/restnest-image-api/venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 7860 --timeout-keep-alive 30
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/restnest-image-api
+MemoryMax=20G
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# hooks/pre-commit — the local half of RN-S4 step 5.
+#
+# Installed by `git config core.hooksPath hooks` (see scripts/install-git-hooks.sh), so the hook text
+# lives in the repository and is reviewable rather than copied into every clone's .git directory.
+#
+# It runs the same script CI runs, in --staged mode: the guard reads the index, not the worktree, so a
+# file that was cleaned up on disk after being staged still refuses. That difference is the whole
+# reason the check is worth having — see scripts/secret-state-guard.sh for the incident that made it.
+#
+# Bypass: `git commit --no-verify` exists and cannot be prevented from inside a hook. If you use it on
+# a state or personal-data path, record it in KNOWN_ISSUES.md the same day, because CI will still fail
+# on the push and the bypass will have bought an hour, not an exemption.
+set -uo pipefail
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+  echo "pre-commit: not inside a git repository — refusing to guess what to scan"
+  exit 1
+}
+cd "$root" || exit 1
+
+guard="scripts/secret-state-guard.sh"
+if [[ ! -f "$guard" ]]; then
+  # A guard that fails open here would be worse than no guard: the commit would land with everyone
+  # believing it had been checked.
+  echo "pre-commit: $guard is missing from the working tree. Refusing the commit."
+  exit 1
+fi
+
+"$guard" --staged
+rc=$?
+if (( rc != 0 )); then
+  echo ""
+  echo "pre-commit: refused. RN-S4 put a 12 MB customer database on the public branch through exactly"
+  echo "            the kind of file this check is now rejecting. Untrack what it names"
+  echo "            (git rm --cached <path>) — the files stay on disk. To see what a rule means:"
+  echo "            ./scripts/secret-state-guard.sh --list-rules"
+fi
+exit "$rc"

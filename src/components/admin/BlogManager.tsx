@@ -7,18 +7,19 @@ import { SmartImage } from '@/components/ui/SmartImage';
 import { Plus, Search, CreditCard as Edit, Trash2, Eye, Calendar, Loader as Loader2, Image } from 'lucide-react';
 import { BlogForm } from './BlogForm';
 import { useBlogPosts } from '@/hooks/useBlogPosts';
-import { supabase } from '@/lib/supabase';
 import { useToast } from '@/hooks/use-toast';
 
 export function BlogManager() {
   const [searchTerm, setSearchTerm] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [editingPost, setEditingPost] = useState<any>(null);
-  const { blogPosts, loading, error, refetch } = useBlogPosts();
+  const { blogPosts, loading, error, deleteBlogPost } = useBlogPosts();
 
+  // Titles and categories are nullable in D1, and a list column can arrive as
+  // JSON text, so nothing here may assume a field is populated.
   const filteredPosts = blogPosts.filter(post =>
-    post.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    post.category.toLowerCase().includes(searchTerm.toLowerCase())
+    (post.title ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (post.category ?? '').toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const { toast } = useToast();
@@ -29,18 +30,14 @@ export function BlogManager() {
     }
 
     try {
-      const { error } = await supabase
-        .from('blog_posts')
-        .delete()
-        .eq('id', post.id);
-
-      if (error) throw error;
+      // Through the hook so Worker mode uses DELETE /admin/rows/blog_posts;
+      // a direct supabase call is a null client on staging.
+      await deleteBlogPost(post.id);
 
       toast({
         title: 'Success',
         description: `Blog post "${post.title}" has been deleted successfully.`,
       });
-      refetch();
     } catch (error: any) {
       toast({
         title: 'Error',
@@ -149,7 +146,7 @@ export function BlogManager() {
                     <span>By {post.author}</span>
                     <div className="flex items-center">
                       <Calendar className="h-4 w-4 mr-1" />
-                      {new Date(post.publish_date).toLocaleDateString()}
+                      {post.publish_date ? new Date(post.publish_date).toLocaleDateString() : '—'}
                     </div>
                     <Badge variant="outline">{post.category}</Badge>
                     {post.is_featured && (
@@ -158,7 +155,7 @@ export function BlogManager() {
                   </div>
                   
                   <div className="flex flex-wrap gap-2 mt-2">
-                    {post.tags && post.tags.map((tag: string) => (
+                    {Array.isArray(post.tags) && post.tags.map((tag: string) => (
                       <Badge key={tag} variant="secondary" className="text-xs">
                         {tag}
                       </Badge>

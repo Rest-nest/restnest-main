@@ -1,0 +1,63 @@
+name = "restnest-staging-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+ENVIRONMENT = "staging"
+# RN-S6: this file deploys, so it lists only the origin that is deployed here —
+# the staging admin SPA, which nginx proxies to this Worker on the same host.
+# It is not just CORS: the same list decides which Origin may write with a
+# victim's session cookie (RN-S1) and which may script-read /media/* (RN-S5).
+# localhost was committed here for years, which handed any local process — or any
+# app a developer later runs on :5173/:4173 — credentialed read of the admin API;
+# `restnestnew.clubemkt.digital` is a different client's site on shared
+# infrastructure, so an XSS there became data access here. Dev origins belong in
+# worker/.dev.vars for `wrangler dev`; see worker/README.md.
+ALLOWED_ORIGINS = "https://staging.restnest.ca"
+PUBLIC_ADMIN_ORIGIN = "https://staging.restnest.ca"
+# RN-S5 step 9b: the absolute prefix stored media URLs are rewritten to. It moves onto the
+# cookieless host bound in step 8, which is what makes the media origin the one browsers
+# actually fetch from instead of the Worker's dev hostname.
+#
+# The rewrite is an ordered list, not a one-way door (mediaPrefixPairs, media-type.mjs):
+# the legacy Supabase prefix, DEFAULT_MEDIA_BASE (this value's predecessor,
+# https://restnest-staging-api.restnest.workers.dev/media) and https://$MEDIA_HOST/media/
+# all map onto whatever is configured here, and a pair whose ends are equal is skipped —
+# so URLs already on the media host are left alone and rolling back is setting this var to
+# the old value and redeploying, with no data migration.
+#
+# workers.dev keeps serving /media/* regardless, which is what makes the window between
+# this deploy and any URL cached or bookmarked from the old base survivable. It is also why
+# scripts/media-config.sh derives its API origin from the Worker's own name rather than
+# from this var: this var is now the media host, and the tools need both origins at once.
+MEDIA_PUBLIC_BASE_URL = "https://media-staging.restnest.ca/media"
+# RN-S5's last half, step 1: the hostname of the cookieless media origin. Step 8 bound it
+# on 2026-12-08, so the gate is no longer inert: a request whose *own* URL hostname matches
+# answers only GET|HEAD /media/*, and every other path on that host is a 404 built before
+# corsHeaders(), before the CSRF check and before routing, so it cannot carry a Set-Cookie
+# whatever the router grows later. That is the point — media bugs then land on an origin
+# with no credentials to steal. The comparison never uses X-Forwarded-Host/Host, which a
+# direct caller can forge (RN-S1's lesson).
+#
+# The binding, for the record: proxied CNAME `media-staging` ->
+# restnest-staging-api.restnest.workers.dev (dns record 93245cff29674480d1d479a0a06ef7b7)
+# plus zone route `media-staging.restnest.ca/*` -> restnest-staging-api (route
+# e24eef8a206f4ed18db9e5a5e1486a37). Nothing else in the zone moved: the apex, `www`, MX
+# and the existing `*.restnest.ca` wildcard are untouched.
+#
+# Empty remains the safe value — with no value the gate never fires and a deploy is
+# byte-for-byte inert, which is why steps 1-7 shipped hours before this was set.
+# Flipping MEDIA_PUBLIC_BASE_URL above onto this host is step 9, and it is deliberately a
+# SEPARATE deploy: this one changes which hostnames the gate recognises, that one changes
+# which absolute URLs the Worker hands out, and doing both at once means a broken media
+# page cannot be traced to either.
+MEDIA_HOST = "media-staging.restnest.ca"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "restnest-staging"
+database_id = "6db8f37a-565f-43dc-82fa-576ee5dfa620"
+
+[[r2_buckets]]
+binding = "restnest_staging_media"
+bucket_name = "restnest-staging-media"

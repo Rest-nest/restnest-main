@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { uploadMediaFile } from '@/lib/media-upload';
 
 export function GuidePhotoField({ value, onChange, onBusyChange, inputClassName }: {
   value: string; onChange: (url: string) => void; onBusyChange?: (busy: boolean) => void; inputClassName?: string;
@@ -25,12 +25,8 @@ export function GuidePhotoField({ value, onChange, onBusyChange, inputClassName 
       if (!context) throw new Error('Image processing unavailable');
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(result => result ? resolve(result) : reject(new Error('Image processing failed')), 'image/webp', 0.86));
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Authentication required');
-      const key = `${user.id}/${crypto.randomUUID()}.webp`;
-      const { error: failure } = await supabase.storage.from('guest-guide-photos').upload(key, blob, { contentType: 'image/webp', cacheControl: '31536000', upsert: false });
-      if (failure) throw failure;
-      onChange(supabase.storage.from('guest-guide-photos').getPublicUrl(key).data.publicUrl);
+      const url = await uploadMediaFile(blob, `${crypto.randomUUID()}.webp`, 'guest-guides');
+      onChange(url);
     } catch {
       setError('The photo could not be uploaded. Check your connection and storage permissions, then try again.');
     } finally { bitmap?.close(); setBusy(false); onBusyChange?.(false); }

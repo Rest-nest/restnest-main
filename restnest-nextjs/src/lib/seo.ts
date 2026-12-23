@@ -1,8 +1,14 @@
 import type { Metadata } from 'next'
 import type { SEOSetting } from '@/app/actions'
 import { getSEOByEntity, getSEOByPath } from '@/app/actions'
+// The origin every absolute URL below is resolved against: `canonical`, `og:url`,
+// `metadataBase` and any relative `og_image_url`. It was a hard-coded literal here, and
+// `src/app/sitemap.ts` held a second copy of the same one, so a staging build emitted
+// production URLs. See `src/lib/site-url.js` for what that cost and why the default is
+// unchanged — a build with no override behaves exactly as it did before.
+import { SITE_URL } from '@/lib/site-url'
 
-export const SITE_URL = 'https://restnest.ca'
+export { SITE_URL }
 export const DEFAULT_TITLE = 'RestNest | Luxury Vacation Rentals in British Columbia'
 export const DEFAULT_DESCRIPTION =
   "Discover British Columbia's premier luxury vacation rentals. RestNest offers exquisite properties in Kelowna, Whistler & Vancouver with exceptional amenities, concierge services, and unforgettable experiences."
@@ -28,7 +34,15 @@ function normalizeKeywords(keywords?: string | null) {
 }
 
 export function buildMetadataFromSEO(seo: SEOSetting | null, fallback: MetadataFallback): Metadata {
-  const canonical = seo?.canonical_url || (fallback.path ? `${SITE_URL}${fallback.path}` : SITE_URL)
+  // Resolved, not emitted raw. `toAbsoluteUrl` passes an absolute value through untouched and
+  // prefixes a relative one with SITE_URL, so wrapping it lets the column hold either shape while
+  // keeping the origin in one place. This line used to read `seo?.canonical_url || ...`, which put
+  // whatever the column held straight into `canonical` and `og:url` -- and every staging row held
+  // an absolute production URL, so a preview build told search engines the page lived on the live
+  // site whatever NEXT_PUBLIC_SITE_URL said. `scripts/update-seo-canonical-urls.sh` rewrites those
+  // rows to paths; until it has run this wrap changes nothing, because an absolute value still
+  // passes through unchanged. That is deliberate: the code and the data can land in either order.
+  const canonical = toAbsoluteUrl(seo?.canonical_url) || (fallback.path ? `${SITE_URL}${fallback.path}` : SITE_URL)
   const title = seo?.meta_title || fallback.title
   const description = seo?.meta_description || fallback.description
   const image = toAbsoluteUrl(seo?.og_image_url || fallback.image || DEFAULT_IMAGE)

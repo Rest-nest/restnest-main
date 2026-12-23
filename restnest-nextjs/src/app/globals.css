@@ -161,6 +161,74 @@ h5 {
   will-change: transform;
 }
 
+/* Ken Burns: a slow pan and zoom for full-bleed photos.
+ *
+ * Only `transform` animates, so the browser composites instead of re-laying out the
+ * image, and the frame never moves past its edges because every keyframe stays scaled
+ * above 1 while translating by at most 1.5%. The element itself must sit in a box with
+ * `overflow: hidden`, which is why these classes go on the image, not the wrapper.
+ *
+ * `.ken-burns-reverse` runs the opposite sweep on its own clock so a page with two
+ * animated images never pulses in lockstep.
+ */
+@keyframes kenBurnsIn {
+  0% {
+    transform: scale(1.04) translate3d(-1.5%, 1%, 0);
+  }
+
+  50% {
+    transform: scale(1.12) translate3d(1.5%, -1%, 0);
+  }
+
+  100% {
+    transform: scale(1.04) translate3d(-1.5%, 1%, 0);
+  }
+}
+
+@keyframes kenBurnsOut {
+  0% {
+    transform: scale(1.1) translate3d(1.5%, -1.2%, 0);
+  }
+
+  50% {
+    transform: scale(1.03) translate3d(-1.5%, 1.2%, 0);
+  }
+
+  100% {
+    transform: scale(1.1) translate3d(1.5%, -1.2%, 0);
+  }
+}
+
+.ken-burns {
+  animation: kenBurnsIn 26s ease-in-out infinite;
+  transform-origin: center;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.ken-burns-reverse {
+  animation-name: kenBurnsOut;
+  animation-duration: 32s;
+  animation-delay: -9s;
+}
+
+/* SplitType wraps each word in an overflow-hidden box for the char reveal. A display
+ * heading set tighter than 1.2 line-height would clip Cormorant's descenders, so the
+ * box grows downward and the negative margin keeps the visual line spacing unchanged. */
+.management-heading .word {
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ken-burns,
+  .ken-burns-reverse {
+    animation: none;
+    transform: none;
+    will-change: auto;
+  }
+}
+
 @media (max-width: 768px) {
   html {
     cursor: auto;

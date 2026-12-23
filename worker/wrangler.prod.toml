@@ -1,0 +1,36 @@
+name = "restnest-prod-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+ENVIRONMENT = "production"
+# The production admin SPA (admin.restnest.ca) is the only deployed caller of
+# this Worker: CORS echo, the cookie-bearing write gate (RN-S1) and /media
+# script reads (RN-S5) all key off this list. The prod SPA authenticates
+# against Supabase for its existing screens; the Content Automation panel is
+# the one surface that talks to this Worker, with its own Worker login.
+ALLOWED_ORIGINS = "https://admin.restnest.ca"
+PUBLIC_ADMIN_ORIGIN = "https://admin.restnest.ca"
+# Supabase session bridge (D-023): the Worker verifies the admin SPA's
+# Supabase session against this host with the public anon key. The anon key
+# itself is pushed as the SUPABASE_ANON_KEY Worker secret by
+# scripts/deploy-worker-prod.sh, sourced from the public SPA bundle so no env
+# file is ever read. Absent vars leave /auth/bridge answering 503 - fail-closed.
+SUPABASE_URL = "https://supabase.restnest.ca"
+# 9b (executed 2026-12-16): the cookieless host answers (9a's gate is live), so
+# emitted media URLs move to it. Rollback: restore the workers.dev base and
+# redeploy — stored URLs are rewritten at read time, nothing persisted.
+MEDIA_PUBLIC_BASE_URL = "https://media.restnest.ca/media"
+# 9a (executed 2026-12-16): bound post-G6b, so the cookieless media-origin
+# gate fires for this host. Rollback: empty the value and redeploy.
+MEDIA_HOST = "media.restnest.ca"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "restnest-prod-content"
+# Filled by scripts/deploy-worker-prod.sh on first run (create-if-missing).
+database_id = "0817bfee-8bca-47f9-a38f-666191c92775"
+
+[[r2_buckets]]
+binding = "restnest_prod_media"
+bucket_name = "restnest-prod-media"

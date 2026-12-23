@@ -1,0 +1,2 @@
+worker/src/index.ts text eol=lf
+scripts/content-runner/run-drafts.mjs text eol=lf

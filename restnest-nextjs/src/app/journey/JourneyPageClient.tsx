@@ -1,5 +1,6 @@
 ﻿'use client'
 
+import { LEGACY_MEDIA_HOSTS } from '@/lib/media-hosts.js'
 import { useEffect, useState, type ReactNode } from 'react'
 import Image from '@/components/OptimizedImage'
 import { getSupabaseTransformedImageUrl } from '@/lib/image-url'
@@ -83,7 +84,7 @@ export default function JourneyPageClient() {
       <section className="relative flex min-h-[100svh] items-center justify-center overflow-hidden">
         <div className="absolute inset-0 -z-10">
           <Image
-            src={getSupabaseTransformedImageUrl('https://supabase.restnest.ca/storage/v1/object/public/stoarge/pages/journey-hero.jpg', {
+            src={getSupabaseTransformedImageUrl(`https://${LEGACY_MEDIA_HOSTS[0]}/storage/v1/object/public/stoarge/pages/journey-hero.jpg`, {
               width: 1600,
               quality: 52,
             })}
@@ -323,7 +324,7 @@ export default function JourneyPageClient() {
       <section className="relative overflow-hidden py-20 md:py-40">
         <div className="absolute inset-0">
           <Image
-            src={getSupabaseTransformedImageUrl('https://supabase.restnest.ca/storage/v1/object/public/stoarge/pages/journey-cta.jpg', {
+            src={getSupabaseTransformedImageUrl(`https://${LEGACY_MEDIA_HOSTS[0]}/storage/v1/object/public/stoarge/pages/journey-cta.jpg`, {
               width: 1600,
               quality: 52,
             })}

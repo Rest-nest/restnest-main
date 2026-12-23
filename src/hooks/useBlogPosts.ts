@@ -42,5 +42,11 @@ export function useBlogPosts() {
     };
   }, []);
 
-  return { blogPosts, loading, error, refetch: fetchBlogPosts };
+  async function deleteBlogPost(id: string) {
+    const { error } = await supabase.from('blog_posts').delete().eq('id', id);
+    if (error) throw error;
+    await fetchBlogPosts();
+  }
+
+  return { blogPosts, loading, error, refetch: fetchBlogPosts, deleteBlogPost };
 }

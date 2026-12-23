@@ -11,6 +11,8 @@ import { ArrowLeft, Upload, Calendar, User, Eye } from 'lucide-react';
 import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
 import { supabase } from '@/lib/supabase';
+import { uploadMediaFile } from '@/lib/media-upload';
+import { createAdminRow, parseJsonArray, restnestAdminEnabled, updateAdminRow } from '@/lib/restnest-admin';
 import { useToast } from '@/hooks/use-toast';
 
 interface BlogFormProps {
@@ -46,7 +48,9 @@ export function BlogForm({ post, onClose }: BlogFormProps) {
     content: post?.content || '',
     author: post?.author || 'RestNest Team',
     category: post?.category || '',
-    tags: post?.tags || [],
+    // A string here would spread into characters on the next addTag(), so the
+    // JSON column is decoded before the tag editor sees it.
+    tags: parseJsonArray(post?.tags) as string[],
     featuredImage: post?.featured_image_url || null,
     publishDate: post?.publish_date || new Date().toISOString().split('T')[0],
     featured: post?.is_featured || false,
@@ -115,22 +119,9 @@ export function BlogForm({ post, onClose }: BlogFormProps) {
 
       // Generate unique filename
       const timestamp = Date.now();
-      const filename = `blog-images/${timestamp}-${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
-
-      // Upload to Supabase storage
-      const { data, error } = await supabase.storage
-        .from('stoarge')
-        .upload(filename, file, {
-          cacheControl: '3600',
-          upsert: false
-        });
-
-      if (error) throw error;
-
-      // Get public URL
-      const { data: { publicUrl } } = supabase.storage
-        .from('stoarge')
-        .getPublicUrl(filename);
+      const filename = `${timestamp}-${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
+      // Upload to the media store (R2 in Worker mode)
+      const publicUrl = await uploadMediaFile(file, filename, 'blog-images');
 
       setFormData(prev => ({ ...prev, featuredImage: publicUrl }));
 
@@ -186,31 +177,35 @@ export function BlogForm({ post, onClose }: BlogFormProps) {
         status: publishStatus
       };
 
-      if (post?.id) {
-        // Update existing post
+      const isUpdate = Boolean(post?.id);
+
+      if (restnestAdminEnabled()) {
+        // Worker mode writes through /admin/rows/blog_posts — the Supabase client
+        // is null in this build, so a direct query would throw here.
+        if (isUpdate) await updateAdminRow('blog_posts', post.id, blogData);
+        else await createAdminRow('blog_posts', blogData);
+      } else if (isUpdate) {
         const { error } = await supabase
           .from('blog_posts')
           .update(blogData)
           .eq('id', post.id);
-        
+
         if (error) throw error;
-        toast({
-          title: "Success",
-          description: "Blog post updated successfully!"
-        });
       } else {
-        // Create new post
         const { error } = await supabase
           .from('blog_posts')
           .insert([blogData]);
-        
+
         if (error) throw error;
-        toast({
-          title: "Success",
-          description: "Blog post created successfully!"
-        });
       }
-      
+
+      toast({
+        title: "Success",
+        description: isUpdate
+          ? "Blog post updated successfully!"
+          : "Blog post created successfully!"
+      });
+
       onClose();
     } catch (error) {
       console.error('Error saving blog post:', error);

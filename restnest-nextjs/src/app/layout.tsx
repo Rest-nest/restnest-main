@@ -1,8 +1,10 @@
 import type { Metadata } from 'next'
+import { Fragment } from 'react'
 import './globals.css'
 import Script from 'next/script'
 import Header from '@/components/Header'
 import { checkoutMode, hostawayReviewOrigin } from '@/lib/checkout/config'
+import { MEDIA_PRECONNECT_HOSTS } from '@/lib/media-hosts'
 import Footer from '@/components/Footer'
 import ScrollToTop from '@/components/ScrollToTop'
 import GlobalEnhancements from '@/components/GlobalEnhancements'
@@ -13,20 +15,23 @@ export const metadata: Metadata = {
   title: DEFAULT_TITLE,
   description: DEFAULT_DESCRIPTION,
   icons: {
-    icon: [{ url: '/favicon.svg', type: 'image/svg+xml' }],
-    shortcut: ['/favicon.svg'],
-    apple: [{ url: '/favicon.svg', sizes: '180x180', type: 'image/svg+xml' }],
+    icon: [
+      { url: '/favicon.svg', type: 'image/svg+xml' },
+      { url: '/favicon.ico', sizes: '48x48', type: 'image/x-icon' },
+    ],
+    shortcut: ['/favicon.ico'],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   keywords: 'luxury vacation rentals, British Columbia rentals, Kelowna vacation homes, Whistler luxury properties, Vancouver vacation rentals, BC luxury accommodations, holiday homes Canada',
   authors: [{ name: 'RestNest' }],
   openGraph: {
     title: 'RestNest | Luxury Vacation Rentals in British Columbia',
     description: "Discover British Columbia's premier luxury vacation rentals. RestNest offers exquisite properties in Kelowna, Whistler & Vancouver with exceptional amenities, concierge services, and unforgettable experiences.",
-    url: 'https://restnest.ca',
+    url: SITE_URL,
     siteName: 'RestNest',
     images: [
       {
-        url: 'https://restnest.ca/hero.avif',
+        url: `${SITE_URL}/hero.avif`,
         width: 1200,
         height: 630,
       },
@@ -38,14 +43,14 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'RestNest | Luxury Vacation Rentals in British Columbia',
     description: "Discover British Columbia's premier luxury vacation rentals.",
-    images: ['https://restnest.ca/hero.avif'],
+    images: [`${SITE_URL}/hero.avif`],
   },
   robots: {
     index: true,
     follow: true,
   },
   alternates: {
-    canonical: 'https://restnest.ca',
+    canonical: SITE_URL,
   },
   other: {
     'author': 'RestNest',
@@ -57,12 +62,18 @@ export const metadata: Metadata = {
 }
 
 // Organization structured data (matching original)
+// Both schema blocks and the metadata above resolve every absolute URL from SITE_URL
+// (src/lib/site-url.js, set by scripts/deploy-preview.sh for the staging preview). They held
+// eight hard-coded production-origin literals while this file already imported SITE_URL for
+// `metadataBase`, so a staging build published a head whose metadataBase was one origin and its
+// canonical, og:url and structured data another. src/lib/site-url.test.mjs is the gate that
+// keeps the literals out; a comment naming the origin here would trip it, so none is named.
 const organizationSchema = {
   '@context': 'https://schema.org',
   '@type': 'Organization',
   name: 'RestNest',
-  url: 'https://restnest.ca',
-  logo: 'https://restnest.ca/assets/Restnest-gold.svg',
+  url: SITE_URL,
+  logo: `${SITE_URL}/assets/Restnest-gold.svg`,
   description: "British Columbia's premier luxury vacation rental company offering exquisite properties in Kelowna, Whistler & Vancouver.",
   address: {
     '@type': 'PostalAddress',
@@ -88,12 +99,12 @@ const websiteSchema = {
   '@context': 'https://schema.org',
   '@type': 'WebSite',
   name: 'RestNest',
-  url: 'https://restnest.ca',
+  url: SITE_URL,
   potentialAction: {
     '@type': 'SearchAction',
     target: {
       '@type': 'EntryPoint',
-      urlTemplate: 'https://restnest.ca/properties?search={search_term_string}'
+      urlTemplate: `${SITE_URL}/properties?search={search_term_string}`
     },
     'query-input': 'required name=search_term_string'
   }
@@ -104,21 +115,34 @@ export default function RootLayout({
 }: {
   children: React.ReactNode
 }) {
+  const apiOrigin = process.env.RESTNEST_API_ORIGIN?.trim()
   const showDiscountPopup = process.env.NEXT_PUBLIC_ENABLE_DISCOUNT_POPUP === 'true'
 
   return (
     <html lang="en">
       <head>
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-        <link rel="apple-touch-icon" sizes="180x180" href="/favicon.svg" />
         <meta name="theme-color" content="#C9A14A" />
         <meta name="msapplication-TileColor" content="#C9A14A" />
 
         {/* Preconnects */}
-        <link rel="preconnect" href="https://supabase.restnest.ca" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://supabase.restnest.ca" />
+        {apiOrigin && <>
+          <link rel="preconnect" href={apiOrigin} crossOrigin="anonymous" />
+          <link rel="dns-prefetch" href={apiOrigin} />
+        </>}
         <link rel="preconnect" href="https://images.unsplash.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://images.unsplash.com" />
+        {/*
+          Media host warm-up. Empty while NEXT_PUBLIC_MEDIA_HOST is unset — media is
+          then served from the API origin above — and self-registering the moment the
+          cookieless origin is configured. src/lib/media-hosts.js.
+        */}
+        {MEDIA_PRECONNECT_HOSTS.map((host) => (
+          <Fragment key={host}>
+            <link rel="preconnect" href={`https://${host}`} crossOrigin="anonymous" />
+            <link rel="dns-prefetch" href={`https://${host}`} />
+          </Fragment>
+        ))}
 
         {/* Google Fonts */}
         <link rel="preconnect" href="https://fonts.googleapis.com" />

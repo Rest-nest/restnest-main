@@ -48,11 +48,6 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <Link prefetch={pathname === '/guest' ? false : undefined} href="/collective-rentals" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/collective-rentals')}>
-                  Collective Rentals
-                </Link>
-              </li>
-              <li>
                 <Link prefetch={pathname === '/guest' ? false : undefined} href="/privacy-policy" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/privacy-policy')}>
                   Privacy Policy
                 </Link>
@@ -75,7 +70,7 @@ export default function Footer() {
               </li>
               <li>
                 <Link prefetch={pathname === '/guest' ? false : undefined} href="/management" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/management')}>
-                  Management
+                  Rental Services
                 </Link>
               </li>
               {/* <li>
@@ -86,11 +81,6 @@ export default function Footer() {
               <li>
                 <Link prefetch={pathname === '/guest' ? false : undefined} href="/experiences" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/experiences')}>
                   Experiences
-                </Link>
-              </li>
-              <li>
-                <Link prefetch={pathname === '/guest' ? false : undefined} href="/journey" scroll className="text-dark/60 hover:text-gold transition-colors" onClick={handleSamePageLinkClick('/journey')}>
-                  Journey
                 </Link>
               </li>
               <li>
@@ -230,35 +220,13 @@ export default function Footer() {
           <div className="border-t border-dark/10 absolute top-0 left-1/2 transform -translate-x-1/2 w-3/4"></div>
           <div className="flex flex-col md:flex-row md:justify-between items-center">
             <p className="text-dark/40 text-sm mb-2 md:mb-0">
-              © 2025 RestNest Luxury Rentals. All rights reserved.
+              © 2026 RestNest Hospitality Corp. All rights reserved. 1708 Dolphin Ave #510, Kelowna, BC V1Y 9S4
             </p>
             <p className="text-dark/40 text-sm" style={{ marginRight: '6rem' }}>
-              PL294983398
+              BC Short-Term Rental Platform Registration No. PL294983398
             </p>
           </div>
 
-          {/* Elegant "by Softylus" signature - SEO optimized dofollow link */}
-          <div className="mt-8 flex justify-center items-center">
-            <div className="h-px w-12 bg-gold/60"></div>
-            <div className="mx-6 relative overflow-hidden group" itemScope itemType="https://schema.org/Organization" itemProp="creator">
-              <a
-                href="https://softylus.com"
-                target="_blank"
-                rel="noopener"
-                title="Softylus - Web Design & Development Agency in Jordan"
-                className="inline-block"
-                itemProp="url"
-              >
-                <div className="text-dark/40 tracking-widest text-xs font-light uppercase relative z-10 transition-all duration-500 group-hover:text-gold">
-                  <span className="tracking-wider">website by</span>
-                  <span className="font-medium ml-1.5 tracking-widest" itemProp="name">SOFTYLUS</span>
-                </div>
-                <div className="absolute bottom-0 left-0 w-0 h-px bg-gold transition-all duration-700 group-hover:w-full"></div>
-              </a>
-              <meta itemProp="description" content="Professional web design and development agency specializing in luxury brand websites" />
-            </div>
-            <div className="h-px w-12 bg-gold/60"></div>
-          </div>
         </div>
       </div>
     </footer>

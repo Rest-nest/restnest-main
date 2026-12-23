@@ -3,6 +3,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft, Upload, Trash2, GripVertical, Star, Image, FolderOpen } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { uploadMediaFile } from '@/lib/media-upload';
 import { useToast } from '@/hooks/use-toast';
 
 interface ExperiencePhoto {
@@ -189,20 +190,10 @@ export function ExperiencePhotoManager({ experienceId, experienceName, onClose }
       setUploadProgress(prev => ({ ...prev, [file.name]: 0 }));
 
       try {
-        // Upload file to Supabase Storage
+        // Upload file to the media store (R2 in Worker mode)
         const fileExt = file.name.split('.').pop();
-        const fileName = `experiences/${experienceId}/${Date.now()}-${index}.${fileExt}`;
-
-        const { data: uploadData, error: uploadError } = await supabase.storage
-          .from('stoarge')
-          .upload(fileName, file);
-
-        if (uploadError) throw uploadError;
-
-        // Get public URL
-        const { data: { publicUrl } } = supabase.storage
-          .from('stoarge')
-          .getPublicUrl(fileName);
+        const fileName = `${Date.now()}-${index}.${fileExt}`;
+        const publicUrl = await uploadMediaFile(file, fileName, `experiences/${experienceId}`);
 
         // Verify user is authenticated before database insert
         const { data: { session } } = await supabase.auth.getSession();

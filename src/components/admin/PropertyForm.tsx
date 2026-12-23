@@ -13,6 +13,7 @@ import { PhotoManager } from './PhotoManager';
 import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
 import { supabase, type SleepRoom } from '@/lib/supabase';
+import { uploadMediaFile } from '@/lib/media-upload';
 import { getNextDisplayOrder } from '@/lib/propertyOrder';
 import { revalidateWebsite, propertyPaths } from '@/lib/revalidate';
 import { useToast } from '@/hooks/use-toast';
@@ -459,17 +460,9 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
     try {
       setSleepRoomUploadingIndex(index);
       const fileExt = file.name.split('.').pop();
-      const fileName = `${savedPropertyId}/sleep-rooms/${Date.now()}-${index}.${fileExt}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('stoarge')
-        .upload(fileName, file);
-
-      if (uploadError) throw uploadError;
-
-      const { data: { publicUrl } } = supabase.storage
-        .from('stoarge')
-        .getPublicUrl(fileName);
+      const fileName = `${Date.now()}-${index}.${fileExt}`;
+      // Upload to the media store (R2 in Worker mode)
+      const publicUrl = await uploadMediaFile(file, fileName, `properties/${savedPropertyId}/sleep-rooms`);
 
       updateSleepRoom(index, 'image_url', publicUrl);
 
@@ -500,24 +493,13 @@ export function PropertyForm({ property, onClose }: PropertyFormProps) {
       // Create unique filename
       const fileExt = file.name.split('.').pop();
       const fileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
-      const filePath = `owner-documents/${fileName}`;
-
-      // Upload to Supabase Storage
-      const { error: uploadError } = await supabase.storage
-        .from('stoarge')
-        .upload(filePath, file);
-
-      if (uploadError) throw uploadError;
-
-      // Get public URL
-      const { data: urlData } = supabase.storage
-        .from('stoarge')
-        .getPublicUrl(filePath);
+      // Upload to the media store (R2 in Worker mode)
+      const publicUrl = await uploadMediaFile(file, fileName, 'owner-documents');
 
       // Add to documents array
       const newDocument: OwnerDocument = {
         name: file.name,
-        url: urlData.publicUrl,
+        url: publicUrl,
         uploaded_at: new Date().toISOString()
       };
 

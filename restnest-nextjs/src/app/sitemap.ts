@@ -1,9 +1,13 @@
 import { MetadataRoute } from 'next'
-import { createServerClient } from '@/lib/supabase-server'
+import { getSitemapContent } from '@/lib/restnest-api'
+// AGENTS.md §5 requires canonical and sitemap URLs to be centralized and environment-aware.
+// This was a second hard-coded copy of the production origin, so a staging build published a
+// sitemap of production URLs. `src/lib/site-url.js` is now the one place it is resolved from,
+// and its default is the production origin, so a build with no override is unchanged.
+import { SITE_URL } from '@/lib/site-url'
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const supabase = createServerClient()
-  const baseUrl = 'https://restnest.ca'
+  const baseUrl = SITE_URL
 
   // Static routes
   const staticRoutes: MetadataRoute.Sitemap = [
@@ -43,18 +47,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: 'monthly',
       priority: 0.5,
     },
-    {
-      url: `${baseUrl}/journey`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/collective-rentals`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
+    // /journey and /collective-rentals were retired 2026-12-17: the routes are gone and
+    // answer 301 (see next.config.js), so they must not be published as live URLs here.
     {
       url: `${baseUrl}/management`,
       lastModified: new Date(),
@@ -100,49 +94,35 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ]
 
   try {
-    // Fetch dynamic routes from Supabase
-    const [propertiesResult, experiencesResult, blogPostsResult] = await Promise.all([
-      supabase
-        .from('properties')
-        .select('slug, updated_at')
-        .eq('status', 'Published')
-        .eq('hidden', false),
-      supabase
-        .from('experiences')
-        .select('slug, updated_at')
-        .eq('status', 'Published'),
-      supabase
-        .from('blog_posts')
-        .select('slug, updated_at')
-        .eq('status', 'Published'),
-    ])
+    // Dynamic routes from the Worker/D1 content API
+    const { properties, experiences, blogPosts } = await getSitemapContent()
 
     // Property routes
     const propertyRoutes: MetadataRoute.Sitemap =
-      propertiesResult.data?.map((property) => ({
+      properties.map((property) => ({
         url: `${baseUrl}/properties/${property.slug}`,
         lastModified: new Date(property.updated_at),
         changeFrequency: 'weekly' as const,
         priority: 0.8,
-      })) || []
+      }))
 
     // Experience routes
     const experienceRoutes: MetadataRoute.Sitemap =
-      experiencesResult.data?.map((experience) => ({
+      experiences.map((experience) => ({
         url: `${baseUrl}/experiences/${experience.slug}`,
         lastModified: new Date(experience.updated_at),
         changeFrequency: 'weekly' as const,
         priority: 0.7,
-      })) || []
+      }))
 
     // Blog routes
     const blogRoutes: MetadataRoute.Sitemap =
-      blogPostsResult.data?.map((post) => ({
+      blogPosts.map((post) => ({
         url: `${baseUrl}/blog/${post.slug}`,
         lastModified: new Date(post.updated_at),
         changeFrequency: 'monthly' as const,
         priority: 0.6,
-      })) || []
+      }))
 
     return [...staticRoutes, ...propertyRoutes, ...experienceRoutes, ...blogRoutes]
   } catch (error) {

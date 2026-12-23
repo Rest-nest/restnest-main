@@ -9,6 +9,7 @@ import { ArrowLeft, Loader2, Save, FileText, Trash2, Paperclip } from 'lucide-re
 import { useOwners } from '@/hooks/useOwners';
 import { toast } from 'sonner';
 import { supabase, type Owner, type OwnerDocument } from '@/lib/supabase';
+import { uploadMediaFile } from '@/lib/media-upload';
 
 interface OwnerFormProps {
   owner?: Owner | null;
@@ -62,21 +63,12 @@ export function OwnerForm({ owner, onClose }: OwnerFormProps) {
       setUploadingDocument(true);
       const fileExt = file.name.split('.').pop();
       const fileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
-      const filePath = `owner-documents/${fileName}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('stoarge')
-        .upload(filePath, file);
-
-      if (uploadError) throw uploadError;
-
-      const { data: urlData } = supabase.storage
-        .from('stoarge')
-        .getPublicUrl(filePath);
+      // Upload to the media store (R2 in Worker mode)
+      const publicUrl = await uploadMediaFile(file, fileName, 'owner-documents');
 
       const newDocument: OwnerDocument = {
         name: file.name,
-        url: urlData.publicUrl,
+        url: publicUrl,
         uploaded_at: new Date().toISOString()
       };
 
