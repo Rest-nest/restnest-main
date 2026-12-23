@@ -1,0 +1,34 @@
+PROD_HEAD=1f09ce78149d4df2c9137134c1142bd48ca55978
+PROD_BRANCH=HEAD
+PROD_SHORT=1f09ce7
+PROD_SUBJECT=feat: extend guest invitations to confirmed stays
+--- porcelain counts:
+     21  D
+     14  M
+     23 ??
+--- total:
+58
+--- deleted:
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_ TERN ICON  - baguette beige.png"
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_ TERN ICON - passport blue.png"
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_ TERN ICON - slate black.png"
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_ TERN ICON - white.png"
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_HORIZONTAL - baguette beige.png"
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_HORIZONTAL - passport blue.png"
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_HORIZONTAL - slate black.png"
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_HORIZONTAL - white.png"
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_PRIMARY - baguette beige.png"
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_PRIMARY - passport blue.png"
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_PRIMARY - slate black.png"
+"restnest-nextjs/public/assets/journey/JO_logo-RGB_PRIMARY - white.png"
+restnest-nextjs/public/assets/journey/journey-icon-black.jpg
+restnest-nextjs/public/assets/journey/journey-icon-navy.jpg
+restnest-nextjs/public/assets/journey/journey-logo-beige.jpg
+restnest-nextjs/public/assets/journey/journey-logo-navy.jpg
+restnest-nextjs/public/assets/journey/journey-logo-stacked.jpg
+restnest-nextjs/src/app/collective-rentals/CollectiveRentalsPageClient.tsx
+restnest-nextjs/src/app/collective-rentals/page.tsx
+restnest-nextjs/src/app/journey/JourneyPageClient.tsx
+restnest-nextjs/src/app/journey/page.tsx
+--- last commit date:
+2026-12-14T10:59:12+03:00

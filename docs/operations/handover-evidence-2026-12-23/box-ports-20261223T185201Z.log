@@ -1,0 +1,11 @@
+LISTEN 0      511        127.0.0.1:3001       0.0.0.0:*    users:(("next-server (v1",pid=2707808,fd=21))                                                                                                                                                                                                                      
+LISTEN 0      511        127.0.0.1:3002       0.0.0.0:*    users:(("next-server (v1",pid=2808574,fd=21))                                                                                                                                                                                                                      
+LISTEN 0      2048       127.0.0.1:7860       0.0.0.0:*    users:(("python",pid=2686342,fd=3))                                                                                                                                                                                                                                
+LISTEN 0      128        127.0.0.1:8645       0.0.0.0:*    users:(("hermes",pid=2138223,fd=11))                                                                                                                                                                                                                               
+--- unit pids:
+restnest-prod MainPID=2808574
+restnest-preview MainPID=2707808
+restnest-image-api MainPID=2686342
+restnest-hermes-proxy MainPID=2138223
+restnest-content-runner MainPID=2437259
+restnest-content-runner-prod MainPID=2802038

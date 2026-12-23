@@ -1,0 +1,41 @@
+=== sites-enabled:
+total 0
+lrwxrwxrwx 1 root root 35 Dec  3 16:52 restnest -> /etc/nginx/sites-available/restnest
+lrwxrwxrwx 1 root root 43 Dec  3 18:42 restnest-preview -> /etc/nginx/sites-available/restnest-preview
+lrwxrwxrwx 1 root root 40 Dec 16 00:57 restnest-prod -> /etc/nginx/sites-available/restnest-prod
+lrwxrwxrwx 1 root root 46 Dec 16 00:57 restnest-prod-admin -> /etc/nginx/sites-available/restnest-prod-admin
+lrwxrwxrwx 1 root root 39 Dec  3 18:16 restnest-tls -> /etc/nginx/sites-available/restnest-tls
+=== conf.d:
+total 4
+-rw-r--r-- 1 root root 1574 Dec 12 15:49 restnest-transport-log.conf
+=== server_name lines across all nginx config:
+100:        proxy_ssl_server_name on;
+123:        proxy_ssl_server_name on;
+147:        proxy_ssl_server_name on;
+17:    server_name restnest.ca www.restnest.ca 77.216.136.111;
+17:scgi_param  SERVER_NAME        $server_name;
+17:uwsgi_param  SERVER_NAME        $server_name;
+23:	# server_names_hash_bucket_size 64;
+23:fastcgi_param  SERVER_NAME        $server_name;
+24:	# server_name_in_redirect off;
+24:fastcgi_param  SERVER_NAME        $server_name;
+34:        proxy_ssl_server_name on;
+44:        proxy_ssl_server_name on;
+46:	server_name _;
+48:        proxy_ssl_server_name on;
+52:        proxy_ssl_server_name on;
+57:        proxy_ssl_server_name on;
+62:        proxy_ssl_server_name on;
+66:        proxy_ssl_server_name on;
+6:    server_name staging.restnest.ca;
+73:        proxy_ssl_server_name on;
+7:    server_name staging.restnest.ca 77.216.136.111 _;
+7:    server_name staging.restnest.ca 77.216.136.111;
+80:        proxy_ssl_server_name on;
+83:#	server_name example.com;
+92:        proxy_ssl_server_name on;
+9:    server_name admin.restnest.ca;
+9:    server_name restnest.ca www.restnest.ca admin.restnest.ca;
+=== plesk vhost dirs:
+=== plesk apache present:
+=== docroots under vhosts (admin):

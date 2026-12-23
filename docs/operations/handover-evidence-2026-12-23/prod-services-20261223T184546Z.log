@@ -1,0 +1,31 @@
+=== systemd units (restnest):
+UNIT FILE                                                        STATE     PRESET
+restnest-content-runner-prod-selftest-2602349-1797438633.service transient -
+restnest-content-runner-prod.service                             enabled   enabled
+restnest-content-runner.service                                  enabled   enabled
+restnest-hermes-proxy.service                                    enabled   enabled
+restnest-image-api.service                                       enabled   enabled
+restnest-preview.service                                         enabled   enabled
+restnest-prod.service                                            enabled   enabled
+restnest-properties-sync.service                                 static    -
+restnest-properties-sync.timer                                   enabled   enabled
+
+9 unit files listed.
+=== enabled+active:
+restnest-content-runner enabled=enabled active=active
+restnest-content-runner-prod enabled=enabled active=active
+restnest-hermes-proxy enabled=enabled active=active
+restnest-image-api enabled=enabled active=active
+restnest-preview enabled=enabled active=active
+restnest-prod enabled=enabled active=active
+restnest-properties-sync enabled=static active=inactive
+=== env-shaped files in prod tree:
+644 1747 2026-12-15 /root/restnest-prod/.env.example
+600 982 2026-12-15 /root/restnest-prod/.env.production
+644 2231 2026-12-15 /root/restnest-prod/restnest-nextjs/.env.example
+600 2859 2026-12-19 /root/restnest-prod/restnest-nextjs/.env.production
+644 581 2026-12-15 /root/restnest-prod/restnest-react/.env.example
+=== nginx vhosts mentioning restnest:
+(none above = no match)
+=== wrangler toml in prod tree:
+(none above = no match)

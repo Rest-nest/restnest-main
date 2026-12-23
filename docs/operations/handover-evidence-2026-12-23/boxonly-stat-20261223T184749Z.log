@@ -1,0 +1,7 @@
+2859 bytes  mode=600  mtime=2026-12-19 18:37:17.496999978 +0100  restnest-nextjs/.env.production
+1902 bytes  mode=644  mtime=2026-12-16 04:50:09.547125728 +0100  restnest-nextjs/src/app/api/analytics/pageview/route.ts
+2537 bytes  mode=644  mtime=2026-12-16 04:50:09.548125722 +0100  restnest-nextjs/src/components/AnalyticsBeacon.tsx
+3290 bytes  mode=644  mtime=2026-12-16 04:50:09.548125722 +0100  restnest-nextjs/src/lib/analytics-track.test.mjs
+3999 bytes  mode=644  mtime=2026-12-16 04:50:09.548125722 +0100  restnest-nextjs/src/lib/analytics-track.ts
+1631 bytes  mode=644  mtime=2026-12-19 18:31:40.243168535 +0100  restnest-nextjs/src/lib/restnest-crm-api.ts
+2565 bytes  mode=644  mtime=2026-12-19 18:31:40.248168503 +0100  src/components/crm/CrmAccessGate.tsx

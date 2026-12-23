@@ -1,0 +1,84 @@
+##### sites-available/restnest
+1:server {
+2:    listen 80 default_server;
+3:    listen [::]:80 default_server;
+7:    server_name staging.restnest.ca 77.216.136.111 _;
+19:    root /var/www/restnest-admin;
+20:    index index.html;
+26:    location ^~ /.well-known/acme-challenge/ {
+28:        try_files $uri =404;
+32:    location /assets/ {
+36:        try_files $uri =404;
+40:    location /auth/ {
+45:        proxy_pass $rn_upstream;
+54:    location /admin/ {
+59:        proxy_pass $rn_upstream;
+68:    location /api/ {
+73:        proxy_pass $rn_upstream;
+88:    location = /health {
+93:        proxy_pass $rn_upstream;
+111:    location ^~ /media/ {
+116:        proxy_pass $rn_upstream;
+135:    location ^~ /crm/ {
+140:        proxy_pass $rn_upstream;
+151:    location / {
+152:        try_files $uri $uri/ /index.html;
+##### sites-available/restnest-preview
+1:server {
+4:    listen 8443 ssl http2;
+5:    listen [::]:8443 ssl http2;
+7:    server_name staging.restnest.ca 77.216.136.111;
+9:    ssl_certificate     /etc/ssl/staging/origin.crt;
+17:    location / {
+18:        proxy_pass http://127.0.0.1:3001;
+##### sites-available/restnest-prod
+6:server {
+7:    listen 80;
+8:    listen [::]:80;
+9:    server_name restnest.ca www.restnest.ca admin.restnest.ca;
+10:    return 301 https://$host$request_uri;
+13:server {
+14:    listen 443 ssl http2;
+15:    listen [::]:443 ssl http2;
+17:    server_name restnest.ca www.restnest.ca 77.216.136.111;
+19:    ssl_certificate     /etc/ssl/prod/origin.crt;
+27:    location / {
+28:        proxy_pass http://127.0.0.1:3002;
+##### sites-available/restnest-prod-admin
+5:server {
+6:    listen 443 ssl http2;
+7:    listen [::]:443 ssl http2;
+9:    server_name admin.restnest.ca;
+11:    ssl_certificate     /etc/ssl/prod/origin.crt;
+17:    root /var/www/restnest-prod-admin;
+18:    index index.html;
+22:    location /assets/ {
+26:        try_files $uri =404;
+29:    location / {
+30:        try_files $uri $uri/ /index.html;
+##### sites-available/restnest-tls
+1:server {
+2:    listen 443 ssl http2;
+3:    listen [::]:443 ssl http2;
+6:    server_name staging.restnest.ca;
+18:    ssl_certificate     /etc/ssl/staging/origin.crt;
+24:    root /var/www/restnest-admin;
+25:    index index.html;
+29:    location /assets/ {
+33:        try_files $uri =404;
+36:    location /auth/ {
+41:        proxy_pass $rn_upstream;
+50:    location /admin/ {
+55:        proxy_pass $rn_upstream;
+68:    location /api/ {
+73:        proxy_pass $rn_upstream;
+88:    location = /health {
+93:        proxy_pass $rn_upstream;
+111:    location ^~ /media/ {
+116:        proxy_pass $rn_upstream;
+135:    location ^~ /crm/ {
+140:        proxy_pass $rn_upstream;
+150:    location / {
+151:        try_files $uri $uri/ /index.html;
+##### conf.d/restnest-transport-log.conf
+15:log_format rn_transport '$time_iso8601 host=$host "$request" status=$status sent=$body_bytes_sent'

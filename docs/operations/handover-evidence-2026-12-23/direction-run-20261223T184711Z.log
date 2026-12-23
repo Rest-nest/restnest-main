@@ -1,0 +1,59 @@
+box_only_added                     27
+      ??             .env.production
+      ??             restnest-nextjs/public/restnest-lake-view-interior.webp
+      ??             restnest-nextjs/public/restnest-pool-twilight.webp
+      UNTRACKED_DIR  restnest-nextjs/src/app/api/owner-enquiries/route.ts
+      UNTRACKED_DIR  restnest-nextjs/src/app/owners/owners-form.tsx
+      UNTRACKED_DIR  restnest-nextjs/src/app/owners/page.tsx
+      ??             restnest-nextjs/src/lib/owner-enquiry-options.ts
+      ??             src/components/admin/ContentAutomationManager.tsx
+      ??             src/components/admin/FirstPartyAnalyticsPanel.tsx
+      UNTRACKED_DIR  src/components/crm/CrmAddClientDialog.tsx
+      UNTRACKED_DIR  src/components/crm/CrmChecklist.tsx
+      UNTRACKED_DIR  src/components/crm/CrmClientDetail.tsx
+      UNTRACKED_DIR  src/components/crm/CrmClients.tsx
+      UNTRACKED_DIR  src/components/crm/CrmPanel.tsx
+      UNTRACKED_DIR  src/components/crm/CrmScriptPanel.tsx
+      UNTRACKED_DIR  src/components/crm/CrmToday.tsx
+      UNTRACKED_DIR  src/components/crm/crm-shared.tsx
+      ??             src/hooks/useContentAutomation.ts
+      ??             src/hooks/useCrmAgents.ts
+      ??             src/hooks/useCrmClient.ts
+      ??             src/hooks/useCrmClients.ts
+      ??             src/hooks/useFirstPartyAnalytics.ts
+      UNTRACKED_DIR  src/lib/crm/api.ts
+      UNTRACKED_DIR  src/lib/crm/pipeline.json
+      UNTRACKED_DIR  src/lib/crm/steps.ts
+      UNTRACKED_DIR  src/lib/crm/types.ts
+      ??             src/lib/restnest-admin.ts
+
+box_edited_and_their_side_moved    9
+      _M             restnest-nextjs/next.config.js
+      _M             restnest-nextjs/src/app/layout.tsx
+      _M             restnest-nextjs/src/app/management/page.tsx
+      _M             restnest-nextjs/src/app/sitemap.ts
+      _M             restnest-nextjs/src/components/Footer.tsx
+      _M             src/App.tsx
+      _M             src/components/admin/BlogManager.tsx
+      _M             src/components/admin/Sidebar.tsx
+      _M             tsconfig.app.json
+
+new_in_nothing                     7
+      ??             restnest-nextjs/.env.production
+      UNTRACKED_DIR  restnest-nextjs/src/app/api/analytics/pageview/route.ts
+      ??             restnest-nextjs/src/components/AnalyticsBeacon.tsx
+      ??             restnest-nextjs/src/lib/analytics-track.test.mjs
+      ??             restnest-nextjs/src/lib/analytics-track.ts
+      ??             restnest-nextjs/src/lib/restnest-crm-api.ts
+      UNTRACKED_DIR  src/components/crm/CrmAccessGate.tsx
+
+box_matches_their_tip              4
+      _M             restnest-nextjs/src/app/contact/contact-form.tsx
+      _M             restnest-nextjs/src/app/globals.css
+      _M             restnest-nextjs/src/app/management/ManagementPageClient.tsx
+      _M             src/components/admin/SEOManager.tsx
+
+box_edited_base_and_tip_agree      1
+      _M             tailwind.config.js
+
+total=48

@@ -1,0 +1,30 @@
+### restnest-prod
+ExecStart=path=/usr/bin/node ; argv[]=/usr/bin/node server.js ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0
+WorkingDirectory=/root/restnest-prod/restnest-nextjs/.next/standalone
+Description=RestNest production site (Next.js standalone, Supabase-backed)
+### restnest-preview
+ExecStart=path=/usr/bin/node ; argv[]=/usr/bin/node server.js ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0
+WorkingDirectory=/root/restnest-main/restnest-nextjs/.next/standalone
+Description=RestNest public site staging preview (Next.js, Supabase-backed)
+### restnest-image-api
+ExecStart=path=/opt/restnest-image-api/venv/bin/python ; argv[]=/opt/restnest-image-api/venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 7860 --timeout-keep-alive 30 ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0
+WorkingDirectory=/opt/restnest-image-api
+Description=RestNest local image API (SDXL-Lightning 8-step, CPU)
+### restnest-hermes-proxy
+ExecStart=path=/home/hermes/.local/bin/hermes ; argv[]=/home/hermes/.local/bin/hermes proxy start --provider nous --host 127.0.0.1 --port 8645 ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0
+WorkingDirectory=
+Description=Hermes OpenAI-compatible proxy (loopback gateway to the agent account's provider credentials)
+### restnest-content-runner
+ExecStart=path=/usr/bin/node ; argv[]=/usr/bin/node /usr/local/lib/restnest-content-runner/run-drafts.mjs ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0
+WorkingDirectory=/var/lib/restnest-content-runner
+Description=RestNest content runner (Hermes drafts into the D1 review queue)
+### restnest-content-runner-prod
+ExecStart=path=/usr/bin/node ; argv[]=/usr/bin/node /usr/local/lib/restnest-content-runner-prod/run-drafts.mjs ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0
+WorkingDirectory=/var/lib/restnest-content-runner-prod
+Description=RestNest content runner (Hermes drafts into the D1 review queue)
+### restnest-properties-sync.timer
+NEXT                          LEFT LAST                            PASSED UNIT                           ACTIVATES
+Sun 2026-12-27 20:06:00 CET 4 days Sun 2026-12-20 20:09:23 CET 2 days ago restnest-properties-sync.timer restnest-properties-sync.service
+
+1 timers listed.
+Pass --all to see loaded but inactive timers, too.
