@@ -47,7 +47,17 @@ The deployed file's own header states it is *"deliberately smaller than the stag
 const API_ORIGIN = (import.meta.env.VITE_RESTNEST_API_ORIGIN || 'https://content.restnest.ca').replace(/\/+$/, '');
 ```
 
-Your merge inverts that default: `VITE_RESTNEST_API_ORIGIN` becomes opt-in and empty means same-origin. **A build from your tree would point the production panel at `admin.restnest.ca` itself, where nginx proxies nothing** (§5.2, `restnest-prod-admin`). Every `/auth/*` and `/crm/*` call would 404.
+Your merge makes the variable opt-in instead, and it has **three** distinct outcomes (`4c0db83:src/lib/restnest-admin.ts:7-13`, `:38-39`):
+
+| `VITE_RESTNEST_API_ORIGIN` | `API_ORIGIN` | Behaviour |
+| --- | --- | --- |
+| unset | `''` | `restnestAdminEnabled()` returns **false** and `restnestFetch` throws `RestNest API origin is not configured` **before any request** — the Worker path is disabled and the panel stays on Supabase |
+| the literal `/` | `window.location.origin` | same-origin |
+| any other value | that value | points there |
+
+So the hazard is not the unset case, it is the `/` case: **a production build with `VITE_RESTNEST_API_ORIGIN=/` sends every `/auth/*` and `/crm/*` call to `admin.restnest.ca` itself, where nginx proxies none of those locations** (§5.2, `restnest-prod-admin`), and each one 404s. Set it to `https://content.restnest.ca`, or add the proxy locations, and the merged tree's file works as is.
+
+*Correction, 2026-12-27:* an earlier draft of this paragraph said unset meant same-origin and that a build from the merged tree would therefore 404. Re-reading the merged file shows unset **disables** the Worker path rather than misrouting it; the 404 needs an explicit `/`.
 
 #### 2.3 `src/components/admin/Sidebar.tsx` — box 10,802 B / 253 lines, your tip 16,376 B / 375 lines, 238 differing diff lines
 
@@ -333,3 +343,5 @@ Four production files were copied out for the §2 comparison. They are read-only
 Repository references were read with `git ls-remote` against `github.com/RestNestHQ/restnest` (read-only) and resolved locally against `c12d928`, `4c0db83` and `1f09ce7`.
 
 One correction worth recording: an earlier pass reported "no nginx vhost mentions restnest on this box". That was wrong — `grep -r` does not follow the symlinks in `sites-enabled`, so it scanned nothing. The corrected measurement is `box-nginx-20261223T184958Z.log` and `box-nginx-directives-20261223T185017Z.log`, and §5.2 reflects it.
+
+A second correction, made 2026-12-27 against `4c0db83:src/lib/restnest-admin.ts:7-13`: §2.2 originally stated that an unset `VITE_RESTNEST_API_ORIGIN` means same-origin in the merged tree, so a build from it would send every `/auth/*` and `/crm/*` call to `admin.restnest.ca` and 404. It does not. Unset leaves `API_ORIGIN=''`, which makes `restnestAdminEnabled()` false and `restnestFetch` throw before any request; same-origin resolution requires the literal `/`. The §2.2 table above is the corrected statement.
