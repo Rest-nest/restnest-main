@@ -1,3 +1,5 @@
+import AnalyticsBeacon from '@/components/AnalyticsBeacon'
+import AnalyticsConsentBanner from '@/components/AnalyticsConsentBanner'
 import type { Metadata } from 'next'
 import { Fragment } from 'react'
 import './globals.css'
@@ -194,6 +196,12 @@ export default function RootLayout({
         />
       </head>
       <body className="bg-white font-sans text-dark overflow-x-hidden">
+        {process.env.NEXT_PUBLIC_FIRST_PARTY_ANALYTICS_ENABLED === 'true' && (
+          <>
+            <AnalyticsConsentBanner />
+            <AnalyticsBeacon />
+          </>
+        )}
         <GlobalEnhancements showDiscountPopup={showDiscountPopup} />
         <div className="noise-overlay"></div>
         <Header enableGuestSignIn={checkoutMode() === 'staging' || hostawayReviewOrigin() !== null} />

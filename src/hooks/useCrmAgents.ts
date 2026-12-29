@@ -7,12 +7,13 @@ import type { CrmAgent } from '@/lib/crm/types';
  * A 403 for non-admins reads as an empty roster plus an error message rather
  * than an unhandled rejection.
  */
-export function useCrmAgents() {
+export function useCrmAgents(enabled = true) {
   const [agents, setAgents] = useState<CrmAgent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const fetchAgents = useCallback(async () => {
+    if (!enabled) return;
     try {
       setLoading(true);
       setError(null);
@@ -22,11 +23,11 @@ export function useCrmAgents() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
     fetchAgents();
   }, [fetchAgents]);
 
-  return { agents, loading, error, refetch: fetchAgents };
+  return { agents: enabled ? agents : [], loading: enabled && loading, error, refetch: fetchAgents };
 }

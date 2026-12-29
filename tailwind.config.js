@@ -17,6 +17,7 @@ export default {
       colors: {
         // RestNest brand colors
         'gold': '#ac9576',
+        'restnest-gold': '#ac9576',
         'dark': '#222933',
         'white': '#ffffff',
         background: 'hsl(var(--background))',

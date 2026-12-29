@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -11,8 +11,12 @@ import {
   type ContentArticle,
   type ContentSettings,
 } from '@/hooks/useContentAutomation';
+import { contentEnabled, contentIdentity } from '@/lib/content-service';
+import type { WorkerSessionUser } from '@/lib/restnest-admin';
 
 type Tab = 'queue' | 'topics' | 'settings';
+
+type GateState = 'checking' | 'denied' | 'forbidden' | 'unreachable' | 'ready';
 
 function statusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
   if (status === 'APPROVED' || status === 'PUBLISHED') return 'default';
@@ -25,7 +29,120 @@ function asList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
+/**
+ * The production admin SPA signs in with Supabase, and the Content Studio
+ * endpoints live on the content Worker (content.restnest.ca). This gate
+ * derives the Worker session from the Supabase session: it sends the Supabase
+ * access token to /auth/bridge, the Worker verifies it server-side and mints
+ * the panel session cookie. No second password - the admin login is the
+ * authorization (D-023).
+ */
 export function ContentAutomationManager() {
+  if (!contentEnabled()) return <ContentStudio user={null} />;
+  return <ContentGate />;
+}
+
+function ContentGate() {
+  const [gate, setGate] = useState<GateState>('checking');
+  const [panelUser, setPanelUser] = useState<WorkerSessionUser | null>(null);
+  const [reachError, setReachError] = useState<string | null>(null);
+
+  const check = useCallback(async () => {
+    setGate('checking');
+    setReachError(null);
+    try {
+      const { user } = await contentIdentity();
+      if (user?.is_admin) {
+        setPanelUser(user);
+        setGate('ready');
+      } else if (user) {
+        // Signed in, but this Worker account may not use the panel.
+        setGate('forbidden');
+      } else {
+        setGate('denied');
+      }
+    } catch (error) {
+      setReachError(error instanceof Error ? error.message : 'Could not reach the content service');
+      setGate('unreachable');
+    }
+  }, []);
+
+  useEffect(() => {
+    void check();
+  }, [check]);
+
+
+  if (gate === 'checking') {
+    return (
+      <div className="flex items-center justify-center py-16 text-gray-500">
+        <Loader2 className="h-5 w-5 animate-spin mr-2" /> Checking the content service session…
+      </div>
+    );
+  }
+
+  if (gate === 'unreachable') {
+    return (
+      <div className="space-y-6">
+        <Card className="border-red-200 bg-red-50">
+          <CardContent className="pt-6 flex items-start gap-3">
+            <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-red-800">Could not reach the content automation service</p>
+              <p className="text-sm text-red-700">{reachError}</p>
+              <p className="text-xs text-red-600">
+                Check the content service connection and retry.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+        <Button variant="outline" size="sm" onClick={() => void check()}>
+          <RefreshCw className="h-4 w-4 mr-2" /> Retry
+        </Button>
+      </div>
+    );
+  }
+
+  if (gate === 'denied') {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Content Studio</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm text-gray-600">
+            Your admin account is not authorized for the Content Studio. Panel access is limited to
+            super admins — ask the owner to set the panel claim on this account.
+          </p>
+          <Button variant="outline" size="sm" onClick={() => void check()}>
+            Retry
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (gate === 'forbidden') {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Content Studio</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm text-gray-600">
+            This content-service account does not have admin access. Sign in with the panel admin account.
+          </p>
+          <Button variant="outline" size="sm" onClick={() => void check()}>
+            Retry
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return <ContentStudio user={panelUser} />;
+}
+
+function ContentStudio({ user }: { user: WorkerSessionUser | null }) {
   const automation = useContentAutomation();
   const [tab, setTab] = useState<Tab>('queue');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -134,6 +251,13 @@ export function ContentAutomationManager() {
         </Button>
       </div>
 
+      {user && <div className="flex items-center justify-between rounded-lg bg-slate-50 px-4 py-2">
+        <span className="text-sm text-gray-600">
+          Content service session (derived from your admin sign-in):{' '}
+          <span className="font-medium text-gray-900">{user?.email ?? user?.id ?? 'panel admin'}</span>
+        </span>
+      </div>}
+
       <Card className="bg-amber-50 border-amber-200">
         <CardContent className="pt-6 flex gap-3">
           <ShieldCheck className="h-6 w-6 text-amber-700 shrink-0" />
@@ -219,12 +343,22 @@ export function ContentAutomationManager() {
                 <CardContent className="p-4 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <span className="font-medium text-sm leading-snug">{article.title}</span>
-                    <Badge variant={statusVariant(article.status)}>{article.status.replace(/_/g, ' ')}</Badge>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {article.auto_approved && (
+                        <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-700">Auto-approved</Badge>
+                      )}
+                      <Badge variant={statusVariant(article.status)}>{article.status.replace(/_/g, ' ')}</Badge>
+                    </div>
                   </div>
                   <p className="text-xs text-gray-500">
                     {article.source_type} · {article.language} · {new Date(article.updated_at).toLocaleDateString()}
                   </p>
-                  {article.approved_by && (
+                  {article.auto_approved && (
+                    <p className="text-xs text-sky-700 flex items-center gap-1">
+                      <ShieldCheck className="h-3 w-3" /> Approved by the brand gate {new Date(article.approved_at || '').toLocaleDateString()}
+                    </p>
+                  )}
+                  {article.approved_by && !article.auto_approved && (
                     <p className="text-xs text-green-700 flex items-center gap-1">
                       <CheckCircle2 className="h-3 w-3" /> Human approved {new Date(article.approved_at || '').toLocaleDateString()}
                     </p>
@@ -259,7 +393,12 @@ export function ContentAutomationManager() {
                         /blog/{detail.slug} · status {detail.status.replace(/_/g, ' ')}
                       </p>
                     </div>
-                    <Badge variant={statusVariant(detail.status)}>{detail.status.replace(/_/g, ' ')}</Badge>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {detail.auto_approved && (
+                        <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-700">Auto-approved</Badge>
+                      )}
+                      <Badge variant={statusVariant(detail.status)}>{detail.status.replace(/_/g, ' ')}</Badge>
+                    </div>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -347,7 +486,7 @@ export function ContentAutomationManager() {
                           </Button>
                         </div>
                         <Button
-                          onClick={() => void act('publish', {}, 'Publish this human-approved article to the blog now?')}
+                          onClick={() => void act('publish', {}, 'Publish this article to the blog now?')}
                           disabled={automation.busy !== null || !detail.blog_post_id}
                         >
                           Publish now
@@ -356,7 +495,7 @@ export function ContentAutomationManager() {
                     )}
                     {detail.status === 'SCHEDULED' && (
                       <Button
-                        onClick={() => void act('publish', {}, 'Publish this scheduled, human-approved article now?')}
+                        onClick={() => void act('publish', {}, 'Publish this scheduled article now?')}
                         disabled={automation.busy !== null}
                       >
                         Publish now
@@ -367,6 +506,11 @@ export function ContentAutomationManager() {
                   {!detail.approved_by && (
                     <p className="text-xs text-amber-700 flex items-center gap-1">
                       <AlertCircle className="h-3 w-3" /> Not approved by a human. Publication is blocked.
+                    </p>
+                  )}
+                  {detail.auto_approved && (
+                    <p className="text-xs text-sky-700 flex items-center gap-1">
+                      <ShieldCheck className="h-3 w-3" /> Auto-approved by the brand gate on {new Date(detail.approved_at || '').toLocaleDateString()}; the runner publishes it on its pacing schedule.
                     </p>
                   )}
                   {detail.blog_post_id && detail.published_at && (
@@ -507,7 +651,7 @@ export function ContentAutomationManager() {
                 checked={draftSettings().generation_enabled ?? false}
                 onChange={(e) => setSettingsDraft({ ...draftSettings(), generation_enabled: e.target.checked })}
               />
-              Enable scheduled draft generation (staging only until approved)
+              Enable scheduled draft generation
             </label>
             <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3">
               <span className="text-sm font-medium">Human approval required</span>

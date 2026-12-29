@@ -121,9 +121,10 @@ export function CrmPanel({ view, onViewChange, initialView = 'today', isAdmin = 
         </nav>
       )}
 
-      {activeView === 'today' && <CrmToday onOpenClient={openClient} />}
+      {activeView === 'today' && <CrmToday isAdmin={isAdmin} onOpenClient={openClient} />}
       {activeView === 'clients' && (
         <CrmClients
+          isAdmin={isAdmin}
           key={agentScope ?? 'all'}
           initialAgentId={agentScope}
           selectedClientId={selectedClientId}

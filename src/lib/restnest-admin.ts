@@ -37,12 +37,17 @@ async function errorMessage(response: Response): Promise<string> {
 }
 
 export async function restnestFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  if (!API_ORIGIN) throw new Error('RestNest API origin is not configured');
+  return requestWorker<T>(API_ORIGIN, path, init);
+}
+
+export async function requestWorker<T>(origin: string, path: string, init: RequestInit = {}): Promise<T> {
+  if (!origin) throw new Error('RestNest API origin is not configured');
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (init.body) headers['Content-Type'] = 'application/json';
-  const response = await fetch(`${API_ORIGIN}${path}`, {
+  const response = await fetch(`${origin}${path}`, {
     ...init,
     credentials: 'include',
+    redirect: 'error',
     headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
   });
   if (!response.ok) throw new RestnestApiError(await errorMessage(response), response.status);

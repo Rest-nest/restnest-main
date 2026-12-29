@@ -25,6 +25,7 @@ import { CrmAddClientDialog } from './CrmAddClientDialog';
 import { ClientCard, statusLabel } from './crm-shared';
 
 interface CrmClientsProps {
+  isAdmin: boolean;
   selectedClientId: string | null;
   onSelectClient: (id: string | null) => void;
   /**
@@ -35,20 +36,22 @@ interface CrmClientsProps {
   initialAgentId?: string | null;
 }
 
-export function CrmClients({ selectedClientId, onSelectClient, initialAgentId }: CrmClientsProps) {
+export function CrmClients({ isAdmin, selectedClientId, onSelectClient, initialAgentId }: CrmClientsProps) {
   // Detail view takes over the whole section when a client is selected.
   // No hooks here — the directory is a separate component so its hooks
   // are not called conditionally (rules-of-hooks).
   if (selectedClientId) {
     return <CrmClientDetail id={selectedClientId} onBack={() => onSelectClient(null)} />;
   }
-  return <CrmClientsDirectory initialAgentId={initialAgentId} onSelectClient={onSelectClient} />;
+  return <CrmClientsDirectory isAdmin={isAdmin} initialAgentId={initialAgentId} onSelectClient={onSelectClient} />;
 }
 
 function CrmClientsDirectory({
+  isAdmin,
   initialAgentId,
   onSelectClient,
 }: {
+  isAdmin: boolean;
   initialAgentId?: string | null;
   onSelectClient: (id: string | null) => void;
 }) {
@@ -61,7 +64,7 @@ function CrmClientsDirectory({
   const [orderFilter, setOrderFilter] = useState('updated');
   const [addOpen, setAddOpen] = useState(false);
 
-  const { agents } = useCrmAgents();
+  const { agents } = useCrmAgents(isAdmin);
 
   const filters: CrmClientFilters = {
     q: searchTerm || undefined,

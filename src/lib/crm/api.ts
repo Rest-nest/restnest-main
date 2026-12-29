@@ -1,10 +1,10 @@
+import { contentEnabled, contentFetch as serviceFetch } from '@/lib/content-service';
 // Owner CRM data layer — dual backend (Phase 1).
 //
-// Worker mode (staging default; VITE_RESTNEST_API_ORIGIN or the same-origin
-// proxy): /crm/* and /admin/crm/* via restnestFetch. The Worker enforces city
+// Full Worker mode or the dedicated VITE_CONTENT_API_ORIGIN integration uses /crm/* and /admin/crm/* via serviceFetch. The Worker enforces city
 // scoping, stage gates, revision concurrency and owners-linking server-side.
 //
-// Supabase mode (production, per D-018): direct table access under permissive
+// Without either Worker origin, use direct table access under permissive
 // RLS. This mode has no agent identity (getAdminRole cannot resolve crm_agents
 // there), so every view is admin-equivalent and the Worker's rules are mirrored
 // client-side: the stage gate via completionState(), owners-linking on 'won',
@@ -16,7 +16,7 @@
 // validates the enum/date/number fields but otherwise trusts the same UI.
 
 import { supabase } from '@/lib/supabase';
-import { RestnestApiError, restnestAdminEnabled, restnestFetch } from '@/lib/restnest-admin';
+import { RestnestApiError } from '@/lib/restnest-admin';
 import {
   CITY_OPTIONS,
   CLIENT_STATUSES,
@@ -369,7 +369,7 @@ async function supabaseGetClientActivities(id: string): Promise<CrmActivity[]> {
 }
 
 export async function listCrmClients(filters: CrmClientFilters = {}): Promise<CrmClientListResult> {
-  if (!restnestAdminEnabled()) return supabaseListClients(filters);
+  if (!contentEnabled()) return supabaseListClients(filters);
   const qs = new URLSearchParams();
   if (filters.status) qs.set('status', filters.status);
   if (filters.stage) qs.set('stage', filters.stage);
@@ -381,14 +381,14 @@ export async function listCrmClients(filters: CrmClientFilters = {}): Promise<Cr
   if (filters.order) qs.set('order', filters.order);
   qs.set('limit', String(filters.limit ?? 50));
   if (filters.offset) qs.set('offset', String(filters.offset));
-  const data = await restnestFetch<{ rows: RawRow[]; total: number }>(`/crm/clients?${qs.toString()}`);
+  const data = await serviceFetch<{ rows: RawRow[]; total: number }>(`/crm/clients?${qs.toString()}`);
   return { clients: (data.rows ?? []).map((row) => normalizeClient(row)!), total: data.total ?? 0 };
 }
 
 export async function getCrmClient(id: string): Promise<CrmClient | null> {
-  if (!restnestAdminEnabled()) return supabaseGetClient(id);
+  if (!contentEnabled()) return supabaseGetClient(id);
   try {
-    const data = await restnestFetch<{ client: RawRow | null }>(`/crm/clients/${encodeURIComponent(id)}`);
+    const data = await serviceFetch<{ client: RawRow | null }>(`/crm/clients/${encodeURIComponent(id)}`);
     return normalizeClient(data.client);
   } catch (error) {
     if (isNotFound(error)) return null;
@@ -397,9 +397,9 @@ export async function getCrmClient(id: string): Promise<CrmClient | null> {
 }
 
 export async function getCrmClientActivities(id: string): Promise<CrmActivity[]> {
-  if (!restnestAdminEnabled()) return supabaseGetClientActivities(id);
+  if (!contentEnabled()) return supabaseGetClientActivities(id);
   try {
-    const data = await restnestFetch<{ activities: CrmActivity[] }>(`/crm/clients/${encodeURIComponent(id)}/activities`);
+    const data = await serviceFetch<{ activities: CrmActivity[] }>(`/crm/clients/${encodeURIComponent(id)}/activities`);
     return data.activities ?? [];
   } catch (error) {
     if (isNotFound(error)) return [];
@@ -646,8 +646,8 @@ async function supabaseChangeStatus(id: string, targetStatus: string, closedReas
 }
 
 export async function createCrmClient(input: CrmClientInput): Promise<CrmClient> {
-  if (!restnestAdminEnabled()) return supabaseCreateClient(input);
-  const data = await restnestFetch<{ client: RawRow }>('/crm/clients', {
+  if (!contentEnabled()) return supabaseCreateClient(input);
+  const data = await serviceFetch<{ client: RawRow }>('/crm/clients', {
     method: 'POST',
     body: JSON.stringify(input),
   });
@@ -655,9 +655,9 @@ export async function createCrmClient(input: CrmClientInput): Promise<CrmClient>
 }
 
 export async function updateCrmClient(id: string, patch: CrmClientPatch): Promise<CrmClient> {
-  if (!restnestAdminEnabled()) return supabaseUpdateClient(id, patch);
+  if (!contentEnabled()) return supabaseUpdateClient(id, patch);
   try {
-    const data = await restnestFetch<{ client: RawRow }>(`/crm/clients/${encodeURIComponent(id)}`, {
+    const data = await serviceFetch<{ client: RawRow }>(`/crm/clients/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     });
@@ -669,9 +669,9 @@ export async function updateCrmClient(id: string, patch: CrmClientPatch): Promis
 }
 
 export async function saveCrmWorkflow(id: string, workflow: Workflow, revision: number): Promise<CrmClient> {
-  if (!restnestAdminEnabled()) return supabaseSaveWorkflow(id, workflow, revision);
+  if (!contentEnabled()) return supabaseSaveWorkflow(id, workflow, revision);
   try {
-    const data = await restnestFetch<{ client: RawRow }>(`/crm/clients/${encodeURIComponent(id)}/workflow`, {
+    const data = await serviceFetch<{ client: RawRow }>(`/crm/clients/${encodeURIComponent(id)}/workflow`, {
       method: 'PUT',
       body: JSON.stringify({ workflow, revision }),
     });
@@ -683,9 +683,9 @@ export async function saveCrmWorkflow(id: string, workflow: Workflow, revision: 
 }
 
 export async function changeCrmStage(id: string, stage: string): Promise<CrmClient> {
-  if (!restnestAdminEnabled()) return supabaseChangeStage(id, stage);
+  if (!contentEnabled()) return supabaseChangeStage(id, stage);
   try {
-    const data = await restnestFetch<{ client: RawRow }>(`/crm/clients/${encodeURIComponent(id)}/stage`, {
+    const data = await serviceFetch<{ client: RawRow }>(`/crm/clients/${encodeURIComponent(id)}/stage`, {
       method: 'POST',
       body: JSON.stringify({ stage }),
     });
@@ -699,16 +699,16 @@ export async function changeCrmStage(id: string, stage: string): Promise<CrmClie
 }
 
 export async function addCrmNote(id: string, note: CrmNoteInput): Promise<void> {
-  if (!restnestAdminEnabled()) return supabaseAddNote(id, note);
-  await restnestFetch<{ ok: boolean }>(`/crm/clients/${encodeURIComponent(id)}/notes`, {
+  if (!contentEnabled()) return supabaseAddNote(id, note);
+  await serviceFetch<{ ok: boolean }>(`/crm/clients/${encodeURIComponent(id)}/notes`, {
     method: 'POST',
     body: JSON.stringify(note),
   });
 }
 
 export async function changeCrmStatus(id: string, status: string, closedReason?: string | null): Promise<CrmClient> {
-  if (!restnestAdminEnabled()) return supabaseChangeStatus(id, status, closedReason);
-  const data = await restnestFetch<{ client: RawRow }>(`/crm/clients/${encodeURIComponent(id)}/status`, {
+  if (!contentEnabled()) return supabaseChangeStatus(id, status, closedReason);
+  const data = await serviceFetch<{ client: RawRow }>(`/crm/clients/${encodeURIComponent(id)}/status`, {
     method: 'POST',
     body: JSON.stringify({ status, closed_reason: closedReason ?? null }),
   });
@@ -729,14 +729,14 @@ async function supabaseListAgents(): Promise<CrmAgent[]> {
 }
 
 export async function listCrmAgents(): Promise<CrmAgent[]> {
-  if (!restnestAdminEnabled()) return supabaseListAgents();
-  const data = await restnestFetch<{ agents: RawRow[] }>('/admin/crm/agents');
+  if (!contentEnabled()) return supabaseListAgents();
+  const data = await serviceFetch<{ agents: RawRow[] }>('/admin/crm/agents');
   return (data.agents ?? []).map((row) => normalizeAgent(row));
 }
 
 export async function createCrmAgent(input: CrmAgentInput): Promise<CrmAgent> {
-  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('Creating agents');
-  const data = await restnestFetch<{ agent: RawRow }>('/admin/crm/agents', {
+  if (!contentEnabled()) throw new CrmApiUnsupportedError('Creating agents');
+  const data = await serviceFetch<{ agent: RawRow }>('/admin/crm/agents', {
     method: 'POST',
     body: JSON.stringify(input),
   });
@@ -744,8 +744,8 @@ export async function createCrmAgent(input: CrmAgentInput): Promise<CrmAgent> {
 }
 
 export async function updateCrmAgent(id: string, patch: CrmAgentPatch): Promise<CrmAgent> {
-  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('Updating agents');
-  const data = await restnestFetch<{ agent: RawRow }>(`/admin/crm/agents/${encodeURIComponent(id)}`, {
+  if (!contentEnabled()) throw new CrmApiUnsupportedError('Updating agents');
+  const data = await serviceFetch<{ agent: RawRow }>(`/admin/crm/agents/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(patch),
   });
@@ -753,8 +753,8 @@ export async function updateCrmAgent(id: string, patch: CrmAgentPatch): Promise<
 }
 
 export async function deleteCrmAgent(id: string): Promise<void> {
-  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('Deleting agents');
-  await restnestFetch<{ ok: boolean }>(`/admin/crm/agents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!contentEnabled()) throw new CrmApiUnsupportedError('Deleting agents');
+  await serviceFetch<{ ok: boolean }>(`/admin/crm/agents/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 // ============================================
@@ -815,13 +815,13 @@ async function supabaseSetRouting(city: string, agentId: string | null): Promise
 }
 
 export async function getCrmRouting(): Promise<CrmRoutingResult> {
-  if (!restnestAdminEnabled()) return supabaseGetRouting();
-  return restnestFetch<CrmRoutingResult>('/admin/crm/routing');
+  if (!contentEnabled()) return supabaseGetRouting();
+  return serviceFetch<CrmRoutingResult>('/admin/crm/routing');
 }
 
 export async function setCrmRouting(city: string, agentId: string | null): Promise<void> {
-  if (!restnestAdminEnabled()) return supabaseSetRouting(city, agentId);
-  await restnestFetch<{ ok: boolean }>(`/admin/crm/routing/${encodeURIComponent(city)}`, {
+  if (!contentEnabled()) return supabaseSetRouting(city, agentId);
+  await serviceFetch<{ ok: boolean }>(`/admin/crm/routing/${encodeURIComponent(city)}`, {
     method: 'PUT',
     body: JSON.stringify({ agent_id: agentId ?? '' }),
   });
@@ -837,9 +837,9 @@ export async function setCrmRouting(city: string, agentId: string | null): Promi
  * disagree with the first — the same call already made for agent management.
  */
 export async function getCrmOverview(options: { city?: string | null } = {}): Promise<CrmOverview> {
-  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('The Sales overview');
+  if (!contentEnabled()) throw new CrmApiUnsupportedError('The Sales overview');
   const query = options.city ? `?city=${encodeURIComponent(options.city)}` : '';
-  return restnestFetch<CrmOverview>(`/crm/overview${query}`);
+  return serviceFetch<CrmOverview>(`/crm/overview${query}`);
 }
 
 function normalizePhotographer(row: RawRow): CrmPhotographer {
@@ -870,22 +870,22 @@ function normalizePhotographer(row: RawRow): CrmPhotographer {
 
 /** The directory an agent sees when arranging a shoot (active rows only). */
 export async function listCrmPhotographers(city?: string | null): Promise<CrmPhotographer[]> {
-  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('The photographer directory');
+  if (!contentEnabled()) throw new CrmApiUnsupportedError('The photographer directory');
   const query = city ? `?city=${encodeURIComponent(city)}` : '';
-  const data = await restnestFetch<{ photographers: RawRow[] }>(`/crm/photographers${query}`);
+  const data = await serviceFetch<{ photographers: RawRow[] }>(`/crm/photographers${query}`);
   return (data.photographers ?? []).map((row) => normalizePhotographer(row));
 }
 
 /** The full directory, retired rows included (Team view). */
 export async function listAdminCrmPhotographers(): Promise<CrmPhotographer[]> {
-  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('The photographer directory');
-  const data = await restnestFetch<{ photographers: RawRow[] }>('/admin/crm/photographers');
+  if (!contentEnabled()) throw new CrmApiUnsupportedError('The photographer directory');
+  const data = await serviceFetch<{ photographers: RawRow[] }>('/admin/crm/photographers');
   return (data.photographers ?? []).map((row) => normalizePhotographer(row));
 }
 
 export async function createCrmPhotographer(input: CrmPhotographerInput): Promise<CrmPhotographer> {
-  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('Creating photographers');
-  const data = await restnestFetch<{ photographer: RawRow }>('/admin/crm/photographers', {
+  if (!contentEnabled()) throw new CrmApiUnsupportedError('Creating photographers');
+  const data = await serviceFetch<{ photographer: RawRow }>('/admin/crm/photographers', {
     method: 'POST',
     body: JSON.stringify(input),
   });
@@ -893,8 +893,8 @@ export async function createCrmPhotographer(input: CrmPhotographerInput): Promis
 }
 
 export async function updateCrmPhotographer(id: string, patch: CrmPhotographerPatch): Promise<CrmPhotographer> {
-  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('Updating photographers');
-  const data = await restnestFetch<{ photographer: RawRow }>(`/admin/crm/photographers/${encodeURIComponent(id)}`, {
+  if (!contentEnabled()) throw new CrmApiUnsupportedError('Updating photographers');
+  const data = await serviceFetch<{ photographer: RawRow }>(`/admin/crm/photographers/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(patch),
   });
@@ -902,6 +902,6 @@ export async function updateCrmPhotographer(id: string, patch: CrmPhotographerPa
 }
 
 export async function deleteCrmPhotographer(id: string): Promise<void> {
-  if (!restnestAdminEnabled()) throw new CrmApiUnsupportedError('Deleting photographers');
-  await restnestFetch<{ ok: boolean }>(`/admin/crm/photographers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!contentEnabled()) throw new CrmApiUnsupportedError('Deleting photographers');
+  await serviceFetch<{ ok: boolean }>(`/admin/crm/photographers/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

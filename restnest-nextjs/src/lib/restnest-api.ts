@@ -18,9 +18,9 @@ async function apiFetch<T>(path: string): Promise<T> {
   return (await response.json()) as T
 }
 
-export async function apiPost<T>(path: string, body: unknown): Promise<T> {
-  if (!workerOrigin) throw new Error('RESTNEST_API_ORIGIN is required for Worker requests')
-  const response = await fetch(`${workerOrigin}${path}`, {
+export async function apiPost<T>(path: string, body: unknown, origin = workerOrigin): Promise<T> {
+  if (!origin) throw new Error('RESTNEST_API_ORIGIN is required for Worker requests')
+  const response = await fetch(`${origin}${path}`, {
     method: 'POST',
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },

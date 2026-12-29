@@ -1,3 +1,4 @@
+import { analyticsPages } from '@/lib/analytics-pages';
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 
@@ -79,17 +80,12 @@ export function useAnalytics(days: number = 30, customStartDate?: string, custom
         startDate.setHours(0, 0, 0, 0);
       }
 
-      // Fetch all page views data at once for better performance
-      const { data: pageViewsData, error } = await supabase
+      const views = await analyticsPages((start, end) => supabase
         .from('page_views')
         .select('viewed_at, visitor_id, page_path, page_title, duration_seconds, country, city')
         .gte('viewed_at', startDate.toISOString())
         .lte('viewed_at', endDate.toISOString())
-        .order('viewed_at', { ascending: true });
-
-      if (error) throw error;
-
-      const views = pageViewsData || [];
+        .order('viewed_at').order('id').range(start, end));
 
       // Calculate overview stats
       const totalPageViews = views.length;
@@ -239,10 +235,10 @@ export function useTodayStats() {
         const startOfToday = new Date();
         startOfToday.setHours(0, 0, 0, 0);
 
-        const { data } = await supabase
+        const data = await analyticsPages((start, end) => supabase
           .from('page_views')
           .select('visitor_id')
-          .gte('viewed_at', startOfToday.toISOString());
+          .gte('viewed_at', startOfToday.toISOString()).order('id').range(start, end));
 
         const views = data?.length || 0;
         const visitors = new Set(data?.map(v => v.visitor_id) || []).size;
@@ -284,11 +280,11 @@ export function useEntityAnalytics(entityType: 'property' | 'blog' | 'experience
       try {
         setLoading(true);
 
-        const { data } = await supabase
+        const data = await analyticsPages((start, end) => supabase
           .from('page_views')
           .select('visitor_id, duration_seconds')
           .eq('entity_type', entityType)
-          .eq('entity_id', entityId);
+          .eq('entity_id', entityId).order('id').range(start, end));
 
         const views = data?.length || 0;
         const visitors = new Set(data?.map(v => v.visitor_id) || []).size;

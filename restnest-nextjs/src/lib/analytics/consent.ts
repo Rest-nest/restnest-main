@@ -31,7 +31,7 @@ export function readConsent(): AnalyticsConsent | null {
 }
 
 export function hasConsentDecision(): boolean {
-  return readConsent() !== null
+  return readConsent()?.policyVersion === CONSENT_POLICY_VERSION
 }
 
 export function hasAnalyticsConsent(): boolean {

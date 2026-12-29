@@ -55,10 +55,11 @@ const BUCKET_TEXT: Record<string, string> = {
 };
 
 interface CrmTodayProps {
+  isAdmin: boolean;
   onOpenClient: (id: string) => void;
 }
 
-export function CrmToday({ onOpenClient }: CrmTodayProps) {
+export function CrmToday({ isAdmin, onOpenClient }: CrmTodayProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [cityFilter, setCityFilter] = useState('all');
   const [stageFilter, setStageFilter] = useState('all');
@@ -68,7 +69,7 @@ export function CrmToday({ onOpenClient }: CrmTodayProps) {
 
   // Admins get the agent filter; an agent's list is already scoped to themselves
   // server-side, and their /admin/crm/agents call returns nothing usable.
-  const { agents } = useCrmAgents();
+  const { agents } = useCrmAgents(isAdmin);
   const showAgentFilter = agents.some((a) => a.is_active);
 
   // Main list: clients in due order (overdue first). The group tabs cut this list

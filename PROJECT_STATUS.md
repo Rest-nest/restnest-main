@@ -1,5 +1,11 @@
 # RestNest Project Status
 
+## Production handover integration
+
+The source changes from the December 27 archive are integrated for isolated testing.
+See [configuration and verification](docs/operations/HQ_HANDOVER_INTEGRATION.md).
+Live service access, the publishing runner and production data remain unverified.
+
 ## RestNestHQ integration (22df1a2 + c12d928)
 
 Both histories are preserved. The notes below describe the imported environment.

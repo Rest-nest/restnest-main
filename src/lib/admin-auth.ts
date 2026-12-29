@@ -1,3 +1,4 @@
+import { endContentSession, hybridMode, contentIdentity } from './content-service';
 import { supabase, supConfigured } from './supabase';
 import {
   restnestAdminEnabled,
@@ -77,6 +78,7 @@ export async function signOutAdmin(): Promise<void> {
     notifyAuthChanged();
     return;
   }
+  await endContentSession().catch(() => undefined);
   await supabase.auth.signOut();
 }
 
@@ -108,14 +110,19 @@ export async function getAdminRole(user: AdminSessionUser): Promise<AdminSession
     if (user.crm?.agentId) return 'agent';
     return 'admin';
   }
-  // Supabase mode: agents are not resolvable here in Phase 1 (staging D1 only),
-  // so this branch keeps the admin_user_roles lookup unchanged.
+  // Keep local admin roles authoritative. In hybrid mode the Worker identifies agents.
   if (!supConfigured) return 'super_admin';
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('admin_user_roles')
     .select('role')
     .eq('user_id', user.id)
     .maybeSingle();
+  if (hybridMode) {
+    if (error) throw error;
+    if (data?.role === 'super_admin' || data?.role === 'admin') return data.role;
+    if ((await contentIdentity()).crm?.agentId) return 'agent';
+    throw new Error('No dashboard role');
+  }
   // No row (or table not migrated yet) means super admin, matching existing behavior.
   return data?.role === 'admin' ? 'admin' : 'super_admin';
 }
