@@ -44,6 +44,15 @@ export function hostawayCardSetupOrigin(env: Record<string, string | undefined> 
   return hostawayReviewOrigin(env) && hostawayCheckoutOrigin(env)
 }
 
+export function directCardCheckoutOrigin(env: Record<string, string | undefined> = process.env) {
+  if (env.RESTNEST_DIRECT_CARD_ENABLED !== 'true' || !env.STRIPE_DIRECT_WEBHOOK_SECRET?.startsWith('whsec_')) return null
+  return hostawayCardSetupOrigin(env)
+}
+
+export function inquiryCardCheckoutOrigin(env: Record<string, string | undefined> = process.env) {
+  return env.HOSTAWAY_INQUIRY_SAVE_CARD_ENABLED === 'true' ? hostawayCardSetupOrigin(env) : null
+}
+
 export function hostawayEtransferSettings(env: Record<string, string | undefined> = process.env) {
   const origin = hostawayReviewOrigin(env) && hostawayCheckoutOrigin(env)
   const email = env.HOSTAWAY_ETRANSFER_EMAIL?.trim()

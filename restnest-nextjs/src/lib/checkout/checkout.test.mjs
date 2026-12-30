@@ -3,15 +3,41 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkoutMode, hostawayCheckoutOrigin, hostawayReviewOrigin } from './config.ts'
+import { checkoutMode, directCardCheckoutOrigin, hostawayCheckoutOrigin, hostawayReviewOrigin } from './config.ts'
 import { DEMO_PROPERTY, selection, owned, balanceDueDate, publicAttempt, mockQuote, prepare, confirm, authenticate, reconcile, RETENTION_MS } from './domain.ts'
 import { MockCheckoutStore } from './store.ts'
 import { CheckoutService } from './service.ts'
 import { hostawayCrmStatus, normalizeFinancials } from './financials.ts'
 import { checkPaymentEvidence } from '../../../scripts/hostaway-payment-evidence.mjs'
-import { hostawayPaymentState, hostawayTransferState, initialChargeMatches } from './hostaway-payment-state.ts'
+import { hasOpenHostawayCharge, hostawayPaymentState, hostawayTransferState, initialChargeMatches } from './hostaway-payment-state.ts'
 import { hostawayCardSetupOrigin, hostawayEtransferSettings } from './config.ts'
 import { hostawayCreditComponent, liveCreditLimit, validLiveCredit } from './hostaway-credit.ts'
+
+test('direct collection requires the live site configuration and a dedicated Stripe webhook', () => {
+  const env = {
+    CHECKOUT_MODE: 'hostaway', CHECKOUT_ORIGIN: 'https://restnest.ca',
+    HOSTAWAY_CHECKOUT_REVIEW_ENABLED: 'true', HOSTAWAY_ONSITE_CHECKOUT_ENABLED: 'true',
+    HOSTAWAY_RESERVATION_WRITES_ENABLED: 'true', HOSTAWAY_CHECKOUT_IDEMPOTENCY_SECRET: 'a'.repeat(64),
+    STRIPE_SECRET_KEY: 'rk_live_example', STRIPE_PUBLISHABLE_KEY: 'pk_live_example',
+  }
+  assert.equal(directCardCheckoutOrigin(env), null)
+  assert.equal(directCardCheckoutOrigin({ ...env, RESTNEST_DIRECT_CARD_ENABLED: 'true' }), null)
+  assert.equal(directCardCheckoutOrigin({ ...env, RESTNEST_DIRECT_CARD_ENABLED: 'true', STRIPE_DIRECT_WEBHOOK_SECRET: 'whsec_example' }), env.CHECKOUT_ORIGIN)
+  assert.equal(directCardCheckoutOrigin({
+    ...env, RESTNEST_DIRECT_CARD_ENABLED: 'true', STRIPE_DIRECT_WEBHOOK_SECRET: 'whsec_example', STRIPE_SECRET_KEY: 'sk_test_example',
+  }), null)
+})
+
+test('balance collection treats pending, failed and unknown charges as blocking', () => {
+  for (const status of ['awaiting', 'failed', 'paused', 'processing', undefined]) {
+    assert.equal(hasOpenHostawayCharge({ type: 'charge', status }), true)
+  }
+  for (const status of ['paid', 'succeeded', 'cancelled', 'refunded']) {
+    assert.equal(hasOpenHostawayCharge({ type: 'charge', status }), false)
+  }
+  assert.equal(hasOpenHostawayCharge({ type: 'preAuth', status: 'awaitingHold' }), false)
+  assert.equal(hasOpenHostawayCharge({ type: 'refund', status: 'paid' }), false)
+})
 
 test('live transfer credits use eligible accommodation and reduce the Hostaway price in exact cents', () => {
   const quote = { totalCents: 120000, components: [

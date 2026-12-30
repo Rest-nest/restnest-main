@@ -58,3 +58,9 @@ export function hostawayPaymentState(reservation: ReservationPayment, expected: 
   if (expected.dueCents < expected.totalCents && label === 'partiallypaid') return 'deposit_paid'
   return 'pending'
 }
+
+export function hasOpenHostawayCharge(charge: { type?: string | null; status?: string | null }) {
+  const type = String(charge.type).toLowerCase()
+  return type !== 'refund' && type !== 'preauth'
+    && !['paid', 'succeeded', 'cancelled', 'canceled', 'refunded'].includes(String(charge.status).toLowerCase())
+}

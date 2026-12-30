@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { apiPost } from '@/lib/restnest-api'
+import { createServerClient } from '@/lib/supabase-server'
+import { apiPost, workerOrigin } from '@/lib/restnest-api'
 
 export async function POST(request: NextRequest) {
   try {
@@ -33,6 +34,11 @@ export async function POST(request: NextRequest) {
       status: body.status || 'new',
     }
 
+    if (!workerOrigin) {
+      const { data, error } = await createServerClient().from('inquiries').insert(inquiryPayload).select('id').single()
+      if (error) return NextResponse.json({ error: 'Failed to save inquiry' }, { status: 500 })
+      return NextResponse.json({ success: true, inquiryId: data.id })
+    }
     const data = await apiPost<{ success?: boolean; inquiryId?: string }>('/api/inquiries', inquiryPayload)
     if (!data.inquiryId) {
       return NextResponse.json({ error: 'Failed to save inquiry' }, { status: 500 })

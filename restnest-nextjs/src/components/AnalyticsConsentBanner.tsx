@@ -35,6 +35,11 @@ export default function AnalyticsConsentBanner() {
     setBusy(true)
     setAnalyticsConsent(granted)
     setVisible(false)
+    // The Supabase recorder uses local consent. Only the full Worker has a consent API.
+    if (process.env.NEXT_PUBLIC_SYNC_ANALYTICS_CONSENT !== 'true') {
+      setBusy(false)
+      return
+    }
     try {
       await fetch('/api/analytics/consent', {
         method: 'POST',
@@ -64,7 +69,7 @@ export default function AnalyticsConsentBanner() {
     >
       <div className="mx-auto flex max-w-6xl flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <p className="max-w-3xl text-sm leading-relaxed text-white/80">
-          We use first-party analytics to understand site usage. We only load analytics after your
+          We use first-party analytics to understand site usage. We only record these page views after your
           consent. Read our <a className="text-[#C9A14A] underline" href="/privacy-policy">privacy policy</a>.
         </p>
         <div className="flex shrink-0 gap-2">

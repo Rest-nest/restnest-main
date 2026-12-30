@@ -4,15 +4,11 @@ import type {
   Property,
 } from '@/lib/supabase-server'
 
-/**
- * Public content API backed by the Cloudflare Worker + D1 (restnest-staging-api).
- * Reads used by the marketing site are served from D1; Supabase is no longer
- * required for the public pages.
- */
-const API_ORIGIN = (process.env.RESTNEST_API_ORIGIN || 'https://restnest-staging-api.restnest.workers.dev').replace(/\/$/, '')
+export const workerOrigin = process.env.RESTNEST_API_ORIGIN?.trim().replace(/\/$/, '')
 
 async function apiFetch<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_ORIGIN}${path}`, {
+  if (!workerOrigin) throw new Error('RESTNEST_API_ORIGIN is required for Worker requests')
+  const response = await fetch(`${workerOrigin}${path}`, {
     // Matches the page-level `revalidate = 60` so marketing pages stay
     // statically generated instead of becoming request-time dynamic.
     next: { revalidate: 60 },
@@ -22,8 +18,9 @@ async function apiFetch<T>(path: string): Promise<T> {
   return (await response.json()) as T
 }
 
-export async function apiPost<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(`${API_ORIGIN}${path}`, {
+export async function apiPost<T>(path: string, body: unknown, origin = workerOrigin): Promise<T> {
+  if (!origin) throw new Error('RESTNEST_API_ORIGIN is required for Worker requests')
+  const response = await fetch(`${origin}${path}`, {
     method: 'POST',
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -165,6 +162,13 @@ export async function getAllSeoSettings(): Promise<Record<string, unknown>[]> {
 }
 
 export async function getSitemapContent() {
+  if (!workerOrigin) {
+    const db = await import('./supabase-content')
+    const [properties, experiences, blogPosts] = await Promise.all([
+      db.getAllProperties(), db.getAllExperiences(), db.getAllBlogPosts(),
+    ])
+    return { properties, experiences, blogPosts }
+  }
   const [properties, experiences, blogPosts] = await Promise.all([
     getAllProperties(),
     getAllExperiences(),

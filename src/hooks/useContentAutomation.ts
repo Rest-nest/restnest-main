@@ -1,6 +1,7 @@
+import { contentEnabled, contentFetch as serviceFetch } from '@/lib/content-service';
 import { useCallback, useEffect, useState } from 'react';
 import { automationFetch } from '@/lib/automation-api';
-import { restnestAdminEnabled, restnestFetch } from '@/lib/restnest-admin';
+
 
 export interface ContentTopic {
   id: string;
@@ -19,6 +20,7 @@ export interface ContentArticle {
   status: string;
   source_type: string;
   language: string;
+  auto_approved?: boolean;
   approved_by: string | null;
   approved_at: string | null;
   published_at: string | null;
@@ -83,19 +85,19 @@ export interface ContentJob {
  *
  * Worker mode is the staging topology: the Worker's own /admin/content/* routes
  * read and write D1, and the browser's first-party restnest_session cookie is the
- * credential (restnestFetch sends it with credentials: 'include').
+ * credential (serviceFetch sends it with credentials: 'include').
  *
  * The legacy branch stays so an admin-server build pointed at Supabase still
  * compiles and runs; it needs the /api/admin/content/* prefix and a Bearer token
  * from the automation bootstrap. Nothing in this hook pretends both are live --
  * the error text a failed request surfaces comes from whichever transport ran.
  */
-const workerMode = restnestAdminEnabled();
+const workerMode = contentEnabled();
 const WORKER_PREFIX = '/admin/content';
 const LEGACY_PREFIX = '/api/admin/content';
 
 function contentFetch<T>(route: string, init?: RequestInit): Promise<T> {
-  if (workerMode) return restnestFetch<T>(`${WORKER_PREFIX}${route}`, init);
+  if (workerMode) return serviceFetch<T>(`${WORKER_PREFIX}${route}`, init);
   return automationFetch<T>(`${LEGACY_PREFIX}${route}`, init);
 }
 

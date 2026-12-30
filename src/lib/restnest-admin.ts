@@ -3,14 +3,11 @@
 // Opt in with VITE_RESTNEST_API_ORIGIN. When it is unset the admin app keeps
 // using Supabase, so the existing deployment is unaffected.
 
-// Default to the page's own origin so the admin talks to the Worker through the
-// same-origin nginx proxy (first-party cookies, no CORS). Override with
-// VITE_RESTNEST_API_ORIGIN to point at a Worker host directly.
-const DEFAULT_API_ORIGIN =
-  typeof window !== 'undefined' && window.location?.origin
-    ? window.location.origin
-    : 'https://restnest-staging-api.restnest.workers.dev';
-const API_ORIGIN = (import.meta.env.VITE_RESTNEST_API_ORIGIN || DEFAULT_API_ORIGIN as string).replace(/\/$/, '');
+// Set the origin to "/" for a same-origin Worker proxy.
+const configuredOrigin = import.meta.env.VITE_RESTNEST_API_ORIGIN?.trim();
+const API_ORIGIN = configuredOrigin === '/'
+  ? window.location.origin
+  : (configuredOrigin || '').replace(/\/$/, '');
 
 export function restnestAdminEnabled(): boolean {
   return Boolean(API_ORIGIN);
@@ -40,12 +37,17 @@ async function errorMessage(response: Response): Promise<string> {
 }
 
 export async function restnestFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  if (!API_ORIGIN) throw new Error('RestNest API origin is not configured');
+  return requestWorker<T>(API_ORIGIN, path, init);
+}
+
+export async function requestWorker<T>(origin: string, path: string, init: RequestInit = {}): Promise<T> {
+  if (!origin) throw new Error('RestNest API origin is not configured');
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (init.body) headers['Content-Type'] = 'application/json';
-  const response = await fetch(`${API_ORIGIN}${path}`, {
+  const response = await fetch(`${origin}${path}`, {
     ...init,
     credentials: 'include',
+    redirect: 'error',
     headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
   });
   if (!response.ok) throw new RestnestApiError(await errorMessage(response), response.status);

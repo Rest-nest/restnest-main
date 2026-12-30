@@ -90,12 +90,12 @@ export default function GuestSavedCards() {
   return (
     <article className={styles.paymentPanel}>
       <div className={`${styles.paymentPanelHeading} ${styles.savedCardsHeading}`}>
-        <h3>Saved cards</h3>
+        <h3>Cards for future bookings</h3>
         <button ref={addButton} type="button" className={styles.signOut} disabled={busy} onClick={() => void addCard()}>
           <span aria-hidden="true">+</span> {busy ? 'Opening Stripe…' : 'Add a card'}
         </button>
       </div>
-      <p className={styles.paymentHint}>{live ? 'Save a card with Stripe for future checkouts. Removing a saved card does not change payments already scheduled for a booking.' : 'Save a test card with Stripe Sandbox for future checkouts.'}</p>
+      <p className={styles.paymentHint}>{live ? 'Save a card for future RestNest checkouts. Any scheduled booking payments stay in place if you remove a card here.' : 'Save a test card with Stripe Sandbox for future checkouts.'}</p>
       {cards?.length ? (
         <ul className={styles.savedCardsList}>
           {cards.map(card => (
@@ -117,7 +117,7 @@ export default function GuestSavedCards() {
             </li>
           ))}
         </ul>
-      ) : cards ? <p className={styles.savedCardsEmpty}>No cards saved yet.</p> : null}
+      ) : cards ? <p className={styles.savedCardsEmpty}>No cards saved for future bookings.</p> : null}
       {notice ? <p role="status" className={styles.paymentHint}>{notice}</p> : null}
       {error ? <p role="alert" className={styles.savedCardsError}>{error}</p> : null}
 

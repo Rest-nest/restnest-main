@@ -5,7 +5,7 @@ import Stripe from 'stripe'
 import { guestPortalStore } from '@/lib/guest-portal/store'
 import { syncHostawayCrmBooking } from '@/lib/guest-portal/hostaway-crm'
 import { CheckoutError, type GuestContact, type Quote } from './domain'
-import { attachHostawayCheckoutCard, createHostawayCheckoutInquiry, hostawayStripeKey, readHostawayCheckoutCharges, readHostawayCheckoutReservation } from './hostaway'
+import { attachHostawayCheckoutCard, createHostawayCheckoutInquiry, readHostawayCheckoutCharges, readHostawayCheckoutReservation, requireHostawayLiveStripe } from './hostaway'
 import { hostawayPaymentState, hostawayTransferState, initialChargeMatches } from './hostaway-payment-state'
 import { findLiveCheckoutCustomer } from './stripe'
 import { settleTransferCredit } from './hostaway-transfer-rewards'
@@ -13,10 +13,10 @@ import { settleTransferCredit } from './hostaway-transfer-rewards'
 const digest = (input: string) => createHmac('sha256', process.env.HOSTAWAY_CHECKOUT_IDEMPOTENCY_SECRET!).update(input).digest('hex')
 const table = () => guestPortalStore().from('hostaway_checkout_handoffs')
 const stripe = () => new Stripe(process.env.STRIPE_SECRET_KEY!)
-const sessionToken = (attemptId: string) => digest(`access:${attemptId}`)
-type Review = { quote: Quote; listingId: number; dueCents: number; balanceDate: string | null }
+export const sessionToken = (attemptId: string) => digest(`access:${attemptId}`)
+export type Review = { quote: Quote; listingId: number; dueCents: number; balanceDate: string | null }
 
-function validateToken(body: Record<string, unknown>) {
+export function validateToken(body: Record<string, unknown>) {
   const { attemptId, token } = body
   if (typeof attemptId !== 'string' || !/^[a-f0-9-]{36}$/.test(attemptId)
     || typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)
@@ -26,15 +26,20 @@ function validateToken(body: Record<string, unknown>) {
   return attemptId
 }
 
-const reviewHash = (review: Review, guest: GuestContact) => digest(JSON.stringify({
+export const reviewHash = (review: Review, guest: GuestContact) => digest(JSON.stringify({
   propertyId: review.quote.propertyId, listingId: review.listingId, checkIn: review.quote.checkIn, checkOut: review.quote.checkOut,
   guests: review.quote.guests, addOns: [...(review.quote.selectedAddOns ?? [])].sort((a, b) => a.id - b.id),
   total: review.quote.totalCents, due: review.dueCents, balanceDate: review.balanceDate, guest,
 }))
 
+export const checkoutFingerprint = (review: Review, guest: GuestContact) =>
+  digest(JSON.stringify(['reservation', review.listingId, review.quote.checkIn, review.quote.checkOut, guest.email]))
+
 export async function prepareHostawayCard(review: Review, guest: GuestContact, verifiedEmail: string | null, origin: string) {
-  const publishableKey = await hostawayStripeKey(review.listingId)
-  if (publishableKey !== process.env.STRIPE_PUBLISHABLE_KEY) throw new CheckoutError('The payment accounts do not match.', 503)
+  const publishableKey = process.env.STRIPE_PUBLISHABLE_KEY
+  if (!publishableKey?.startsWith('pk_live_')) throw new CheckoutError('Card setup is unavailable.', 503)
+  // Hostaway exposes a Connect key. Stripe Elements must use the merchant key for the SetupIntent created below.
+  await requireHostawayLiveStripe(review.listingId)
   const attemptId = randomUUID()
   const client = stripe()
   const customer = verifiedEmail === guest.email ? await findLiveCheckoutCustomer(client, verifiedEmail, origin) : null
@@ -65,8 +70,9 @@ export async function readHostawayCheckoutStatus(body: Record<string, unknown>, 
   const { data, error } = await table().select('reservation_id,listing_id,payment_expected_cents,total_cents,balance_due_date,submitted_at,payment_method,transfer_email,reward_state').eq('attempt_id', attemptId).maybeSingle()
   if (error) throw error
   if (!data || Number(data.listing_id) !== listingId) return { state: 'not_submitted' }
-  if (!data.reservation_id || !data.submitted_at) return { state: 'needs_review' }
+  if (!data.reservation_id) return { state: 'needs_review' }
   const reservationId = Number(data.reservation_id)
+  if (!data.submitted_at) return { reservationId, state: 'needs_review' }
   const reservation = await readHostawayCheckoutReservation(reservationId)
   const expected = {
     reservationId, listingId: Number(data.listing_id), totalCents: Number(data.total_cents), dueCents: Number(data.payment_expected_cents),
@@ -110,7 +116,7 @@ async function createHostawayAttempt(body: Record<string, unknown>, attemptId: s
   financeField: unknown, method: { card: string } | { transferEmail: string; points: number }) {
   if (!Array.isArray(financeField) || !financeField.length) throw new CheckoutError('Hostaway did not return booking price details.', 409)
   const isTransfer = 'transferEmail' in method
-  const fingerprint = digest(JSON.stringify(['reservation', review.listingId, review.quote.checkIn, review.quote.checkOut, guest.email]))
+  const fingerprint = checkoutFingerprint(review, guest)
   const { error: claimError } = isTransfer && method.points > 0
     ? await guestPortalStore().rpc('claim_hostaway_transfer_credit', {
       p_fingerprint: fingerprint, p_attempt_id: attemptId, p_listing_id: review.listingId,
@@ -145,8 +151,13 @@ async function createHostawayAttempt(body: Record<string, unknown>, attemptId: s
     return { reservationId, state: 'needs_review' }
   }
   if ('card' in method) {
-    const card = await attachHostawayCheckoutCard(reservationId, method.card)
-    if (card?.reservationId !== reservationId || card?.paymentProvider !== 'stripe') return { reservationId, state: 'needs_review' }
+    try {
+      const card = await attachHostawayCheckoutCard(reservationId, method.card)
+      if (card?.reservationId !== reservationId || card?.paymentProvider !== 'stripe') return { reservationId, state: 'needs_review' }
+    } catch {
+      console.error('Hostaway Stripe card attachment could not be verified', { reservationId, listingId: review.listingId })
+      return { reservationId, state: 'needs_review' }
+    }
   }
 
   const { error: submittedError } = await table().update({ submitted_at: new Date().toISOString() }).eq('attempt_id', attemptId)

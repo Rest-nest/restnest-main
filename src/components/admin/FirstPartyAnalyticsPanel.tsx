@@ -15,8 +15,10 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export function FirstPartyAnalyticsPanel() {
-  const { data, loading, error, busy, refresh, sync } = useFirstPartyAnalytics(30);
+  const { data, loading, error, busy, refresh } = useFirstPartyAnalytics(30);
   const integrations = useMemo(() => data?.integrations || [], [data?.integrations]);
+  const unavailable = useMemo(() => data?.meta?.unavailable || [], [data?.meta?.unavailable]);
+  const eventsUnavailable = unavailable.includes('analytics_events');
 
   return (
     <div className="space-y-6">
@@ -25,11 +27,12 @@ export function FirstPartyAnalyticsPanel() {
           <div className="flex gap-3">
             <ShieldCheck className="h-6 w-6 text-slate-700 shrink-0" />
             <div>
-              <h3 className="font-semibold text-slate-900">First-party source of truth (ADR-003)</h3>
+              <h3 className="font-semibold text-slate-900">First-party activity</h3>
               <p className="text-sm text-slate-600 mt-1">
-                These totals come from consent-aware events collected by this site. GA4, Search Console and
-                Meta values are shown only under their own provider label and are never added to first-party
-                numbers. Analytics collection stays off until it is explicitly enabled in staging.
+                These totals are counted from the rows this site already records in its own database. GA4,
+                Search Console and Meta figures are shown only under their own provider label and are never
+                added to a first-party number. Anything this deployment does not collect is listed as
+                unavailable below rather than shown as zero, because zero reads like a quiet week.
               </p>
             </div>
           </div>
@@ -52,8 +55,10 @@ export function FirstPartyAnalyticsPanel() {
             <MousePointerClick className="h-4 w-4 text-gray-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{loading ? '-' : formatNumber(data?.firstParty.events || 0)}</div>
-            <p className="text-xs text-gray-500 mt-1">Last 30 days</p>
+            <div className="text-2xl font-bold">{loading || !data || eventsUnavailable ? '-' : formatNumber(data.firstParty.events || 0)}</div>
+            <p className="text-xs text-gray-500 mt-1">
+              {eventsUnavailable ? 'Event data unavailable' : `Last ${data?.meta?.window_days || 30} days`}
+            </p>
           </CardContent>
         </Card>
         <Card>
@@ -62,8 +67,8 @@ export function FirstPartyAnalyticsPanel() {
             <Users className="h-4 w-4 text-gray-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{loading ? '-' : formatNumber(data?.firstParty.uniqueVisitors || 0)}</div>
-            <p className="text-xs text-gray-500 mt-1">First-party visitor ids</p>
+            <div className="text-2xl font-bold">{loading || !data ? '-' : formatNumber(data.firstParty.uniqueVisitors || 0)}</div>
+            <p className="text-xs text-gray-500 mt-1">Distinct first-party visitor ids</p>
           </CardContent>
         </Card>
         <Card>
@@ -72,7 +77,7 @@ export function FirstPartyAnalyticsPanel() {
             <Eye className="h-4 w-4 text-gray-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{loading ? '-' : formatNumber(data?.firstParty.pageViews || 0)}</div>
+            <div className="text-2xl font-bold">{loading || !data ? '-' : formatNumber(data.firstParty.pageViews || 0)}</div>
             <p className="text-xs text-gray-500 mt-1">Recorded by the public site</p>
           </CardContent>
         </Card>
@@ -85,7 +90,11 @@ export function FirstPartyAnalyticsPanel() {
           </CardHeader>
           <CardContent className="space-y-2">
             {(data?.firstParty.topEvents || []).length === 0 && (
-              <p className="text-sm text-gray-500">No first-party events recorded yet.</p>
+              <p className="text-sm text-gray-500">
+                {eventsUnavailable
+                  ? 'Not available: this deployment has no event table to read.'
+                  : 'No first-party events recorded yet.'}
+              </p>
             )}
             {data?.firstParty.topEvents.map((item) => (
               <div key={item.key} className="flex justify-between text-sm">
@@ -115,15 +124,38 @@ export function FirstPartyAnalyticsPanel() {
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-4">
-          <CardTitle>Integrations</CardTitle>
+          <CardTitle>Traffic sources</CardTitle>
           <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={busy !== null}>
             <RefreshCw className={`h-4 w-4 mr-2 ${busy === 'refresh' ? 'animate-spin' : ''}`} />
-            Refresh aggregates
+            Reload
           </Button>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {(data?.firstParty.sources || []).length === 0 && (
+            <p className="text-sm text-gray-500">
+              {loading ? 'Loading…' : 'No referrer host has more than its own share yet.'}
+            </p>
+          )}
+          {data?.firstParty.sources.map((item) => (
+            <div key={item.key} className="flex justify-between text-sm">
+              <span className="font-mono text-xs">{item.key}</span>
+              <span>{formatNumber(item.value)}</span>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Integrations</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           {integrations.length === 0 && (
-            <p className="text-sm text-gray-500">No integrations registered yet. Apply the analytics migration to seed them.</p>
+            <p className="text-sm text-gray-500">
+              {unavailable.includes('analytics_integrations')
+                ? 'Not available: this database has no integrations table, so no provider is registered here.'
+                : 'No integrations registered yet. A provider row appears once it is configured.'}
+            </p>
           )}
           {integrations.map((integration) => (
             <div key={integration.provider} className="flex items-center justify-between border rounded-lg p-3">
@@ -139,20 +171,10 @@ export function FirstPartyAnalyticsPanel() {
                   {integration.last_error ? ` · ${integration.last_error}` : ''}
                 </p>
               </div>
-              {integration.provider !== 'first_party' && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void sync(integration.provider as 'ga4' | 'gsc' | 'meta')}
-                  disabled={busy !== null}
-                >
-                  {busy === integration.provider ? 'Syncing…' : 'Sync'}
-                </Button>
-              )}
             </div>
           ))}
           <p className="text-xs text-gray-500">
-            Missing credentials produce a &ldquo;not configured&rdquo; result. No metric is invented or estimated.
+            A missing credential reports as not configured. No metric is invented, estimated or backfilled.
           </p>
         </CardContent>
       </Card>
@@ -161,6 +183,7 @@ export function FirstPartyAnalyticsPanel() {
         <Card>
           <CardHeader><CardTitle>Third-party metrics (provider-labelled)</CardTitle></CardHeader>
           <CardContent className="space-y-2">
+            <p className="text-xs text-gray-500">{data?.thirdParty.note}</p>
             {data?.thirdParty.metrics.map((metric, index) => (
               <div key={`${metric.provider}-${metric.name}-${index}`} className="flex justify-between text-sm">
                 <span className="font-mono text-xs truncate">{metric.name}</span>

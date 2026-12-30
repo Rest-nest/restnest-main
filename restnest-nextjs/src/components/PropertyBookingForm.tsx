@@ -72,7 +72,8 @@ export default function PropertyBookingForm({
     return Number.isFinite(parsed) ? parsed : null
   }, [hostawayListingId])
 
-  const isHostawayBooking = Boolean(hostawayConnected && hostawayListingNumber)
+  const isInquiryPricing = priceType === 'inquire'
+  const isHostawayBooking = !isInquiryPricing && Boolean(hostawayConnected && hostawayListingNumber)
 
   const nights = useMemo(() => {
     if (!checkInDate || !checkOutDate) return 0
@@ -80,7 +81,7 @@ export default function PropertyBookingForm({
     return diffDays > 0 ? diffDays : 0
   }, [checkInDate, checkOutDate])
 
-  const fallbackTotalPrice = !isHostawayBooking && nights > 0 && defaultPrice ? defaultPrice * nights : 0
+  const fallbackTotalPrice = !isInquiryPricing && !isHostawayBooking && nights > 0 && defaultPrice ? defaultPrice * nights : 0
   const displayPrice = priceBreakdown?.totalPrice ?? fallbackTotalPrice
   const displayCurrency = priceBreakdown?.currency || 'CAD'
   const formattedTotal = displayPrice.toLocaleString('en-US', { style: 'currency', currency: displayCurrency, currencyDisplay: 'narrowSymbol' })
@@ -351,7 +352,11 @@ export default function PropertyBookingForm({
   const successHeading = isHostawayBooking ? 'Booking Started' : 'Request Received'
   const submitButtonLabel = isHostawayBooking ? 'Proceed to Payment' : 'Submit Booking Request'
   const mobileButtonLabel = isHostawayBooking ? 'Book Now' : 'Request to Book'
-  const bookingSummaryLabel = defaultPrice ? `From $${defaultPrice.toLocaleString('en-US')}/night` : bookingTitle
+  const bookingSummaryLabel = isInquiryPricing
+    ? 'Pricing on request'
+    : defaultPrice
+      ? `From $${defaultPrice.toLocaleString('en-US')}/night`
+      : bookingTitle
 
   const bookingAction = (
     <button
@@ -536,7 +541,11 @@ export default function PropertyBookingForm({
                       </span>
                     </div>
                     <span className="text-sm font-semibold text-gold max-lg:text-lg max-lg:font-bold">
-                      {priceLoading ? 'Calculating...' : `${displayCurrency === 'CAD' ? 'CA$' : '$'}${displayPrice.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`}
+                      {isInquiryPricing
+                        ? 'Pricing confirmed after inquiry'
+                        : priceLoading
+                          ? 'Calculating...'
+                          : `${displayCurrency === 'CAD' ? 'CA$' : '$'}${displayPrice.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`}
                     </span>
                   </div>
                 )}
@@ -596,9 +605,11 @@ export default function PropertyBookingForm({
                   </span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="font-semibold text-dark">Total</span>
+                  <span className="font-semibold text-dark">{isInquiryPricing ? 'Pricing' : 'Total'}</span>
                   <span className="text-lg font-bold text-gold">
-                    {displayCurrency === 'CAD' ? 'CA$' : '$'}{displayPrice.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                    {isInquiryPricing
+                      ? 'Confirmed after inquiry'
+                      : `${displayCurrency === 'CAD' ? 'CA$' : '$'}${displayPrice.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`}
                   </span>
                 </div>
                 {isHostawayBooking && (
@@ -701,13 +712,11 @@ export default function PropertyBookingForm({
       <h3 className="text-2xl md:text-3xl font-light text-dark">{bookingTitle}</h3>
       <p className="mt-2 text-sm leading-relaxed text-dark/60">{bookingSubtitle}</p>
       <div className="mt-6 border-t border-dark/10 pt-4">
-        <p className="text-xs font-semibold uppercase tracking-wider text-gold">Starting from</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-gold">{isInquiryPricing ? 'Pricing' : 'Starting from'}</p>
         <p className="mt-1 text-2xl font-semibold text-dark">{bookingSummaryLabel}</p>
       </div>
     </div>
   )
-
-  if (priceType === 'inquire') return null
 
   return (
     <>

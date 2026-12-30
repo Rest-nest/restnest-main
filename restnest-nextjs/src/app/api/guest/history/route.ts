@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getVerifiedReservation, getGuestBookingHistory, type GuestReservation } from '@/lib/guest-portal/hostaway'
+import { getGuestBookingHistory, type GuestReservation } from '@/lib/guest-portal/hostaway'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { createServerClient } from '@/lib/supabase-server'
 import { guestPortalStore } from '@/lib/guest-portal/store'
@@ -31,8 +31,6 @@ export async function GET(request: NextRequest) {
   try {
     const session = await guestSession(request)
     if (!session) return NextResponse.json({ error: 'Sign in to view booking history.' }, { status: 401, headers: noStoreHeaders() })
-    const verified = await getVerifiedReservation(session.reservationId, session.email)
-    if (!verified) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
     const db = guestPortalStore()
     const [emailReservations, accountResult] = await Promise.all([
       getAllGuestReservations(session.email),
@@ -45,7 +43,8 @@ export async function GET(request: NextRequest) {
     if (linksError) throw linksError
     const linkedIds = new Set((links ?? []).map(link => link.reservation_id))
     const reservations = emailReservations
-      .filter(item => linkedIds.has(String(item.id)) || (item.isStagingEtransfer && /^RN-STG-[A-F0-9]{10}$/.test(String(item.id))))
+      .filter(item => linkedIds.has(String(item.id)) || (item.status === 'inquiry' && /^[1-9]\d{0,11}$/.test(String(item.id)))
+        || (item.isStagingEtransfer && /^RN-STG-[A-F0-9]{10}$/.test(String(item.id))))
       .map(item => ({ item, createdAt: reservationTimestamp(item.reservationDate) }))
       .sort((a, b) => b.createdAt - a.createdAt || String(b.item.id).localeCompare(String(a.item.id)))
       .map(({ item }) => item)
@@ -63,7 +62,8 @@ export async function GET(request: NextRequest) {
       checkOut: item.departureDate ?? null,
       current: String(item.id) === session.reservationId,
       status: item.status,
-      canAccess: linkedIds.has(String(item.id)) && item.status !== 'cancelled',
+      canAccess: item.status !== 'cancelled' && (linkedIds.has(String(item.id))
+        || (item.status === 'inquiry' && /^[1-9]\d{0,11}$/.test(String(item.id)))),
     }))
     return NextResponse.json({ bookings }, { headers: noStoreHeaders() })
   } catch {

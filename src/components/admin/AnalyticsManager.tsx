@@ -1,3 +1,4 @@
+import { FirstPartyAnalyticsPanel } from './FirstPartyAnalyticsPanel';
 import { useState, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -15,7 +16,7 @@ import {
 import { ChevronLeft, ChevronRight, TrendingUp, TrendingDown, Users, Eye, Clock, ArrowUpDown, Filter, BarChart3, Globe, MapPin, BarChart2, Search, Calendar } from 'lucide-react';
 import { useAnalytics, useTodayStats } from '@/hooks/useAnalytics';
 
-type TabType = 'overview' | 'pages' | 'locations';
+type TabType = 'overview' | 'pages' | 'locations' | 'first-party';
 
 export function AnalyticsManager() {
   const [days, setDays] = useState(30);
@@ -144,7 +145,7 @@ export function AnalyticsManager() {
           <h1 className="text-2xl font-bold text-gray-900">Analytics</h1>
           <p className="text-sm text-gray-600 mt-1">Track your site traffic and visitor engagement</p>
         </div>
-        <div className="flex gap-2">
+        {activeTab === 'first-party' ? <span className="text-sm text-gray-500">Last 30 days</span> : <div className="flex gap-2">
           {[7, 30, 90].map((dayCount) => (
             <Button
               key={dayCount}
@@ -166,11 +167,11 @@ export function AnalyticsManager() {
             <Calendar className="h-4 w-4 mr-1" />
             Custom
           </Button>
-        </div>
+        </div>}
       </div>
 
       {/* Custom Date Range Picker */}
-      {showCustomRange && (
+      {activeTab !== 'first-party' && showCustomRange && (
         <Card className="mb-6">
           <CardContent className="pt-6">
             <div className="flex items-end gap-4">
@@ -214,7 +215,7 @@ export function AnalyticsManager() {
       )}
 
       {/* Tabs */}
-      <div className="flex gap-2 border-b">
+      <div className="flex flex-wrap gap-2 border-b">
         <button
           onClick={() => setActiveTab('overview')}
           className={`px-4 py-2 font-medium text-sm transition-colors ${
@@ -254,8 +255,19 @@ export function AnalyticsManager() {
             Locations
           </div>
         </button>
+        <button
+          onClick={() => setActiveTab('first-party')}
+          className={`px-4 py-2 font-medium text-sm transition-colors ${
+            activeTab === 'first-party'
+              ? 'text-primary-color border-b-2 border-primary-color'
+              : 'text-gray-500 hover:text-gray-700'
+          }`}
+        >
+          First-party analytics
+        </button>
       </div>
 
+      {activeTab === 'first-party' && <FirstPartyAnalyticsPanel />}
       {activeTab === 'overview' && (
         <>
           {/* Overview Cards */}

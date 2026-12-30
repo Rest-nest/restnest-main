@@ -27,7 +27,7 @@ const windows = loadModule('./access-window.ts')
 function hostaway(fetch) {
   return loadModule('./hostaway.ts', {
     './access-window': windows,
-    './booking-identity': {}, './policy': {}, './store': {},
+    './booking-identity': {}, './policy': {}, './store': {}, './inquiry-invitations': {},
   }, {
     fetch,
     process: { env: { HOSTAWAY_CLIENT_ID: 'isolated-test', HOSTAWAY_CLIENT_SECRET: 'isolated-test' } },

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { apiPost } from '@/lib/restnest-api'
+import { postOwnerEnquiry } from '@/lib/restnest-crm-api'
 import {
   CITY_OPTIONS,
   PROPERTY_TYPE_OPTIONS,
@@ -107,7 +107,7 @@ export async function POST(request: NextRequest) {
       utm_content: utmKey(body.utm_content),
     }
 
-    const data = await apiPost<{ ok?: boolean; clientId?: string | null }>('/api/owner-enquiries', payload)
+    const data = await postOwnerEnquiry(payload)
     return NextResponse.json({ success: true, clientId: data.clientId ?? null })
   } catch (error) {
     const status = (error as Error & { status?: number }).status

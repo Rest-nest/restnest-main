@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGuestCharges, getListingFeeSettings, getVerifiedReservation } from '@/lib/guest-portal/hostaway'
+import { guestChargeDate, isCancelledGuestCharge } from '@/lib/guest-portal/payment-activity'
 import { guestSession, noStoreHeaders } from '@/lib/guest-portal/security'
 import { normalizeFinancials } from '@/lib/checkout/financials'
+import { directCardCheckoutOrigin, inquiryCardCheckoutOrigin } from '@/lib/checkout/config'
+import { directBalanceContext } from '@/lib/checkout/direct-card'
+import { hasOpenHostawayCharge } from '@/lib/checkout/hostaway-payment-state'
 import { guestGuideStore } from '@/lib/guest-portal/store'
 import type { Attempt } from '@/lib/checkout/domain'
+import { inquiryDatesAreOpen, inquiryLocalDate, supportsInquiryCardSave } from '@/lib/guest-portal/inquiry-card-policy'
+import { inquiryCardState } from '@/lib/guest-portal/inquiry-invitations'
 
 export const runtime = 'nodejs'
 
@@ -16,14 +22,14 @@ const labelFromCode = (value: string): string => value
   .replace(/^\w/, letter => letter.toUpperCase())
 
 export async function GET(request: NextRequest) {
-  if (process.env.GUEST_PORTAL_PAYMENTS_ENABLED !== 'true') {
-    return NextResponse.json({ error: 'Payments are not available yet.' }, { status: 404, headers: noStoreHeaders() })
-  }
   try {
     const session = await guestSession(request)
     if (!session) return NextResponse.json({ error: 'Sign in to view payments.' }, { status: 401, headers: noStoreHeaders() })
     const reservation = await getVerifiedReservation(session.reservationId, session.email, true, true)
     if (!reservation) return NextResponse.json({ error: 'This booking is no longer available.' }, { status: 403, headers: noStoreHeaders() })
+    if (reservation.status !== 'inquiry' && process.env.GUEST_PORTAL_PAYMENTS_ENABLED !== 'true') {
+      return NextResponse.json({ error: 'Payments are not available yet.' }, { status: 404, headers: noStoreHeaders() })
+    }
     const currency = currencyCode(reservation.currency)
     let paymentUrl: string | null = null
     if (reservation.guestPortalUrl) {
@@ -41,15 +47,24 @@ export async function GET(request: NextRequest) {
     }
     let chargesAvailable = true
     let charges: Array<{ id: number; type: string; title: string; amount: number; currency: string; paymentMethod: string; status: string; date: string | null }> = []
-    const [chargeResult, feeResult] = await Promise.allSettled([
+    const directEnabled = Boolean(directCardCheckoutOrigin()) && /^[1-9]\d{0,11}$/.test(String(reservation.id))
+      && Number(reservation.channelId) === 2000 && reservation.currency === 'CAD'
+    const inquiry = reservation.status === 'inquiry'
+    const confirmed = ['new', 'modified', 'confirmed'].includes(String(reservation.status).toLowerCase())
+    const inquiryOrigin = inquiry ? inquiryCardCheckoutOrigin() : null
+    const [chargeResult, feeResult, directResult, finalization] = await Promise.allSettled([
       getGuestCharges(String(reservation.id)),
-      reservation.listingMapId ? getListingFeeSettings(reservation.listingMapId) : Promise.resolve([]),
+      reservation.status !== 'inquiry' && reservation.listingMapId ? getListingFeeSettings(reservation.listingMapId) : Promise.resolve([]),
+      directEnabled && reservation.status !== 'inquiry' ? directBalanceContext(Number(reservation.id), session.email) : Promise.resolve(null),
+      (inquiry || confirmed) && /^[1-9]\d{0,11}$/.test(session.reservationId)
+        ? inquiryCardState(session.reservationId, session.email.trim().toLowerCase(), !inquiryOrigin) : Promise.resolve(null),
     ])
     if (chargeResult.status === 'fulfilled') {
       const records = chargeResult.value
       charges = records.flatMap(charge => {
         const amount = charge.amount
-        if (typeof amount !== 'number' || !Number.isFinite(amount)) return []
+        const status = charge.status?.trim() || 'unknown'
+        if (typeof amount !== 'number' || !Number.isFinite(amount) || isCancelledGuestCharge(status)) return []
         return [{
           id: charge.id,
           type: charge.type ?? 'charge',
@@ -57,8 +72,8 @@ export async function GET(request: NextRequest) {
           amount,
           currency: currencyCode(charge.currency, currency),
           paymentMethod: charge.paymentMethod?.trim() || 'Not specified',
-          status: charge.status?.trim() || 'unknown',
-          date: charge.chargeDate ?? charge.scheduledDate ?? null,
+          status,
+          date: guestChargeDate(status, charge.chargeDate, charge.scheduledDate),
         }]
       })
     } else {
@@ -93,7 +108,18 @@ export async function GET(request: NextRequest) {
     }) : []
     if (feeResult.status === 'rejected') console.error('Hostaway listing fee settings could not be loaded')
     const financials = normalizeFinancials(reservation, chargeResult.status === 'fulfilled' ? chargeResult.value : null)
-    let balanceDueDate: string | undefined
+    const today = inquiryLocalDate()
+    const inquiryExpired = inquiry && !inquiryDatesAreOpen(reservation, today)
+    const cardState = finalization.status === 'fulfilled' ? finalization.value : null
+    const inquiryFinalizationPending = cardState === 'pending'
+    const inquiryCardSaved = cardState === 'saved'
+    if (inquiry && (inquiryExpired || inquiryFinalizationPending || inquiryCardSaved || finalization.status === 'rejected')) paymentUrl = null
+    const inquiryCardAvailable = Boolean(inquiryOrigin && request.headers.get('host') === new URL(inquiryOrigin).host
+      && cardState === 'ready' && chargeResult.status === 'fulfilled'
+      && supportsInquiryCardSave(reservation, chargeResult.value, today))
+    if (inquiryOrigin && !inquiryCardAvailable) paymentUrl = null
+    const direct = directResult.status === 'fulfilled' ? directResult.value : null
+    let balanceDueDate = direct?.dueDate ?? undefined
     let priceBreakdown = (reservation.financeField ?? []).flatMap(field => {
       const amount = field.total ?? field.value
       const title = field.name?.trim()
@@ -116,6 +142,14 @@ export async function GET(request: NextRequest) {
         ...financials,
         currency,
         paymentUrl,
+        inquiryCardAvailable,
+        inquiryFinalizationPending,
+        inquiryCardSaved,
+        inquiryExpired,
+        directBalancePending: Boolean(direct?.pending),
+        directBalanceAvailable: Boolean(direct) && !direct?.pending && (financials.balance ?? 0) >= 0.5 && chargesAvailable
+          && confirmed
+          && !charges.some(hasOpenHostawayCharge),
         balanceDueDate,
         charges,
         chargesAvailable,
@@ -123,8 +157,8 @@ export async function GET(request: NextRequest) {
         priceBreakdown,
         addOns,
         addOnsAvailable,
-        rentalAgreementStatus: reservation.reservationAgreement ?? null,
-        rentalAgreementUrl,
+        rentalAgreementStatus: reservation.status === 'inquiry' ? null : reservation.reservationAgreement ?? null,
+        rentalAgreementUrl: reservation.status === 'inquiry' ? null : rentalAgreementUrl,
       },
     }, { headers: noStoreHeaders() })
   } catch {

@@ -1,3 +1,5 @@
+import { CrmAccessGate } from '@/components/crm/CrmAccessGate';
+import { contentEnabled, hybridMode } from '@/lib/content-service';
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Sidebar } from '@/components/admin/Sidebar';
 import { Dashboard } from '@/components/admin/Dashboard';
@@ -7,7 +9,7 @@ import { Footer } from '@/components/admin/Footer';
 import { Toaster } from '@/components/ui/toaster';
 import { LoginPage } from '@/components/auth/LoginPage';
 import { ResetPasswordPage } from '@/components/auth/ResetPasswordPage';
-import { getAdminUser, onAdminAuthChange, getAdminRole, type AdminSessionRole } from '@/lib/admin-auth';
+import { signOutAdmin, getAdminUser, onAdminAuthChange, getAdminRole, type AdminSessionRole, type AdminSessionUser } from '@/lib/admin-auth';
 import { restnestAdminEnabled } from '@/lib/restnest-admin';
 
 const AnalyticsManager = lazy(() => import('@/components/admin/AnalyticsManager').then((module) => ({ default: module.AnalyticsManager })));
@@ -46,9 +48,10 @@ const SUPER_ADMIN_ONLY_SECTIONS = ['accounting', 'users', 'content'];
 const AGENT_SECTIONS = ['today', 'clients'];
 
 function App() {
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<AdminSessionUser | null>(null);
   const [loading, setLoading] = useState(true);
-  const [role, setRole] = useState<AdminSessionRole | null>(null);
+  const [access, setAccess] = useState<{ id: string; role: AdminSessionRole | 'denied' } | null>(null);
+  const role = access && access.id === user?.id ? access.role : null;
   const [activeSection, setActiveSection] = useState(() => localStorage.getItem('activeSection') || 'dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -78,16 +81,16 @@ function App() {
 
   useEffect(() => {
     if (!user) {
-      setRole(null);
+      setAccess(null);
       return;
     }
     let cancelled = false;
     getAdminRole(user)
       .then((resolvedRole) => {
-        if (!cancelled) setRole(resolvedRole);
+        if (!cancelled) setAccess({ id: user.id, role: resolvedRole });
       })
       .catch(() => {
-        if (!cancelled) setRole('super_admin');
+        if (!cancelled) setAccess({ id: user.id, role: hybridMode ? 'denied' : 'super_admin' });
       });
     return () => {
       cancelled = true;
@@ -128,7 +131,7 @@ function App() {
   // Worker-mode role 'admin' = authenticated but neither admin nor agent —
   // the "no access" defensive state (the login gate normally rejects these,
   // but a revoked crm_agents row after login would land here).
-  if (role === 'admin' && restnestAdminEnabled()) {
+  if (role === 'denied' || (role === 'admin' && restnestAdminEnabled())) {
     return (
       <div className="flex min-h-screen items-center justify-center p-4">
         <div className="max-w-md text-center space-y-4">
@@ -137,7 +140,7 @@ function App() {
             Your account does not have admin or Owner CRM agent access. Contact an administrator.
           </p>
           <button
-            onClick={() => { window.location.href = '/'; }}
+            onClick={() => { void signOutAdmin(); }}
             className="text-restnest-gold hover:underline"
           >
             Sign out
@@ -156,6 +159,8 @@ function App() {
     if (role !== 'super_admin' && SUPER_ADMIN_ONLY_SECTIONS.includes(activeSection)) {
       return 'dashboard';
     }
+    if (activeSection === 'owner-crm') return 'today';
+    if (role !== 'super_admin' && ['team', 'overview'].includes(activeSection)) return 'today';
     return activeSection;
   })();
 
@@ -172,7 +177,7 @@ function App() {
       case 'blog':
         return <BlogManager />;
       case 'content':
-        return <ContentAutomationManager />;
+        return <ContentAutomationManager key={user.id} />;
       case 'experiences':
         return <ExperiencesManager />;
       case 'inquiries':
@@ -199,14 +204,16 @@ function App() {
       case 'today':
       case 'clients':
       case 'overview':
-      case 'team':
-        return (
+      case 'team': {
+        const panel = (
           <CrmPanel
             view={effectiveSection as CrmView}
             onViewChange={(next) => setActiveSection(next)}
             isAdmin={role === 'super_admin'}
           />
         );
+        return contentEnabled() ? <CrmAccessGate key={user.id}>{panel}</CrmAccessGate> : panel;
+      }
       default:
         return <Dashboard setActiveSection={setActiveSection} />;
     }

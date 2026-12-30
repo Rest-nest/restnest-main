@@ -228,6 +228,47 @@
 .homeRewards h2 { margin: .7rem 0; font: 400 2.1rem/1.1 'Cormorant Garamond', serif; }
 .homeRewards p:last-child { color: var(--muted); font-size: .8rem; }
 .stayActions { display: flex; flex-wrap: wrap; gap: .8rem; border-top: 1px solid var(--line); padding: 1.5rem 2rem; }
+.stayPayment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1rem 2rem;
+  padding: clamp(1.25rem, 3vw, 2rem) clamp(1.5rem, 3vw, 2.625rem);
+  background: #f8f5ef;
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 3px 0 #a88f6c;
+}
+.stayPaymentFigures h2 {
+  margin: 0 0 .4rem;
+  color: var(--ink);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.stayPaymentTotal {
+  margin: 0;
+  color: var(--ink);
+  font: 600 clamp(1.5rem, 3vw, 2.125rem)/1.2 var(--guest-display, Georgia, serif);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.stayPaymentBalance, .stayPaymentMessage {
+  margin: .5rem 0 0;
+  color: #51473d;
+  font-size: .875rem;
+  line-height: 1.5;
+}
+.stayPaymentBalance strong { margin-inline-start: .35rem; color: var(--ink); white-space: nowrap; }
+.stayPaymentActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .625rem; }
+.dashboard .stayPaymentActions button { justify-content: center; font-size: .875rem; min-height: 44px; }
+.stayPaymentActions button:focus-visible { outline: 2px solid #675036; outline-offset: 3px; }
+@media (max-width: 760px) {
+  .stayPayment { grid-template-columns: minmax(0, 1fr); }
+  .stayPaymentActions { justify-content: flex-start; }
+}
+@media (max-width: 480px) {
+  .stayPaymentActions { display: grid; grid-template-columns: minmax(0, 1fr); }
+}
 .demoStayGroups { margin: 2rem 0; }
 
 @media (max-width: 820px) {
@@ -544,7 +585,14 @@
 @keyframes codeBorderTurn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.codeVerifying .codeBox::before{animation:none}.codeVerifying .codeBox{border-color:#ae9674}}
 .formPanel{container-type:inline-size}
-.formPanel h1.welcomeTitle{font-size:clamp(1.25rem,11.5cqi,3.25rem);line-height:1.15;white-space:nowrap;letter-spacing:-.035em}
+.formPanel h1.welcomeTitle {
+  font-size: clamp(1.25rem, 11.5cqi, 3.25rem);
+  line-height: 1.15;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.formPanel h1.offerTitle { font-size: clamp(1.875rem, 10cqi, 2.875rem); }
 
 .externalActions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:24px}
 .addOnSection{margin-top:32px}
@@ -577,10 +625,56 @@
 .paymentBalance>div{display:grid;gap:8px}
 .paymentBalance span{font-size:12px;color:var(--muted);line-height:1.7}
 .paymentBalance>strong{white-space:nowrap}
+.bookingCardSaved {
+  display: flex;
+  align-items: baseline;
+  gap: .625rem;
+  margin: 1.25rem 0 0;
+  padding-block-start: .875rem;
+  border-block-start: 1px solid var(--line);
+  color: var(--ink);
+  font-size: var(--guest-control);
+  font-weight: 600;
+}
+.bookingCardSaved > span { color: #6d583d; }
 .paymentActivityTitle{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#806a4d;margin:26px 0 12px}
-.paymentActivityRow{display:flex;justify-content:space-between;gap:20px;padding:18px 0;border-top:1px solid var(--line);font-size:12px}
-.paymentActivityRow>strong{white-space:nowrap}
-.paymentActivityRow p{margin:6px 0 0;font-size:11px;color:var(--muted);line-height:1.7}
+.guestPaymentList { margin: 0; padding: 0; list-style: none; }
+.guestPaymentItem {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .75rem;
+  align-items: start;
+  padding: 1rem 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-size: .9375rem;
+  line-height: 1.45;
+}
+.guestPaymentItem > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.guestPaymentItem p { margin: .3rem 0 0; color: #51473d; font-size: .8125rem; }
+.guestPaymentMethod { display: block; text-transform: capitalize; }
+.guestPaymentStatus {
+  display: table;
+  margin: .3rem 0 0 auto;
+  padding: .125rem .375rem;
+  background: #f4f0e9;
+  color: #594635;
+  font-size: .75rem;
+  font-weight: 600;
+}
+.guestPaymentStatus:is([data-status="paid"], [data-status="succeeded"], [data-status="successful"]) {
+  background: #eaf2e9;
+  color: #2e5036;
+}
+.guestPaymentStatus:is([data-status="failed"], [data-status="overdue"]) {
+  background: #f8edeb;
+  color: #82342c;
+}
+.paymentBalanceAction,
+.paymentBalance + .paymentPanel { margin-block-start: 1rem; }
+@media (max-width: 480px) {
+  .paymentBalanceAction { justify-content: center; inline-size: 100%; }
+}
 .paymentHint{font-size:12px;line-height:1.8;color:var(--muted);margin:14px 0 0}
 .paymentPanelActions{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}
 .savedCardsHeading{margin-bottom:4px}
@@ -636,7 +730,7 @@
 @media(max-width:480px){.requestContext{grid-template-columns:1fr;gap:16px}.requestFooter{gap:16px}.requestFooter .primaryAction{min-width:0;flex:1}.serviceRequestDialog{padding:24px}}
 .rulesContent{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;margin:0 0 24px;border:1px solid var(--line);background:var(--line)}
 .rulesContent section{padding:20px;background:#fff}
-.bookingRow{display:grid;grid-template-columns:minmax(0,1fr) 210px 132px;align-items:center;gap:28px;padding:26px 0;border-top:1px solid var(--line)}
+.bookingRow{display:grid;grid-template-columns:minmax(0,1fr) 210px 144px;align-items:center;gap:28px;padding:26px 0;border-top:1px solid var(--line)}
 .bookingSummary{min-width:0}
 .bookingHistoryHeading{scroll-margin-top:96px}
 .bookingPagination{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;border-top:1px solid var(--line);padding-top:20px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
@@ -649,8 +743,19 @@
 .bookingReference{display:flex;flex-direction:column;gap:8px;min-width:0}
 .bookingReference>span{color:var(--muted);font-size:10px;letter-spacing:.1em;text-transform:uppercase}
 .bookingReference strong{color:var(--ink);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.dashboard .bookingAction{display:inline-flex;align-items:center;justify-content:space-between;gap:18px;align-self:center;width:132px;height:44px;min-height:44px;padding:10px 15px;border-color:#ac9576;white-space:nowrap}
-.bookingAction span{font-size:18px;font-weight:400;line-height:1}
+.dashboard .bookingAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  align-self: center;
+  gap: 8px;
+  width: min(144px, 100%);
+  min-height: 44px;
+  padding: 10px 12px;
+  border-color: #ac9576;
+  text-align: start;
+}
+.bookingAction span { flex: none; font: 400 16px/1 system-ui, sans-serif; }
 @media(max-width:900px){.bookingRow{grid-template-columns:minmax(0,1fr) 180px;gap:18px}.dashboard .bookingAction{grid-column:2;grid-row:2;justify-self:start}.bookingSummary{grid-row:span 2}.bookingReference{align-self:end}}
 @media(max-width:560px){.bookingRow{grid-template-columns:minmax(0,1fr);gap:18px;padding:24px 0}.bookingSummary{grid-row:auto}.bookingSummary h3{font-size:26px}.dashboard .bookingAction{grid-column:1;grid-row:auto}.bookingReference{gap:6px}}
 .conciergeIntro{margin:28px 0;background:#f4f0ea;padding:22px 26px;color:var(--ink)}
@@ -687,4 +792,101 @@
   .addOnSection>div:first-child p{text-align:left}
   .addOnGrid,.rulesContent{grid-template-columns:1fr}
   .externalActions>*{width:100%}
+}
+
+@media (max-width: 700px) {
+  .dashboard .stayCardWithPayment .stayTop { min-height: 226px; padding-block: 1.25rem; }
+  .dashboard .stayCardWithPayment .stayTop h1 { font-size: clamp(2rem, 8vw, 2.75rem); }
+}
+@media (min-width: 360px) and (max-width: 480px) {
+  .dashboard .stayCardWithPayment .stayDates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard .stayCardWithPayment .stayDates > div { padding: 1rem; }
+  .dashboard .stayCardWithPayment .stayDates > div + div { border-top: 0; border-left: 1px solid var(--line); }
+  .dashboard .stayCardWithPayment .stayDates p:last-child { font-size: 1.25rem; }
+}
+.inquiryOffer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(1rem, 4vw, 2.5rem);
+  padding: clamp(1rem, 4vw, 2rem);
+  border-top: 1px solid #e7e2da;
+}
+
+.inquiryOffer h2 { margin: .35rem 0 .75rem; }
+.dashboard .stayCardWithPayment .inquiryDates { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.inquiryBreakdown { margin-bottom: 1rem; border-bottom: 1px solid #e7e2da; }
+.inquiryBreakdown summary { cursor: pointer; padding-block: .65rem; }
+.inquiryBreakdown dl > div { display: flex; justify-content: space-between; gap: 1rem; padding-block: .35rem; }
+.inquiryBreakdown dd { margin: 0; white-space: nowrap; }
+
+.inquiryActions:not(:empty) {
+  justify-content: flex-start;
+  gap: .625rem;
+  margin-block-start: 1rem;
+}
+.inquiryActions > .primaryAction { justify-content: center; padding-inline: 1.25rem; }
+.dashboard .inquiryActions > * + .inquiryContact {
+  border-color: transparent;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.dashboard .inquiryActions > * + .inquiryContact:hover:not(:disabled) {
+  border-color: transparent;
+  background: #f4f0ea;
+}
+
+.inquiryFinalize {
+  grid-column: 1 / -1;
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 1px solid var(--line);
+  background: #fbfaf8;
+}
+
+.inquiryFinalize h3 { margin: 0 0 1rem; font-size: clamp(1.5rem, 3vw, 2rem); }
+.inquiryFinalizeStatus {
+  inline-size: 100%;
+  max-inline-size: 36rem;
+  justify-self: center;
+  padding-block: clamp(1.5rem, 4vw, 2.5rem);
+  text-align: center;
+}
+.inquiryFinalizeStatus h3 { margin-block-end: .5rem; }
+.inquiryFinalizeStatus .paymentHint { max-inline-size: 38ch; margin: 0 auto; }
+.inquiryFinalizeStatus .inquiryFinalizeActions { justify-content: center; }
+.inquiryProgress {
+  display: block;
+  inline-size: 1.625rem;
+  block-size: 1.625rem;
+  margin: 0 auto 1rem;
+  border: 2px solid var(--line);
+  border-block-start-color: var(--gold);
+  border-radius: 50%;
+  animation: inquiry-spin .85s linear infinite;
+}
+@keyframes inquiry-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .inquiryProgress { animation: none; }
+}
+.inquiryCardForm { max-width: 34rem; }
+.inquiryCardForm > p { margin: 0 0 1rem; }
+.inquiryFinalizeActions { display: flex; flex-wrap: wrap; gap: .625rem; margin-top: 1.25rem; }
+.dashboard .inquiryFinalize button { justify-content: center; min-height: 44px; }
+.dashboard .inquiryFinalize button:focus-visible { outline: 2px solid #675036; outline-offset: 3px; }
+.dashboard .inquiryFinalize form > button[type='submit'] {
+  border-color: var(--gold);
+  background: var(--gold);
+  color: #fff;
+}
+.dashboard .inquiryFinalize form > button[type='submit']:hover:not(:disabled) { background: #bda88c; }
+
+@media (max-width: 700px) {
+  .inquiryOffer { grid-template-columns: minmax(0, 1fr); }
+  .inquiryCardForm form button { width: 100%; }
+}
+
+@media (max-width: 480px) {
+  .dashboard .stayCardWithPayment .inquiryDates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard .stayCardWithPayment .inquiryDates > div { padding: 1rem; }
+  .dashboard .stayCardWithPayment .inquiryDates > div:last-child { grid-column: 1 / -1; border-top: 1px solid var(--line); border-left: 0; }
 }

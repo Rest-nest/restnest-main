@@ -23,6 +23,22 @@ export async function readHostawayQuote(listingId: number, startingDate: string,
   return read(`listings/${listingId}/calendar/priceDetails`, { startingDate, endingDate, numberOfGuests, version: 2, ...(components?.length ? { components } : {}) })
 }
 
+export async function verifyHostawayAvailability(listingId: number, quote: Quote) {
+  const query = new URLSearchParams({ startDate: quote.checkIn, endDate: quote.checkOut })
+  const calendar = await read(`listings/${listingId}/calendar?${query}`)
+  if (!Array.isArray(calendar)) throw new Error('Hostaway calendar unavailable')
+  const days = new Map(calendar.map(day => [day?.date, day]))
+  const first = days.get(quote.checkIn)
+  const last = days.get(quote.checkOut)
+  const start = Date.parse(quote.checkIn)
+  const nights = Array.from({ length: quote.nights }, (_, index) => new Date(start + index * 86_400_000).toISOString().slice(0, 10))
+  if (!first || !last || hostawayFlag(first.closedOnArrival) || hostawayFlag(last.closedOnDeparture)
+    || quote.nights < (first.minimumStay || 1) || (first.maximumStay > 0 && quote.nights > first.maximumStay)
+    || !nights.every(day => hostawayFlag(days.get(day)?.isAvailable))) {
+    throw new CheckoutError('Those dates are no longer available. Start a new checkout.', 409)
+  }
+}
+
 export async function requireCadHostawayListing(listingId: number) {
   if (!Number.isSafeInteger(listingId) || listingId < 1) throw new CheckoutError('Property unavailable.', 404)
   const listing = await read(`listings/${listingId}`)
@@ -31,12 +47,11 @@ export async function requireCadHostawayListing(listingId: number) {
   }
 }
 
-export async function hostawayStripeKey(listingId: number): Promise<string> {
+export async function requireHostawayLiveStripe(listingId: number) {
   const result = await read(`stripe/publishableKey/${listingId}`)
   if (typeof result?.stripePublishableApiKey !== 'string' || !result.stripePublishableApiKey.startsWith('pk_live_')) {
     throw new CheckoutError('The payment account for this property is unavailable.', 503)
   }
-  return result.stripePublishableApiKey
 }
 
 type HostawayPriceComponent = {
@@ -148,16 +163,24 @@ export async function hostawayPricedStay(input: Selection, property: MockPropert
 
 export async function createHostawayCheckoutInquiry(listingId: number, quote: Quote, guest: import('./domain').GuestContact, financeField: unknown, reference: string) {
   if (!Array.isArray(financeField) || !financeField.length) throw new CheckoutError('Hostaway did not return booking price details.', 409)
-  return read('reservations?provider=' + encodeURIComponent(reference), {
+  const reservation = await read('reservations?provider=' + encodeURIComponent(reference), {
     listingMapId: listingId, channelId: 2000, status: 'inquiry',
     arrivalDate: quote.checkIn, departureDate: quote.checkOut, numberOfGuests: quote.guests,
     guestName: guest.name, guestEmail: guest.email, guestPhone: guest.phone,
     totalPrice: quote.totalCents / 100, currency: quote.currency, financeField,
   })
+  return reservation && { ...reservation, id: normalizeCheckoutId(reservation.id), listingMapId: normalizeCheckoutId(reservation.listingMapId) }
 }
 
 export async function attachHostawayCheckoutCard(reservationId: number, paymentMethodId: string) {
-  return read(`paymentCards/${reservationId}/addPaymentMethodId`, { paymentMethodId })
+  const card = await read(`paymentCards/${reservationId}/addPaymentMethodId`, { paymentMethodId })
+  return card && { ...card, reservationId: normalizeCheckoutId(card.reservationId) }
+}
+
+export async function hasHostawayAutoPaymentRules() {
+  const rules = await read('guestPayments/autoPayment')
+  if (!Array.isArray(rules)) throw new Error('Hostaway auto-payment rules are unavailable')
+  return rules.length > 0
 }
 
 const normalizeCheckoutId = (value: unknown) => typeof value === 'string' && /^[1-9]\d{0,11}$/.test(value) ? Number(value) : value
@@ -165,6 +188,19 @@ const normalizeCheckoutId = (value: unknown) => typeof value === 'string' && /^[
 export async function readHostawayCheckoutReservation(reservationId: number) {
   const reservation = await read(`reservations/${reservationId}?includePayments=1`)
   return reservation && { ...reservation, id: normalizeCheckoutId(reservation.id), listingMapId: normalizeCheckoutId(reservation.listingMapId) }
+}
+
+export async function findDirectHostawayBooking(listingId: number, arrivalDate: string, source: string) {
+  const query = new URLSearchParams({
+    listingId: String(listingId), channelId: '2000', arrivalStartDate: arrivalDate, arrivalEndDate: arrivalDate, limit: '100',
+  })
+  const reservations = await read(`reservations?${query}`)
+  if (!Array.isArray(reservations)) throw new Error('Hostaway reservation search is unavailable')
+  const matches = reservations.filter(booking => booking?.source === source && Number(booking.listingMapId) === listingId
+    && booking.arrivalDate === arrivalDate && Number(booking.channelId) === 2000)
+  if (matches.length !== 1) return null
+  const id = normalizeCheckoutId(matches[0].id)
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null
 }
 
 export async function readHostawayCheckoutCharges(reservationId: number) {
@@ -189,6 +225,23 @@ export async function recordHostawayTransferReceipt(reservationId: number, dueCe
     paymentMethod: 'bank_transfer',
     status: 'paid',
     scheduledDate: new Date().toISOString().slice(0, 19).replace('T', ' '),
+  })
+}
+
+export async function recordHostawayDirectCardReceipt(reservationId: number, amountCents: number, reference: string) {
+  return read(`guestPayments/charges/${reservationId}`, {
+    title: reference,
+    amount: amountCents / 100,
+    paymentMethod: 'credit_card',
+    status: 'paid',
+    scheduledDate: new Date().toISOString().slice(0, 19).replace('T', ' '),
+  })
+}
+
+export async function recordHostawayDirectCardRefund(reservationId: number, chargeId: number, amountCents: number, reference: string) {
+  return read(`guestPayments/charges/${reservationId}/${chargeId}/refund`, {
+    title: reference,
+    amount: amountCents / 100,
   })
 }
 

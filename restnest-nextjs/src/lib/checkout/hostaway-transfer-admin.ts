@@ -1,6 +1,7 @@
 import 'server-only'
 import { guestPortalStore } from '@/lib/guest-portal/store'
 import { syncHostawayCrmBooking } from '@/lib/guest-portal/hostaway-crm'
+import { queueGuestBookingInvitation } from '@/lib/guest-portal/booking-invitations'
 import { CheckoutError } from './domain'
 import { cancelHostawayTransferInquiry, confirmHostawayTransferInquiry, readHostawayCheckoutCharges, readHostawayCheckoutReservation, recordHostawayTransferReceipt } from './hostaway'
 import { hostawayTransferState } from './hostaway-payment-state'
@@ -87,6 +88,8 @@ export async function resolveHostawayTransfer(reservationId: number, action: Tra
       if (!resolved(current)) throw manualReview()
     }
   }
+
+  if (action === 'received') await queueGuestBookingInvitation(current.booking)
 
   try {
     if (handoff.reward_state === 'held') await settleTransferCredit(reservationId, current.state)

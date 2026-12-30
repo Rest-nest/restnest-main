@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { apiPost } from '@/lib/restnest-api'
+import { createServerClient } from '@/lib/supabase-server'
+import { apiPost, workerOrigin } from '@/lib/restnest-api'
 
 export async function POST(request: NextRequest) {
   let body: { email?: unknown; source?: unknown }
@@ -16,7 +17,12 @@ export async function POST(request: NextRequest) {
   const source = typeof body.source === 'string' && body.source.trim() ? body.source.trim() : 'website'
 
   try {
-    await apiPost('/api/subscribers', { email, source })
+    if (workerOrigin) {
+      await apiPost('/api/subscribers', { email, source })
+    } else {
+      const { error } = await createServerClient().from('subscribers').insert({ email, source, status: 'active' })
+      if (error) throw error
+    }
     return NextResponse.json({ ok: true }, { status: 201 })
   } catch (error) {
     console.error('Error subscribing:', error)

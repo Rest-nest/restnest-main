@@ -1,3 +1,5 @@
+import AnalyticsBeacon from '@/components/AnalyticsBeacon'
+import AnalyticsConsentBanner from '@/components/AnalyticsConsentBanner'
 import type { Metadata } from 'next'
 import { Fragment } from 'react'
 import './globals.css'
@@ -115,6 +117,7 @@ export default function RootLayout({
 }: {
   children: React.ReactNode
 }) {
+  const apiOrigin = process.env.RESTNEST_API_ORIGIN?.trim()
   const showDiscountPopup = process.env.NEXT_PUBLIC_ENABLE_DISCOUNT_POPUP === 'true'
 
   return (
@@ -125,8 +128,10 @@ export default function RootLayout({
         <meta name="msapplication-TileColor" content="#C9A14A" />
 
         {/* Preconnects */}
-        <link rel="preconnect" href="https://restnest-staging-api.restnest.workers.dev" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://restnest-staging-api.restnest.workers.dev" />
+        {apiOrigin && <>
+          <link rel="preconnect" href={apiOrigin} crossOrigin="anonymous" />
+          <link rel="dns-prefetch" href={apiOrigin} />
+        </>}
         <link rel="preconnect" href="https://images.unsplash.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://images.unsplash.com" />
         {/*
@@ -191,6 +196,12 @@ export default function RootLayout({
         />
       </head>
       <body className="bg-white font-sans text-dark overflow-x-hidden">
+        {process.env.NEXT_PUBLIC_FIRST_PARTY_ANALYTICS_ENABLED === 'true' && (
+          <>
+            <AnalyticsConsentBanner />
+            <AnalyticsBeacon />
+          </>
+        )}
         <GlobalEnhancements showDiscountPopup={showDiscountPopup} />
         <div className="noise-overlay"></div>
         <Header enableGuestSignIn={checkoutMode() === 'staging' || hostawayReviewOrigin() !== null} />

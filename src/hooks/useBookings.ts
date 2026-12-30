@@ -1,13 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
-import { supabase, type Booking, isSupabaseMigrationComplete } from '@/lib/supabase';
-import {
-  createAdminRow,
-  deleteAdminRow,
-  fetchAdminBookingsAll,
-  restnestAdminEnabled,
-  updateAdminRow,
-} from '@/lib/restnest-admin';
-import { useAdminChanges } from './useAdminChanges';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { supabase, type Booking } from '../lib/supabase';
 
 interface BookingWithDetails extends Omit<Booking, 'guest' | 'property'> {
   guest?: {
@@ -23,134 +15,77 @@ interface BookingWithDetails extends Omit<Booking, 'guest' | 'property'> {
   };
 }
 
-function cleanValues(values: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
-}
-
 export function useBookings(refreshWhileVisible = false) {
   const [bookings, setBookings] = useState<BookingWithDetails[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const hasLoadedRef = useRef(false);
+  const requestVersion = useRef(0);
+  const fetching = useRef(false);
 
-  const fetchBookings = async () => {
+  const fetchBookings = useCallback(async (background = false) => {
+    if (background && fetching.current) return;
+    const version = ++requestVersion.current;
+    fetching.current = true;
     try {
-      setLoading(true);
-      setError(null);
-
-      if (restnestAdminEnabled()) {
-        setBookings((await fetchAdminBookingsAll()) as BookingWithDetails[]);
-        return;
+      if (!background) {
+        setLoading(true);
+        setError(null);
       }
 
-      // Verify authentication — during migration, check both Supabase and Worker mode
-      let user: any = null;
-
-      if (isSupabaseMigrationComplete()) {
-        const { data: { user: supaUser } } = await supabase!.auth.getUser();
-        user = supaUser;
-      } else {
-        const sessionRes = await fetch('/api/admin/session', {
-          credentials: 'include',
-        });
-        const adminData = await sessionRes.json();
-        user = adminData.user;
-      }
-
+      const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
-        setError('Authentication required');
+        if (!background && version === requestVersion.current) setError('Authentication required');
         return;
       }
 
-      // Fetch bookings from the appropriate source
-      let data: any[] = [];
+      const { data, error } = await supabase
+        .from('bookings')
+        .select(`
+          *,
+          guest:guest_id (
+            id,
+            first_name,
+            last_name,
+            email,
+            phone
+          ),
+          property:property_id (
+            id,
+            title,
+            location
+          )
+        `)
+        .order('check_in_date', { ascending: false });
 
-      if (isSupabaseMigrationComplete()) {
-        // Supabase mode: query directly
-        const { data: supaData, error } = await supabase
-          .from('bookings')
-          .select(`
-            *,
-            guest:guest_id (
-              id,
-              first_name,
-              last_name,
-              email,
-              phone
-            ),
-            property:property_id (
-              id,
-              title,
-              location
-            )
-          `)
-          .order('check_in_date', { ascending: false });
+      if (error) throw error;
 
-        if (error) throw error;
-        data = supaData || [];
-      } else {
-        // D1/Worker mode: proxy through API
-        const resp = await fetch('/api/admin/bookings', {
-          credentials: 'include',
-        });
-        if (!resp.ok) throw new Error('Failed to fetch bookings');
-        data = await resp.json();
+      if (version === requestVersion.current) {
+        setBookings(data || []);
+        setError(null);
       }
-
-      // Transform to include guest/property details for the UI
-      const transformed = (data || []).map((b: any) => ({
-        ...b,
-        guest: b.guest
-          ? {
-              first_name: b.guest.first_name,
-              last_name: b.guest.last_name,
-              email: b.guest.email,
-              phone: b.guest.phone,
-            }
-          : undefined,
-        property: b.property
-          ? {
-              id: b.property.id,
-              title: b.property.title,
-              location: b.property.location,
-            }
-          : undefined,
-      }));
-
-      setBookings(transformed as BookingWithDetails[]);
     } catch (err: any) {
       console.error('Error fetching bookings:', err);
-      setError(err instanceof Error ? err.message : 'Failed to fetch bookings');
+      if (!background && version === requestVersion.current) setError(err instanceof Error ? err.message : 'Failed to fetch bookings');
     } finally {
-      setLoading(false);
+      if (version === requestVersion.current) {
+        fetching.current = false;
+        if (!background) setLoading(false);
+      }
     }
-  };
+  }, []);
 
   const createBooking = async (bookingData: Omit<Booking, 'id' | 'created_at' | 'updated_at' | 'nights'>) => {
     try {
-      if (restnestAdminEnabled()) {
-        const result = await createAdminRow<Booking>('bookings', cleanValues(bookingData as Record<string, unknown>));
-        await fetchBookings();
-        return result.row ?? result;
-      }
+      const { data, error } = await supabase
+        .from('bookings')
+        .insert([bookingData])
+        .select()
+        .single();
 
-      // D1/Worker mode: insert through API
-      const resp = await fetch('/api/admin/bookings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(bookingData),
-        credentials: 'include',
-      });
-
-      if (!resp.ok) {
-        const errText = await resp.text();
-        throw new Error(`Failed to create booking: ${errText}`);
-      }
+      if (error) throw error;
 
       await fetchBookings();
-      return await resp.json();
+      return data;
     } catch (error: any) {
       console.error('Error creating booking:', error);
       throw error;
@@ -159,23 +94,16 @@ export function useBookings(refreshWhileVisible = false) {
 
   const updateBooking = async (id: string, updates: Partial<Booking>) => {
     try {
-      if (restnestAdminEnabled()) {
-        await updateAdminRow('bookings', id, cleanValues(updates as Record<string, unknown>));
-        await fetchBookings();
-        return true;
-      }
+      const current = bookings.find((booking) => booking.id === id);
+      if (current?.managed_by_hostaway) throw new Error('This booking is managed in Hostaway.');
+      if (current?.platform === 'restnest_staging' && current.payment_method === 'etransfer')
+        throw new Error('Use the e-transfer actions in Guest Portal Bookings.');
+      const { error } = await supabase
+        .from('bookings')
+        .update(updates)
+        .eq('id', id);
 
-      // D1/Worker mode: update through API
-      const resp = await fetch(`/api/admin/bookings/${id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(updates),
-        credentials: 'include',
-      });
-
-      if (!resp.ok) throw new Error('Failed to update booking');
+      if (error) throw error;
 
       await fetchBookings();
       return true;
@@ -187,19 +115,14 @@ export function useBookings(refreshWhileVisible = false) {
 
   const deleteBooking = async (id: string) => {
     try {
-      if (restnestAdminEnabled()) {
-        await deleteAdminRow('bookings', id);
-        await fetchBookings();
-        return true;
-      }
+      const current = bookings.find((booking) => booking.id === id);
+      if (current?.managed_by_hostaway) throw new Error('This booking is managed in Hostaway.');
+      const { error } = await supabase
+        .from('bookings')
+        .delete()
+        .eq('id', id);
 
-      // D1/Worker mode: delete through API
-      const resp = await fetch(`/api/admin/bookings/${id}`, {
-        method: 'DELETE',
-        credentials: 'include',
-      });
-
-      if (!resp.ok) throw new Error('Failed to delete booking');
+      if (error) throw error;
 
       await fetchBookings();
       return true;
@@ -211,9 +134,32 @@ export function useBookings(refreshWhileVisible = false) {
 
   useEffect(() => {
     fetchBookings();
-  }, []);
 
-  useAdminChanges(['bookings'], fetchBookings);
+    const subscription = supabase
+      .channel('bookings_changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
+        void fetchBookings();
+      })
+      .subscribe();
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [fetchBookings]);
+
+  useEffect(() => {
+    if (!refreshWhileVisible) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void fetchBookings(true);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 10_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [fetchBookings, refreshWhileVisible]);
 
   return {
     bookings,
@@ -225,20 +171,3 @@ export function useBookings(refreshWhileVisible = false) {
     deleteBooking
   };
 }
-
-// ---- Migration helper ---------------------------------------------------
-
-/**
- * MIGRATION NOTES:
- * ----------------
- * This hook uses `isSupabaseMigrationComplete()` to gradually transition
- * from Supabase direct queries to Worker API proxies.
- * 
- * Admin routes used: /api/admin/bookings, /api/admin/session
- * These proxies the Worker, which has D1 bindings and PBKDF2 auth.
- * 
- * After full migration:
- *   - isSupabaseMigrationComplete() returns false
- *   - All supabase.from() calls replaced with /api/ endpoints
- *   - Admin auth uses PBKDF2 D1 sessions (ADR-008)
- */

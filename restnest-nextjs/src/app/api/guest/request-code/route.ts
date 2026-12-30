@@ -50,6 +50,7 @@ export async function POST(request: NextRequest) {
     const challengeId = randomUUID()
     const db = guestPortalStore()
     let lookupNumber = reservationNumber
+    let linkedAccountNumber = ''
     if (!lookupNumber) {
       const { data: account, error: accountError } = await db.from('guest_accounts').select('id').eq('email', email).maybeSingle()
       if (accountError) throw accountError
@@ -57,11 +58,12 @@ export async function POST(request: NextRequest) {
         const { data: links, error: linkError } = await db.from('guest_account_bookings')
           .select('reservation_id').eq('account_id', account.id).order('verified_at', { ascending: false }).limit(1)
         if (linkError) throw linkError
-        lookupNumber = links?.[0]?.reservation_id ?? ''
+        linkedAccountNumber = links?.[0]?.reservation_id ?? ''
+        lookupNumber = linkedAccountNumber
       }
     }
-    const reservation = lookupNumber ? await findGuestReservation(email, lookupNumber) : null
-    if (!reservation) {
+    const reservation = linkedAccountNumber ? null : lookupNumber ? await findGuestReservation(email, lookupNumber) : null
+    if (!reservation && !linkedAccountNumber) {
       return NextResponse.json({ error: bookingMismatchMessage }, { status: 404, headers: noStoreHeaders() })
     }
 
@@ -69,7 +71,7 @@ export async function POST(request: NextRequest) {
     const { error } = await guestPortalStore().from('guest_login_challenges').insert({
       id: challengeId,
       email,
-      reservation_id: String(reservation.id),
+      reservation_id: reservation ? String(reservation.id) : linkedAccountNumber,
       code_hash: codeHash(challengeId, code),
       expires_at: new Date(Date.now() + CODE_LIFETIME_SECONDS * 1000).toISOString(),
     })
