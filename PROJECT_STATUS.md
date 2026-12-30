@@ -6,6 +6,27 @@ The source changes from the December 27 archive are integrated for isolated test
 See [configuration and verification](docs/operations/HQ_HANDOVER_INTEGRATION.md).
 Live service access, the publishing runner and production data remain unverified.
 
+## Upstream consolidation merged into `main` (2026-12-30)
+
+`hq/integration/production-handover` (`4e1f0a7`) is merged as `8917976`; this repository and
+theirs now share history instead of exchanging patches (D-035). The merge deletes no files,
+removes no environment-variable name, changes no file under `worker/` or `scripts/`, and leaves
+their Hostaway, Stripe and guest-portal code byte-identical to their branch.
+
+Verified on the merged bytes: root 78/78, `worker/scripts` 279/279, `restnest-nextjs` 60/60,
+admin `npm run build` clean. `restnest-nextjs` `npm run build` needs `NEXT_PUBLIC_SUPABASE_URL`
+at build time and fails with `supabaseUrl is required` without it — that is a missing value, not
+a code fault, and this workspace never reads an env file.
+
+**Nothing is deployed.** `admin.restnest.ca`, `staging.restnest.ca`, `restnest.ca` and both
+Workers still run the builds they ran before the merge, which `scripts/route-fingerprint.sh`
+proves with a zero-drift before/after pair. Two things follow from this merge and are not yet
+done: the staging admin bundle has to be rebuilt (the copy on `staging.restnest.ca` predates the
+session-bridge code) and it must be built with `VITE_RESTNEST_API_ORIGIN` set to the staging
+Worker, because the merged `restnest-admin.ts` is opt-in. Sales overview remains broken on
+production until the Worker half ships — three routes are absent there (`/crm/overview`,
+`/crm/photographers`, `/admin/crm/photographers`), and that is an owner decision, not a bug.
+
 ## RestNestHQ integration (22df1a2 + c12d928)
 
 Both histories are preserved. The notes below describe the imported environment.
