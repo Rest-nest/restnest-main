@@ -1,5 +1,50 @@
 # Changelog
 
+## 2027-01-01 15:39 UTC — the merged tree is published to `staging.restnest.ca`, production untouched
+
+**What shipped.** The admin SPA rebuilt from `8085f57` with
+`VITE_RESTNEST_API_ORIGIN=https://restnest-staging-api.restnest.workers.dev npm run build` (rc 0,
+11.17 s), then `rsync -a --delete dist/ restnest:/var/www/restnest-admin/` (rc 0) and
+`chown -R www-data:www-data` (rc 0, what `scripts/deploy-admin.sh` does). New entry chunk
+`assets/index-BwJeL6xZ.js`, lazy CRM chunk `assets/CrmPanel-C2lGdGPG.js`, 67 files in `dist/`.
+This is the second half of D-035: the merged `restnest-admin.ts` is opt-in, so a bundle built
+without that variable silently stays on Supabase and the CRM would never call the Worker.
+
+**Three shas agree per file, not one.** `index.html` `f7c829ea…`, entry `cfd06d14…`, CRM chunk
+`a6ab3c79…` — identical in the local build, on the box under `/var/www/restnest-admin`, and in the
+bytes served by `https://staging.restnest.ca` (fetched with `Accept-Encoding: identity` so no
+transform sits between the two hashes; `cmp` reports byte equality, `cf-cache-status: DYNAMIC` and
+`last-modified: 15:38:27` rule out a cached reply). The previous docroot is intact at
+`/var/www/restnest-admin.bak-20270101T153851Z` (67 files, shas matching what was live).
+
+**`scripts/route-fingerprint.sh` after the publish: rc 0, verdict `parity as recorded, no drift`.**
+Section D now reads `staging entry=index-BwJeL6xZ.js prod-origin=0 staging-origin=1 /crm/overview=1
+auth/bridge=1` where it read the Dec-22 build before, and the production row is unchanged
+(`index-CtSQM1Ur.js`, `prod-origin=2`) — the merge moved staging only. Section C is the load-bearing
+difference between the two hosts: `staging/crm/overview` answers **401 proxied to a Worker**, while
+`prod/crm/overview` answers **404 no Worker proxy on this host**. The Sales overview is broken on
+production because of three routes absent from `restnest-prod-api` plus a `401` on the production
+`/auth/me` session, not because of anything in the merged UI.
+
+**Browser walk, and what it does not cover.** Headless Chrome (CDP, `Emulation.setDeviceMetricsOverride`
+before navigation) at 1440×900, 768×1024 and 390×844: the app mounts, the login screen renders, no
+horizontal overflow at any width, and the only failing request at all three widths is
+`401 https://restnest-staging-api.restnest.workers.dev/auth/me` — an anonymous session being refused
+by the staging Worker, which is the proof the new bundle is in Worker mode rather than Supabase mode.
+The CRM is a lazy chunk so an anonymous visit never fetches it; `import()` of
+`assets/CrmPanel-C2lGdGPG.js` in the live page resolves with `exports: ["CrmPanel"]`, and the negative
+control (`CrmPanel-DOESNOTEXIST.js`) rejects, so the green import is not the probe swallowing errors.
+**The signed-in four-view walk is not done.** It needs a real session: either the owner's staging
+login, or `scripts/qa-crm-check.sh`, which prompts for a Cloudflare API token this workspace does not
+have and never reads from disk.
+
+**Two corrections recorded rather than quietly fixed.** The first build of this session never ran: the
+log was redirected to `/tmp`, the OS cleared it when the date rolled to 2027-01-01, and the redirect
+failed after `npm` had produced nothing — `dist/` still carried the Dec-30 timestamps, so the apparent
+build was a phantom. Evidence now lives under the gitignored `.local/staging-publish-20270101T154136Z/`.
+Second, the walk's exit code was not captured (`PIPESTATUS` is bash; this shell is zsh), so the run is
+proven by its artefacts — `chrome-walk.txt` plus three PNGs written — and not by an `rc` I did not read.
+
 ## 2026-12-30 17:11 UTC — RestNestHQ's consolidation is merged into `main`, with production proven unchanged around it
 
 **What landed.** Merge commit `8917976`, parents `e6353e1` (our tip) and `4e1f0a7` (their `integration/production-handover`). 157 files changed, +10,207 / −2,446 — 50 under `src/`, 92 under `restnest-nextjs/`, 7 new Supabase migrations, 2 under `docs/`, and **0 under `worker/` and 0 under `scripts/`**, which is the point: their consolidation does not touch the Worker we deploy or the gates we run.

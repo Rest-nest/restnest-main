@@ -18,14 +18,21 @@ admin `npm run build` clean. `restnest-nextjs` `npm run build` needs `NEXT_PUBLI
 at build time and fails with `supabaseUrl is required` without it — that is a missing value, not
 a code fault, and this workspace never reads an env file.
 
-**Nothing is deployed.** `admin.restnest.ca`, `staging.restnest.ca`, `restnest.ca` and both
-Workers still run the builds they ran before the merge, which `scripts/route-fingerprint.sh`
-proves with a zero-drift before/after pair. Two things follow from this merge and are not yet
-done: the staging admin bundle has to be rebuilt (the copy on `staging.restnest.ca` predates the
-session-bridge code) and it must be built with `VITE_RESTNEST_API_ORIGIN` set to the staging
-Worker, because the merged `restnest-admin.ts` is opt-in. Sales overview remains broken on
-production until the Worker half ships — three routes are absent there (`/crm/overview`,
-`/crm/photographers`, `/admin/crm/photographers`), and that is an owner decision, not a bug.
+**Production is not deployed.** `admin.restnest.ca`, `restnest.ca` and both Workers still run the
+builds they ran before the merge, which `scripts/route-fingerprint.sh` proves with a zero-drift
+before/after pair. Sales overview remains broken on production until the Worker half ships — three
+routes are absent there (`/crm/overview`, `/crm/photographers`, `/admin/crm/photographers`), and that
+is an owner decision, not a bug.
+
+**Staging was republished from the merged tree on 2027-01-01 15:39 UTC** (D-035's follow-on). Built
+with `VITE_RESTNEST_API_ORIGIN=https://restnest-staging-api.restnest.workers.dev`, because the merged
+`restnest-admin.ts` is opt-in and without it the bundle stays on Supabase. The new entry is
+`assets/index-BwJeL6xZ.js`; `staging.restnest.ca` is byte-identical to the local build for
+`index.html`, that entry and `assets/CrmPanel-C2lGdGPG.js` (three shas agreeing per file: build,
+disk, edge), and the previous docroot is intact at `/var/www/restnest-admin.bak-20270101T153851Z`.
+The signed-in four-view walk is still open: it needs a session, which means either the owner's
+staging login or `scripts/qa-crm-check.sh`, and that prompts for a Cloudflare API token this
+workspace does not hold.
 
 ## RestNestHQ integration (22df1a2 + c12d928)
 
